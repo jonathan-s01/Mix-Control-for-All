@@ -513,6 +513,9 @@ extension View {
     func sidebarRow(selected: Bool) -> some View {
         self
             .font(.body)
+            // Let rows grow with the text; the audit flagged a sidebar label as clipped.
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(selected ? Color.white : Color(uiColor: .label))
             .listRowBackground(selected ? Palette.selection : Color(uiColor: .secondarySystemGroupedBackground))
     }
