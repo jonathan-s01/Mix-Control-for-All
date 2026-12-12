@@ -1192,6 +1192,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-surface"
+version = "0.1.0"
+dependencies = [
+ "sb-driver-x32",
+ "sb-model",
+ "serde",
+]
+
+[[package]]
 name = "sb-sync"
 version = "0.1.0"
 dependencies = [

@@ -23,6 +23,7 @@ sb-sync = { path = "core/crates/sb-sync" }
 sb-engine = { path = "core/crates/sb-engine" }
 sb-server = { path = "core/crates/sb-server" }
 sb-panel = { path = "core/crates/sb-panel" }
+sb-surface = { path = "core/crates/sb-surface" }
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 mdns-sd = "0.22"

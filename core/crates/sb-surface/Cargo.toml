@@ -1,0 +1,19 @@
+[package]
+name = "sb-surface"
+description = "Switchboard physical control surfaces: MIDI, Mackie Control, layers, banks, preview and feedback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sb-model.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+sb-driver-x32.workspace = true
