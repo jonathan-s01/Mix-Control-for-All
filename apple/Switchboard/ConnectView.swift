@@ -7,6 +7,7 @@ struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @State private var discovery = Discovery()
     @State private var address = Settings.lastAddress
+    @State private var console = Settings.lastConsoleAddress
     @FocusState private var addressFocused: Bool
 
     private var busy: Bool {
@@ -69,6 +70,34 @@ struct ConnectView: View {
                 // Dynamic Type audit said the note could not change size.
                 Section {
                     SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
+                }
+
+                Section {
+                    TextField("Console address", text: $console, prompt: Text("For example 192.168.1.50"), axis: .vertical)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: console) { _, new in
+                            guard new.contains("\n") else { return }
+                            console = new.replacingOccurrences(of: "\n", with: "")
+                            Task { await model.connectDirect(address: console, demo: false) }
+                        }
+                        .accessibilityIdentifier("consoleAddress")
+                    Button("Connect to console") {
+                        Task { await model.connectDirect(address: console, demo: false) }
+                    }
+                    .disabled(busy || console.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityIdentifier("connectConsole")
+                    Button("Try the demo console") {
+                        Task { await model.connectDirect(address: "", demo: true) }
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("demo")
+                } header: {
+                    SectionHeader("Without a server")
+                }
+                Section {
+                    SectionNote("Connect this device straight to an X32 or M32, with no server. Other apps will not see your changes as they happen. The demo console lets you try everything without a mixer.")
                 }
 
                 if busy || model.error != nil {

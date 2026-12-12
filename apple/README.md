@@ -24,6 +24,12 @@ Start a server with the fake console on the Mac: cargo run -p sb-server -- --moc
 
 In the simulator, type 127.0.0.1 as the address and select Connect. On a real iPad, use the Mac's address, or pick the server from the list of servers on the network. Type the pairing code the server prints.
 
+## Without a server
+
+Under "Without a server", type the console's address and select Connect to console. The app then talks to the X32 itself, with the Switchboard core built in. Other apps will not see your changes as they happen, so use a server when more than one device controls the desk.
+
+Try the demo console starts a fake X32 inside the app, so you can try everything without a mixer or a server.
+
 ## How it works with VoiceOver
 
 - Each page (Inputs, Buses and so on) is a list of strips. The rotor has Channels, Muted channels and Soloed channels.
@@ -35,7 +41,7 @@ In the simulator, type 127.0.0.1 as the address and select Connect. On a real iP
 
 ## Tests
 
-The UI tests connect to a local server and run Xcode's accessibility audit on the connect screen and the panel. Start the server with a fixed pairing code first:
+testDemoConsoleWithoutServer needs no server. The other UI tests connect to a local server and run Xcode's accessibility audit on the connect screen and the panel. Start the server with a fixed pairing code first:
 
 cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810
 

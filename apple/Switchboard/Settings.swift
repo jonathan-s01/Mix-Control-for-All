@@ -58,6 +58,10 @@ struct Settings {
         get { d.object(forKey: "keepAwake") as? Bool ?? true }
         set { d.set(newValue, forKey: "keepAwake") }
     }
+    static var lastConsoleAddress: String {
+        get { d.string(forKey: "lastConsoleAddress") ?? "" }
+        set { d.set(newValue, forKey: "lastConsoleAddress") }
+    }
     static var lastAddress: String {
         get { d.string(forKey: "lastAddress") ?? "" }
         set { d.set(newValue, forKey: "lastAddress") }

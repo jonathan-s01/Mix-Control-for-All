@@ -81,7 +81,7 @@ The connection between apps and the server is not encrypted yet, so use it on a 
 
 ## The iPad app
 
-The iPad app connects to the server, so start the server first. It needs a Mac with Xcode. apple/README.md has the steps.
+The iPad app connects to a server, or straight to the console with no server, and has a demo console built in. Building it needs a Mac with Xcode. apple/README.md has the steps.
 
 ## Related project
 

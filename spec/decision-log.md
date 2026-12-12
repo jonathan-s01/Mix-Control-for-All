@@ -136,3 +136,7 @@ Reason: spec 14.3 lists meters on or off under subscribe, but a subscribe also r
 
 ## 2026-12-12: Spoken meters use whole decibels
 "Vocal 1, peak minus 18", or "no signal" below -90 dBFS, and "clipping" at -0.5 dBFS or above. The first request takes about a second while levels arrive; meters keep streaming 10 seconds after the last request, so repeats answer at once.
+
+## 2026-12-12: Direct mode runs a private server inside the app
+In direct mode (M4) the app starts the engine, the X32 driver and a server bound to 127.0.0.1 on a free port, pairs itself in advance as admin, and connects to it like any other server. A built-in demo console (the mock X32) can stand in for a real one.
+Reason: one code path in the app for both modes, so the UI and its accessibility behave the same. The cost, a loopback WebSocket, is small.

@@ -294,3 +294,52 @@ fn meters_are_spoken_on_demand() {
         "DCA 1 has no meter."
     );
 }
+
+#[test]
+fn direct_mode_with_the_demo_console() {
+    let c = block(connect_direct(DirectOptions {
+        console_address: String::new(),
+        demo: true,
+        device_name: "Test iPad".into(),
+        screen_reader_active: true,
+    }))
+    .unwrap();
+    assert_eq!(c.role(), "admin");
+    let devs = c.devices();
+    assert_eq!(devs.len(), 1);
+    assert_eq!(devs[0].name, "Demo X32");
+    // Values load in the background; wait for channel 1's name.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut pages = c.pages("x32-main".into());
+    while (pages.is_empty() || pages[0].strips[0].name != "Vocal 1") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        pages = c.pages("x32-main".into());
+    }
+    let ch1 = pages[0].strips[0].clone();
+    assert_eq!(ch1.name, "Vocal 1");
+    let r = block(c.set_text("x32-main".into(), "ch/01/fader".into(), "-6".into())).unwrap();
+    assert_eq!(
+        r,
+        ActionResult::Done {
+            spoken: "Vocal 1 fader: minus 6 dB".into()
+        }
+    );
+    assert_eq!(
+        block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
+        "Vocal 1, peak minus 18"
+    );
+}
+
+#[test]
+fn direct_mode_reports_a_missing_console() {
+    let r = block(connect_direct(DirectOptions {
+        console_address: "127.0.0.1:9".into(),
+        demo: false,
+        device_name: "Test iPad".into(),
+        screen_reader_active: false,
+    }));
+    let Err(SwitchboardError::Failed { text }) = r else {
+        panic!("expected an error")
+    };
+    assert!(text.starts_with("Could not connect to the console."), "{text}");
+}

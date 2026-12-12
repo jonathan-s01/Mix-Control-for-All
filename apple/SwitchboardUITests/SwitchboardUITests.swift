@@ -81,4 +81,20 @@ final class SwitchboardUITests: XCTestCase {
         connect(app)
         try app.performAccessibilityAudit()
     }
+
+    /// Direct mode with the built-in demo console: needs no server.
+    func testDemoConsoleWithoutServer() throws {
+        let app = launch(layout: "expanded")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let level = app.descendants(matching: .any)["level ch/01"]
+        XCTAssertTrue(level.waitForExistence(timeout: 15), "The demo console's first strip did not appear.")
+        let before = level.value as? String
+        app.buttons["up ch/01"].tap()
+        let changed = NSPredicate { _, _ in (level.value as? String) != before }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        try app.performAccessibilityAudit()
+    }
 }

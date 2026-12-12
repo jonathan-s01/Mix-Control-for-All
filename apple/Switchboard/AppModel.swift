@@ -74,6 +74,32 @@ final class AppModel {
         }
     }
 
+    /// Connects straight to a console with the core built in (spec 4.2, M4), or to the demo
+    /// console when `demo` is true. No server is needed.
+    func connectDirect(address: String, demo: Bool) async {
+        let address = address.trimmingCharacters(in: .whitespaces)
+        if !demo && address.isEmpty {
+            error = "Enter the console's address, for example 192.168.1.50."
+            return
+        }
+        if !demo { Settings.lastConsoleAddress = address }
+        error = nil
+        phase = .connecting
+        status = demo ? "Starting the demo console." : "Connecting to the console at \(address)."
+        announcer.say(status)
+        let options = DirectOptions(
+            consoleAddress: address,
+            demo: demo,
+            deviceName: "Switchboard on \(UIDevice.current.model)",
+            screenReaderActive: UIAccessibility.isVoiceOverRunning
+        )
+        do {
+            attach(try await Switchboard.connectDirect(options: options))
+        } catch {
+            fail(error)
+        }
+    }
+
     func pair(code: String) async {
         guard case let .pairing(pairing, prompt, url) = phase else { return }
         error = nil

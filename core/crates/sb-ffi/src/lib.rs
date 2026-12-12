@@ -321,6 +321,8 @@ pub struct SwitchboardClient {
     adjust_tx: tokio::sync::mpsc::UnboundedSender<(String, serde_json::Value)>,
     /// The meter being streamed: its ID, when streaming started, and the last request.
     meter_watch: MeterWatch,
+    /// In direct mode, the built-in engine and server.
+    local: Mutex<Option<direct::LocalCore>>,
 }
 
 type MeterWatch = Arc<Mutex<Option<(String, Instant, Instant)>>>;
@@ -330,6 +332,10 @@ const METER_LINGER: Duration = Duration::from_secs(10);
 
 impl SwitchboardClient {
     fn wrap(r: Ready) -> Arc<Self> {
+        Arc::new(Self::build(r))
+    }
+
+    pub(crate) fn build(r: Ready) -> Self {
         let inner = Arc::new(r.client);
         let sink: Arc<Mutex<Option<Arc<dyn EventListener>>>> = Arc::default();
         // Adjustments are sent one at a time, in order, so fast swipes never arrive reversed.
@@ -347,7 +353,7 @@ impl SwitchboardClient {
                 }
             }
         });
-        Arc::new(Self {
+        Self {
             sink,
             adjust_tx,
             inner,
@@ -356,7 +362,8 @@ impl SwitchboardClient {
             confirms: Mutex::new(HashMap::new()),
             listener: Mutex::new(None),
             meter_watch: Arc::default(),
-        })
+            local: Mutex::new(None),
+        }
     }
 
     fn fmt(&self) -> FormatOptions {
@@ -710,6 +717,9 @@ impl Drop for SwitchboardClient {
         }
     }
 }
+
+mod direct;
+pub use direct::{DirectOptions, connect_direct};
 
 #[cfg(test)]
 mod tests;

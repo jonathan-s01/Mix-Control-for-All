@@ -31,10 +31,11 @@ tokio.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uniffi = "0.33"
-
-[dev-dependencies]
+# Direct mode (M4): the engine and server run inside the app.
 sb-driver-api.workspace = true
 sb-driver-mock.workspace = true
 sb-driver-x32.workspace = true
 sb-engine.workspace = true
 sb-server.workspace = true
+
+[dev-dependencies]
