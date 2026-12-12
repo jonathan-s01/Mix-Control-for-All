@@ -24,15 +24,6 @@ struct PanelView: View {
                 // Headings are ordinary rows, and every row has an opaque background: over the
                 // translucent sidebar, the contrast audit fails whatever colour the text is.
                 Section {
-                    SidebarHeading("Pages").sidebarRow(selected: false)
-                    ForEach(model.pages, id: \.id) { page in
-                        NavigationLink(value: Destination.page(page.id)) {
-                            Text(page.title)
-                        }
-                        .sidebarRow(selected: selection == .page(page.id))
-                    }
-                }
-                Section {
                     SidebarHeading("Custom panels").sidebarRow(selected: false)
                     ForEach(model.customPanels) { p in
                         NavigationLink(value: Destination.custom(p.id)) {
@@ -62,6 +53,15 @@ struct PanelView: View {
                     .sidebarRow(selected: selection == .settings)
                 }
                 Section {
+                    SidebarHeading("Pages").sidebarRow(selected: false)
+                    ForEach(model.pages, id: \.id) { page in
+                        NavigationLink(value: Destination.page(page.id)) {
+                            Text(page.title)
+                        }
+                        .sidebarRow(selected: selection == .page(page.id))
+                    }
+                }
+                Section {
                     SidebarHeading("Server").sidebarRow(selected: false)
                     if model.devices.count > 1 {
                         Picker("Device", selection: Binding(
@@ -75,7 +75,9 @@ struct PanelView: View {
                         .sidebarRow(selected: false)
                     }
                     ForEach(model.devices, id: \.id) { d in
-                        Label("\(d.name), \(d.status)", systemImage: d.connected ? "checkmark.circle" : "exclamationmark.triangle")
+                        // Plain wrapping text: a Label here was clipped and ignored Dynamic Type.
+                        Text("\(d.name), \(d.status)")
+                            .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("deviceStatus")
                             .sidebarRow(selected: false)
                     }
@@ -479,7 +481,7 @@ struct StripDetails: View {
             List {
                 ExpandedStripRow(strip: strip)
                 if let p = strip.nameParam {
-                    LabeledContent("Name", value: model.valueText(p))
+                    ValueRow("Name", value: model.valueText(p))
                 }
                 if let p = model.sends(of: strip.id) {
                     NavigationLink("Sends") { PageView(page: p) }
@@ -510,7 +512,31 @@ extension View {
     /// when selected.
     func sidebarRow(selected: Bool) -> some View {
         self
+            .font(.body)
             .foregroundStyle(selected ? Color.white : Color(uiColor: .label))
             .listRowBackground(selected ? Palette.selection : Color(uiColor: .secondarySystemGroupedBackground))
+    }
+}
+
+/// A title and a value in full label colour. LabeledContent draws the value in grey, which
+/// fails the contrast audit.
+struct ValueRow: View {
+    let title: String
+    let value: String
+    init(_ title: String, value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer(minLength: 12)
+            Text(value).multilineTextAlignment(.trailing)
+        }
+        .foregroundStyle(Color(uiColor: .label))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 }

@@ -24,7 +24,7 @@ struct EntrySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Now", value: model.valueText(target.path))
+                    ValueRow("Now", value: model.valueText(target.path))
                     TextField("New value", text: $text)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -80,7 +80,7 @@ struct ScenesView: View {
                 Button {
                     model.trigger(scene.recall)
                 } label: {
-                    LabeledContent(scene.name.isEmpty ? "Scene \(scene.number)" : scene.name, value: "\(scene.number)")
+                    ValueRow(scene.name.isEmpty ? "Scene \(scene.number)" : scene.name, value: "\(scene.number)")
                 }
                 .accessibilityLabel(scene.name.isEmpty ? "Scene \(scene.number)" : "\(scene.name), scene \(scene.number)")
                 .accessibilityHint("Recalls this scene. You will be asked to confirm.")
@@ -154,10 +154,10 @@ struct SettingsView: View {
             }
 
             Section {
-                LabeledContent("App", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")
-                LabeledContent("Core", value: coreVersion())
+                ValueRow("App", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")
+                ValueRow("Core", value: coreVersion())
                 if let role = model.client?.role() {
-                    LabeledContent("Role on this server", value: role)
+                    ValueRow("Role on this server", value: role)
                 }
             } header: {
                 SectionHeader("About")

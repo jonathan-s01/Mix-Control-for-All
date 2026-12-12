@@ -23,6 +23,21 @@ struct CustomPanelView: View {
         if let panel = model.customPanels.first(where: { $0.id == panelId }) {
             let page = panel.pages.first(where: { $0.id == pageId }) ?? panel.pages.first
             List {
+                // Edit, undo and redo are rows, not toolbar buttons: toolbar text does not
+                // follow Dynamic Type.
+                if model.client?.role() == "admin" {
+                    Section {
+                        Button(editing ? "Done editing" : "Edit panel") { editing.toggle() }
+                            .keyboardShortcut("e", modifiers: .command)
+                            .accessibilityIdentifier("editPanel")
+                        if editing {
+                            Button("Undo last edit") { model.tryEdit { try $0.undoEdit() } }
+                                .keyboardShortcut("z", modifiers: .command)
+                            Button("Redo") { model.tryEdit { try $0.redoEdit() } }
+                                .keyboardShortcut("z", modifiers: [.command, .shift])
+                        }
+                    }
+                }
                 if panel.pages.count > 1 {
                     Picker("Page", selection: Binding(
                         get: { page?.id ?? "" },
@@ -57,20 +72,6 @@ struct CustomPanelView: View {
                 }
             }
             .navigationTitle(panel.name)
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if editing {
-                        Button("Undo") { model.tryEdit { try $0.undoEdit() } }
-                            .keyboardShortcut("z", modifiers: .command)
-                        Button("Redo") { model.tryEdit { try $0.redoEdit() } }
-                            .keyboardShortcut("z", modifiers: [.command, .shift])
-                    }
-                    if model.client?.role() == "admin" {
-                        Button(editing ? "Done editing" : "Edit") { editing.toggle() }
-                            .keyboardShortcut("e", modifiers: .command)
-                    }
-                }
-            }
             .sheet(item: $addingTo) { section in
                 AddControlSheet(panel: panel.id, section: section)
             }
@@ -116,7 +117,7 @@ struct CustomControlRow: View {
             Button {
                 model.controlActivate(control)
             } label: {
-                LabeledContent(control.title, value: model.controlValue(control))
+                ValueRow(control.title, value: model.controlValue(control))
             }
             .accessibilityLabel(control.title)
             .accessibilityValue(model.controlValue(control))
@@ -125,7 +126,7 @@ struct CustomControlRow: View {
         case "scene_list":
             NavigationLink(control.title) { ScenesView() }
         default:
-            LabeledContent(control.title, value: model.controlValue(control))
+            ValueRow(control.title, value: model.controlValue(control))
         }
     }
 }
