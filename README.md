@@ -8,7 +8,7 @@ Switchboard is the working name. The repository is called Mix Control for All.
 
 ## Status
 
-Early development. Milestone M0 (repository foundations) and milestone M1 (core model, X32 driver, command-line client) are in place. M1 has been tested against the built-in fake console only, not yet a real X32. Nothing here is ready for live use yet.
+Early development. Milestones M0 (foundations), M1 (core model, X32 driver, command-line client) and M2 (server, sync protocol, announcement engine) are in place. Everything has been tested against the built-in fake console only, not yet a real X32 or a Raspberry Pi. Nothing here is ready for live use yet.
 
 ## Where things are
 
@@ -51,6 +51,33 @@ To run one command and exit, put it at the end: cargo run -p sb-cli -- --x32 192
 To watch another client's changes, run the fake console on its own with cargo run -p sb-driver-mock --bin sb-mock-x32, then connect two copies of sb to 127.0.0.1 and use watch in one of them.
 
 Output is plain text, one fact per line, written to read well with a screen reader.
+
+## Running the server
+
+The server holds the console connection and lets several apps share it. To try it with the fake console:
+
+cargo run -p sb-server -- --mock
+
+To use a real X32, give its address once; it is saved in switchboard-data/config.json:
+
+cargo run -p sb-server -- --x32 192.168.1.50
+
+Then connect sb to the server from the same or another computer:
+
+cargo run -p sb-cli -- --server 192.168.1.20
+
+The first time, the server prints a 6-digit pairing code and sb asks for it. Type the code and press Return. sb remembers the pairing, so later connections need no code. The first device ever paired becomes the admin; later ones are operators.
+
+In sb, discover lists servers on the network.
+
+To manage paired devices on the server, run one of these:
+
+- cargo run -p sb-server -- clients list
+- cargo run -p sb-server -- clients rename CLIENT-ID NAME
+- cargo run -p sb-server -- clients role CLIENT-ID viewer
+- cargo run -p sb-server -- clients revoke CLIENT-ID
+
+The connection between apps and the server is not encrypted yet, so use it on a trusted network. The X32 itself has no password; anyone on the same network can control it.
 
 ## Related project
 

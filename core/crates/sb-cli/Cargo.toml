@@ -16,6 +16,12 @@ sb-driver-api.workspace = true
 sb-driver-x32.workspace = true
 sb-driver-mock.workspace = true
 tokio.workspace = true
+sb-sync.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+mdns-sd.workspace = true
+getrandom.workspace = true
+hostname = "0.4"
 clap.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
@@ -24,3 +30,8 @@ tracing-subscriber.workspace = true
 [[bin]]
 name = "sb"
 path = "src/main.rs"
+
+[dev-dependencies]
+sb-engine.workspace = true
+sb-server.workspace = true
+tempfile = "3"

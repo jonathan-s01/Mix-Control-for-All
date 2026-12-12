@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Server and sync protocol tests (milestone M2).
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sb_driver_api::DeviceConfig;
+use sb_driver_mock::{MockX32, MockX32Options};
+use sb_driver_x32::{X32Driver, X32Options};
+use sb_engine::Engine;
+use sb_server::{ClientStore, Server};
+use sb_sync::client::{ClientError, ClientEvent, ClientOptions, Handshake, Ready, Reply, SyncClient};
+use sb_sync::{Caps, ChangeSource, HealthState, Role};
+use serde_json::json;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+struct Rig {
+    mock: MockX32,
+    url: String,
+    codes: Arc<Mutex<Vec<String>>>,
+    server: Arc<Server>,
+}
+
+async fn rig_with(opts: X32Options) -> Rig {
+    let mock = MockX32::start(MockX32Options {
+        demo_names: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let mut engine = Engine::new();
+    let cfg = DeviceConfig {
+        device_id: "x32-main".into(),
+        address: mock.addr(),
+        max_messages_per_second: Some(5000),
+    };
+    engine
+        .add_device("Main X32", Box::new(X32Driver::new(opts)), cfg)
+        .await
+        .unwrap();
+    let d = engine.driver("x32-main").unwrap();
+    d.refresh(sb_driver_api::RefreshScope::All).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while engine.values("x32-main").len() < 2113 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let codes = Arc::new(Mutex::new(Vec::new()));
+    let c = codes.clone();
+    let server = Server::new(
+        engine,
+        ClientStore::in_memory(),
+        "Test server",
+        Arc::new(move |_name: &str, code: &str| c.lock().unwrap().push(code.to_string())),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(server.clone().serve(listener));
+    Rig {
+        mock,
+        url,
+        codes,
+        server,
+    }
+}
+
+async fn rig() -> Rig {
+    rig_with(X32Options::default()).await
+}
+
+fn opts(rig: &Rig, id: &str, token: Option<String>) -> ClientOptions {
+    ClientOptions {
+        url: rig.url.clone(),
+        client_id: id.into(),
+        device_name: format!("{id} device"),
+        token,
+        caps: Caps::default(),
+    }
+}
+
+async fn paired(rig: &Rig, id: &str) -> Ready {
+    let Handshake::NeedsPairing(p) = SyncClient::connect(opts(rig, id, None)).await.unwrap() else {
+        panic!("expected pairing")
+    };
+    let code = rig.codes.lock().unwrap().last().cloned().unwrap();
+    match p.pair(&code).await {
+        Ok(r) => r,
+        Err((_, e)) => panic!("{e}"),
+    }
+}
+
+async fn next_value(ev: &mut UnboundedReceiver<ClientEvent>, param: &str) -> (serde_json::Value, ChangeSource) {
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(2), ev.recv())
+            .await
+            .expect("event in time")
+            .unwrap();
+        if let ClientEvent::Value {
+            param: p,
+            value,
+            source,
+        } = e
+            && p == param
+        {
+            return (value, source);
+        }
+    }
+}
+
+#[tokio::test]
+async fn pairing_then_token_reconnect() {
+    let rig = rig().await;
+    let Handshake::NeedsPairing(p) = SyncClient::connect(opts(&rig, "ipad", None)).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(p.text, "Enter the 6-digit pairing code shown on Test server.");
+    let code = rig.codes.lock().unwrap()[0].clone();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let p = match p.pair(wrong).await {
+        Err((Some(p), e)) => {
+            assert_eq!(e.to_string(), "That code is not right. 4 tries left.");
+            p
+        }
+        _ => panic!("wrong code accepted"),
+    };
+    let ready = p.pair(&code).await.ok().unwrap();
+    assert_eq!(ready.client.role(), Role::Admin);
+    let token = ready.new_token.clone().unwrap();
+    drop(ready);
+
+    let Handshake::Ready(again) = SyncClient::connect(opts(&rig, "ipad", Some(token))).await.unwrap() else {
+        panic!("token should skip pairing")
+    };
+    assert!(again.new_token.is_none());
+    assert_eq!(rig.codes.lock().unwrap().len(), 1, "no new code shown");
+
+    let second = paired(&rig, "phone").await;
+    assert_eq!(second.client.role(), Role::Operator);
+    let Handshake::NeedsPairing(_) = SyncClient::connect(opts(&rig, "x", Some("forged".into())))
+        .await
+        .unwrap()
+    else {
+        panic!("a forged token must not connect")
+    };
+}
+
+#[tokio::test]
+async fn snapshot_has_devices_trees_and_values() {
+    let rig = rig().await;
+    let r = paired(&rig, "a").await;
+    let devs = r.client.devices();
+    assert_eq!(devs.len(), 1);
+    assert_eq!(devs[0].name, "Main X32");
+    assert_eq!(devs[0].health, HealthState::Connected);
+    let tree = r.client.tree("x32-main").unwrap();
+    assert_eq!(tree.param("ch/01/fader").unwrap().name, "Vocal 1 fader");
+    assert_eq!(r.client.value("x32-main:ch/01/fader"), Some(json!(0.0)));
+    assert!(r.client.value_count() > 2000);
+}
+
+#[tokio::test]
+async fn two_clients_see_each_others_changes_within_100_ms() {
+    let rig = rig().await;
+    let a = paired(&rig, "a").await;
+    let mut b = paired(&rig, "b").await;
+    let mut worst = Duration::ZERO;
+    for i in 0..10 {
+        let db = -10.0 - f64::from(i);
+        let started = Instant::now();
+        let reply = a.client.set("x32-main:ch/05/fader", json!(db), None).await.unwrap();
+        let Reply::Applied(held) = reply else { panic!() };
+        let (seen, source) = next_value(&mut b.events, "x32-main:ch/05/fader").await;
+        worst = worst.max(started.elapsed());
+        assert_eq!(seen, held);
+        assert_eq!(source, ChangeSource::Client);
+    }
+    assert!(worst < Duration::from_millis(100), "slowest change took {worst:?}");
+    // The setter does not get its own change back as an event.
+    let mut a_events = a.events;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while let Ok(e) = a_events.try_recv() {
+        assert!(
+            !matches!(e, ClientEvent::Value { ref param, .. } if param == "x32-main:ch/05/fader"),
+            "{e:?}"
+        );
+    }
+    // Changes made on the console reach clients too.
+    rig.mock.surface_set("/ch/06/mix/on", vec![rosc_int(0)]).await;
+    let (v, source) = next_value(&mut b.events, "x32-main:ch/06/mute").await;
+    assert_eq!((v, source), (json!(true), ChangeSource::Device));
+}
+
+fn rosc_int(i: i32) -> sb_driver_mock::x32::OscArg {
+    sb_driver_mock::x32::OscArg::Int(i)
+}
+
+#[tokio::test]
+async fn dangerous_actions_need_confirmation() {
+    let rig = rig().await;
+    let a = paired(&rig, "a").await;
+    let Reply::NeedsConfirm { token, text } = a.client.set("x32-main:main/st/mute", json!(true), None).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(text, "Main stereo mute. Activate again to confirm.");
+    let r = a
+        .client
+        .set("x32-main:main/st/mute", json!(true), Some(token))
+        .await
+        .unwrap();
+    assert_eq!(r, Reply::Applied(json!(true)));
+
+    let Reply::NeedsConfirm { token, .. } = a.client.trigger("x32-main:scene/003/recall", None).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        a.client
+            .trigger("x32-main:scene/003/recall", Some(token))
+            .await
+            .unwrap(),
+        Reply::Done
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.mock.recalled_scenes(), vec![3]);
+}
+
+#[tokio::test]
+async fn nudges_and_errors_are_speakable() {
+    let rig = rig().await;
+    let a = paired(&rig, "a").await;
+    let r = a
+        .client
+        .nudge("x32-main:ch/02/fader", -2, sb_sync::NudgeSize::Coarse, None)
+        .await
+        .unwrap();
+    let Reply::Applied(v) = r else { panic!() };
+    assert!((v.as_f64().unwrap() + 6.0).abs() < 0.05);
+    let e = a.client.set("x32-main:ch/02/mute", json!(5), None).await.unwrap_err();
+    assert_eq!(e.to_string(), "That is the wrong kind of value for Vocal 2 mute.");
+    let e = a.client.set("x32-main:ch/99/fader", json!(0), None).await.unwrap_err();
+    assert_eq!(e.to_string(), "There is no parameter called x32-main:ch/99/fader.");
+}
+
+#[tokio::test]
+async fn viewers_cannot_change_anything() {
+    let rig = rig().await;
+    let admin = paired(&rig, "admin").await;
+    drop(admin);
+    let v = paired(&rig, "viewer").await;
+    let token = v.new_token.clone().unwrap();
+    drop(v);
+    rig.server
+        .clients
+        .lock()
+        .unwrap()
+        .set_role("viewer", Role::Viewer)
+        .unwrap();
+    let Handshake::Ready(v) = SyncClient::connect(opts(&rig, "viewer", Some(token))).await.unwrap() else {
+        panic!()
+    };
+    let e = v
+        .client
+        .set("x32-main:ch/01/mute", json!(true), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, ClientError::Server(ref m) if m.starts_with("This device can only view")),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn incompatible_protocol_is_refused_with_a_clear_message() {
+    let rig = rig().await;
+    let mut conn = sb_sync::transport::connect(&rig.url).await.unwrap();
+    conn.tx
+        .send(sb_sync::Message::Hello {
+            protocol: "2.0".into(),
+            client_id: "x".into(),
+            device_name: "x".into(),
+            token: None,
+            caps: None,
+        })
+        .unwrap();
+    let Some(Ok(sb_sync::Message::Error { code, message, .. })) = conn.rx.recv().await else {
+        panic!()
+    };
+    assert_eq!(code, "protocol_mismatch");
+    assert!(message.contains("protocol version 1.0"), "{message}");
+}
+
+#[tokio::test]
+async fn connection_loss_is_announced_to_clients() {
+    let rig = rig_with(X32Options {
+        heartbeat: Duration::from_millis(50),
+        lost_after: Duration::from_millis(200),
+        backoff: vec![Duration::from_millis(50)],
+        ..Default::default()
+    })
+    .await;
+    let mut a = paired(&rig, "a").await;
+    rig.mock.set_online(false);
+    let mut saw_health = false;
+    let text = loop {
+        match tokio::time::timeout(Duration::from_secs(2), a.events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            ClientEvent::Health {
+                state: HealthState::Lost,
+                ..
+            } => saw_health = true,
+            ClientEvent::Announce(an) => break an.text,
+            _ => {}
+        }
+    };
+    assert!(saw_health);
+    assert_eq!(text, "Lost contact with Main X32. Retrying.");
+}

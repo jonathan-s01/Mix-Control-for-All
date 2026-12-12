@@ -18,6 +18,15 @@ sb-driver-api = { path = "core/crates/sb-driver-api" }
 sb-driver-x32 = { path = "core/crates/sb-driver-x32" }
 sb-driver-mock = { path = "core/crates/sb-driver-mock" }
 sb-config = { path = "core/crates/sb-config" }
+sb-announce = { path = "core/crates/sb-announce" }
+sb-sync = { path = "core/crates/sb-sync" }
+sb-engine = { path = "core/crates/sb-engine" }
+sb-server = { path = "core/crates/sb-server" }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+mdns-sd = "0.22"
+getrandom = "0.4"
+jsonschema = { version = "0.66", default-features = false }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "io-std", "signal"] }
 rosc = "0.11"
 async-trait = "0.1"

@@ -8,6 +8,9 @@
       "$ref": "#/$defs/hello"
     },
     {
+      "$ref": "#/$defs/pair"
+    },
+    {
       "$ref": "#/$defs/subscribe"
     },
     {
@@ -44,6 +47,12 @@
       "$ref": "#/$defs/welcome"
     },
     {
+      "$ref": "#/$defs/pairing_required"
+    },
+    {
+      "$ref": "#/$defs/paired"
+    },
+    {
       "$ref": "#/$defs/snapshot"
     },
     {
@@ -57,6 +66,9 @@
     },
     {
       "$ref": "#/$defs/confirm_required"
+    },
+    {
+      "$ref": "#/$defs/config"
     },
     {
       "$ref": "#/$defs/config_changed"
@@ -173,6 +185,23 @@
         }
       }
     },
+    "pair": {
+      "type": "object",
+      "required": [
+        "type",
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pair"
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$"
+        }
+      }
+    },
     "subscribe": {
       "type": "object",
       "required": [
@@ -212,6 +241,9 @@
         },
         "txn": {
           "type": "string"
+        },
+        "confirm_token": {
+          "type": "string"
         }
       }
     },
@@ -238,6 +270,12 @@
             "fine",
             "coarse"
           ]
+        },
+        "txn": {
+          "type": "string"
+        },
+        "confirm_token": {
+          "type": "string"
         }
       }
     },
@@ -258,6 +296,9 @@
           "type": "string"
         },
         "confirm_token": {
+          "type": "string"
+        },
+        "txn": {
           "type": "string"
         }
       }
@@ -403,6 +444,46 @@
         }
       }
     },
+    "pairing_required": {
+      "type": "object",
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pairing_required"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "paired": {
+      "type": "object",
+      "required": [
+        "type",
+        "token",
+        "role"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "paired"
+        },
+        "token": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "admin",
+            "operator",
+            "viewer"
+          ]
+        }
+      }
+    },
     "snapshot": {
       "type": "object",
       "required": [
@@ -417,7 +498,41 @@
           "const": "snapshot"
         },
         "devices": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "health"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "firmware": {
+                "type": "string"
+              },
+              "health": {
+                "enum": [
+                  "connected",
+                  "degraded",
+                  "lost"
+                ]
+              }
+            }
+          }
         },
         "trees": {
           "type": "object"
@@ -429,7 +544,10 @@
           }
         },
         "config": {
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       }
     },
@@ -471,6 +589,9 @@
               },
               "ts": {
                 "type": "integer"
+              },
+              "txn": {
+                "type": "string"
               }
             }
           }
@@ -548,6 +669,29 @@
         },
         "text": {
           "type": "string"
+        },
+        "txn": {
+          "type": "string"
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "type",
+        "config",
+        "rev"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "config"
+        },
+        "config": {
+          "type": "object"
+        },
+        "rev": {
+          "type": "integer"
         }
       }
     },
@@ -612,6 +756,9 @@
         },
         "message": {
           "description": "Speakable message.",
+          "type": "string"
+        },
+        "txn": {
           "type": "string"
         }
       }

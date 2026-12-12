@@ -3,18 +3,24 @@
 //! sb, the Switchboard text client (spec section 15).
 //!
 //! Output is plain text: one fact per line, no tables drawn with characters, no colour.
-//! In milestone M1 it runs the core locally and talks to the console directly. Talking to a
-//! server arrives with the server in M2.
+//! It can run the core locally and talk to a console directly, or connect to a Switchboard
+//! server over the sync protocol.
+
+pub mod state;
 
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, LogLevel, RefreshScope, Source};
 use sb_driver_mock::{MockX32, MockX32Options};
 use sb_driver_x32::{X32Driver, X32Options};
 use sb_model::{
-    Danger, FormatOptions, ParamDef, ParamId, ParamKind, Role, StepSize, Value, parse_entry, speak_value, step_value,
+    Danger, FormatOptions, ParamDef, ParamId, ParamKind, ParamTree, Role, StepSize, Value, parse_entry, speak_value,
+    step_value,
 };
+use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Reply, SyncClient};
+use sb_sync::{Caps, ChangeSource, DEFAULT_PORT, HealthState, value_from_json, value_to_json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 
@@ -36,6 +42,8 @@ struct Pending {
     path: String,
     action: Action,
     at: Instant,
+    /// Server confirmation token, in server mode.
+    token: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -44,30 +52,53 @@ enum Action {
     Trigger,
 }
 
-/// A connection to one device plus the user's settings.
+/// Something that happened, to report with [`Session::describe_event`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionEvent {
+    /// From a local driver.
+    Driver(DriverEvent),
+    /// From a server.
+    Remote(ClientEvent),
+}
+
+enum Backend {
+    None,
+    Local {
+        driver: X32Driver,
+        events: UnboundedReceiver<DriverEvent>,
+    },
+    Remote {
+        client: SyncClient,
+        events: UnboundedReceiver<ClientEvent>,
+    },
+}
+
+/// A connection plus the user's settings.
 pub struct Session {
     device_id: String,
-    driver: Option<X32Driver>,
-    events: Option<UnboundedReceiver<DriverEvent>>,
+    backend: Backend,
     mock: Option<MockX32>,
     fmt: FormatOptions,
     watches: Vec<String>,
     pending: Option<Pending>,
-    /// Skip confirmation for dangerous actions (the --yes flag).
+    pairing: Option<(Pairing, String)>,
+    /// Skip confirmation for dangerous actions (the --yes flag). Local mode only: a server
+    /// always asks.
     pub assume_yes: bool,
     opts: X32Options,
+    state: state::StateFile,
 }
 
-/// Parses "192.168.1.50" or "host:port" into a socket address.
-pub fn parse_host(s: &str) -> Result<SocketAddr, String> {
+/// Parses "192.168.1.50" or "host:port" into a socket address, with a default port.
+pub fn parse_host_port(s: &str, default_port: u16) -> Result<SocketAddr, String> {
     let with_port = if s.contains(':') && !s.starts_with('[') && s.matches(':').count() == 1 {
         s.to_string()
     } else if s.parse::<std::net::Ipv6Addr>().is_ok() {
-        format!("[{s}]:{X32_PORT}")
+        format!("[{s}]:{default_port}")
     } else if s.contains("]:") {
         s.to_string()
     } else {
-        format!("{s}:{X32_PORT}")
+        format!("{s}:{default_port}")
     };
     with_port
         .to_socket_addrs()
@@ -76,35 +107,67 @@ pub fn parse_host(s: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("Could not find the address {s}."))
 }
 
+/// Parses an X32 address.
+pub fn parse_host(s: &str) -> Result<SocketAddr, String> {
+    parse_host_port(s, X32_PORT)
+}
+
+/// Turns a server address into a WebSocket URL.
+pub fn server_url(s: &str) -> Result<String, String> {
+    if s.starts_with("ws://") || s.starts_with("wss://") {
+        return Ok(s.to_string());
+    }
+    let a = parse_host_port(s, DEFAULT_PORT)?;
+    Ok(format!("ws://{a}"))
+}
+
 const HELP: &[&str] = &[
     "Commands. ID means a parameter or group, like ch/01/fader or x32-main:ch/01.",
-    "connect HOST: connect to an X32 at HOST, optionally with :PORT. connect mock starts a fake console.",
-    "info: console name, model, firmware and connection state.",
+    "connect HOST: connect straight to an X32 at HOST, optionally with :PORT. connect mock starts a fake console.",
+    "connect server HOST: connect to a Switchboard server. The first time, it asks for a pairing code.",
+    "pair CODE: give the pairing code shown on the server.",
+    "discover: look for Switchboard servers on the network.",
+    "devices: list devices. use DEVICE: choose which device commands act on.",
+    "info: device name, model, firmware and connection state.",
     "ls [GROUP]: list groups and parameters. With no group, lists the top level.",
     "get ID: speak a value, or every value in a group.",
     "set ID VALUE: set a value, for example set ch/01/fader -6, set ch/01/pan L30, set ch/01/fader off.",
     "up ID [COUNT] and down ID [COUNT]: step by the fine step. Add coarse at the end for coarse steps.",
     "mute ID, unmute ID, solo ID, unsolo ID: ID can be a channel, like ch/01.",
-    "watch [PREFIX]: report changes made on the console under PREFIX. unwatch stops all watches.",
+    "watch [PREFIX]: report changes made elsewhere under PREFIX. unwatch stops all watches.",
     "scenes: list scenes with names. recall NUMBER: recall a scene.",
     "meter ID: speak a level meter. Not available yet.",
     "short on, short off: short spoken form, for example minus 12 instead of minus 12.5 dB.",
     "quit: leave.",
 ];
 
+fn health_text(h: HealthState) -> &'static str {
+    match h {
+        HealthState::Connected => "connected",
+        HealthState::Degraded => "unreliable",
+        HealthState::Lost => "lost, retrying",
+    }
+}
+
 impl Session {
-    /// A session with no device yet.
+    /// A session with no connection yet, keeping pairing tokens in `state`.
     pub fn new(device_id: impl Into<String>) -> Self {
+        Self::with_state(device_id, state::StateFile::in_memory())
+    }
+
+    /// A session that keeps pairing tokens in the given state file.
+    pub fn with_state(device_id: impl Into<String>, state: state::StateFile) -> Self {
         Self {
             device_id: device_id.into(),
-            driver: None,
-            events: None,
+            backend: Backend::None,
             mock: None,
             fmt: FormatOptions::default(),
             watches: Vec::new(),
             pending: None,
+            pairing: None,
             assume_yes: false,
             opts: X32Options::default(),
+            state,
         }
     }
 
@@ -116,7 +179,12 @@ impl Session {
 
     /// True when connected.
     pub fn connected(&self) -> bool {
-        self.driver.is_some()
+        !matches!(self.backend, Backend::None)
+    }
+
+    /// True while a server is waiting for a pairing code.
+    pub fn awaiting_pairing(&self) -> bool {
+        self.pairing.is_some()
     }
 
     /// Starts an in-process fake console and returns its address.
@@ -132,13 +200,20 @@ impl Session {
         Ok(addr)
     }
 
-    /// Connects. With `load` set to a scope, reads those values before returning.
-    pub async fn connect(&mut self, addr: SocketAddr, load: Option<RefreshScope>) -> Vec<String> {
-        let mut out = Vec::new();
-        if let Some(mut d) = self.driver.take() {
-            let _ = d.disconnect().await;
+    async fn disconnect(&mut self) {
+        if let Backend::Local { driver, .. } = &mut self.backend {
+            let _ = driver.disconnect().await;
         }
-        let (tx, rx) = unbounded_channel();
+        self.backend = Backend::None;
+        self.pairing = None;
+        self.pending = None;
+    }
+
+    /// Connects straight to a console. With `load`, reads those values before returning.
+    pub async fn connect(&mut self, addr: SocketAddr, load: Option<RefreshScope>) -> Vec<String> {
+        self.disconnect().await;
+        let mut out = Vec::new();
+        let (tx, mut rx) = unbounded_channel();
         let mut d = X32Driver::new(self.opts.clone());
         let cfg = DeviceConfig {
             device_id: self.device_id.clone(),
@@ -183,47 +258,148 @@ impl Session {
             }
         }
         // Values read while loading are not news; drop those events.
-        let mut rx = rx;
         while rx.try_recv().is_ok() {}
-        self.driver = Some(d);
-        self.events = Some(rx);
+        self.backend = Backend::Local { driver: d, events: rx };
         out
     }
 
-    /// Takes the next driver event, waiting for one. Returns None when not connected.
-    pub async fn next_event(&mut self) -> Option<DriverEvent> {
-        match &mut self.events {
-            Some(rx) => rx.recv().await,
-            None => std::future::pending().await,
+    /// Connects to a Switchboard server. If it needs pairing, the next `pair` command (or
+    /// a line with just the code) finishes the connection.
+    pub async fn connect_server(&mut self, url: &str) -> Vec<String> {
+        self.disconnect().await;
+        let opts = ClientOptions {
+            url: url.to_string(),
+            client_id: self.state.client_id().to_string(),
+            device_name: self.state.device_name(),
+            token: self.state.token(url),
+            caps: Caps {
+                screen_reader_active: None,
+                tts_available: Some(false),
+                platform: Some("cli".into()),
+            },
+        };
+        match SyncClient::connect(opts).await {
+            Ok(Handshake::Ready(r)) => self.ready(r, url),
+            Ok(Handshake::NeedsPairing(p)) => {
+                let text = format!("{} Type pair followed by the code.", p.text);
+                self.pairing = Some((p, url.to_string()));
+                vec![text]
+            }
+            Err(e) => vec![format!("Could not connect to the server: {e}")],
         }
     }
 
-    /// Lines to print for a driver event: health changes always, watched remote changes.
-    pub fn describe_event(&self, e: &DriverEvent) -> Vec<String> {
-        let Some(d) = &self.driver else { return vec![] };
-        match e {
-            DriverEvent::Health(Health::Lost) => vec!["Lost contact with the console. Retrying.".into()],
-            DriverEvent::Health(Health::Connected) => vec![],
-            DriverEvent::Health(Health::Degraded) => vec!["The console connection is unreliable.".into()],
-            DriverEvent::Log(LogLevel::Info, m) if m.starts_with("Reconnected") => vec![m.clone()],
-            DriverEvent::ValueChanged {
-                path,
-                value,
-                source: Source::Device,
-            } => {
-                let watched = self
-                    .watches
-                    .iter()
-                    .any(|w| w.is_empty() || path == w || path.starts_with(&format!("{w}/")));
-                if !watched {
-                    return vec![];
-                }
-                match d.tree().param(path) {
-                    Some(def) => vec![self.line(def, value)],
-                    None => vec![],
-                }
+    /// Sends a pairing code.
+    pub async fn pair(&mut self, code: &str) -> Vec<String> {
+        let Some((p, url)) = self.pairing.take() else {
+            return vec!["No server is waiting for a pairing code. Use connect server HOST first.".into()];
+        };
+        match p.pair(code).await {
+            Ok(r) => {
+                let mut out = vec![format!("Paired as {}.", role_text(r.client.role()))];
+                out.extend(self.ready(r, &url));
+                out
             }
-            _ => vec![],
+            Err((Some(p), e)) => {
+                self.pairing = Some((p, url));
+                vec![e.to_string()]
+            }
+            Err((None, e)) => vec![e.to_string()],
+        }
+    }
+
+    fn ready(&mut self, r: Ready, url: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(t) = &r.new_token
+            && let Err(e) = self.state.set_token(url, t)
+        {
+            out.push(format!(
+                "Could not save the pairing, so you will need to pair again next time: {e}"
+            ));
+        }
+        let devices = r.client.devices();
+        out.push(format!(
+            "Connected to the server. {} device{}.",
+            devices.len(),
+            if devices.len() == 1 { "" } else { "s" }
+        ));
+        if !devices.iter().any(|d| d.id == self.device_id)
+            && let Some(d) = devices.first()
+        {
+            self.device_id = d.id.clone();
+        }
+        if let Some(d) = devices.iter().find(|d| d.id == self.device_id) {
+            out.push(format!("Using {}, device ID {}.", d.name, d.id));
+        } else {
+            out.push("The server has no devices yet.".into());
+        }
+        self.backend = Backend::Remote {
+            client: r.client,
+            events: r.events,
+        };
+        out
+    }
+
+    /// Takes the next event, waiting for one. Never returns while not connected.
+    pub async fn next_event(&mut self) -> Option<SessionEvent> {
+        match &mut self.backend {
+            Backend::Local { events, .. } => events.recv().await.map(SessionEvent::Driver),
+            Backend::Remote { events, .. } => events.recv().await.map(SessionEvent::Remote),
+            Backend::None => std::future::pending().await,
+        }
+    }
+
+    fn watched(&self, path: &str) -> bool {
+        self.watches
+            .iter()
+            .any(|w| w.is_empty() || path == w || path.starts_with(&format!("{w}/")))
+    }
+
+    /// Lines to print for an event: connection changes and announcements always, and
+    /// changes made elsewhere when watched.
+    pub fn describe_event(&self, e: &SessionEvent) -> Vec<String> {
+        match e {
+            SessionEvent::Driver(e) => match e {
+                DriverEvent::Health(Health::Lost) => vec!["Lost contact with the console. Retrying.".into()],
+                DriverEvent::Health(Health::Degraded) => vec!["The console connection is unreliable.".into()],
+                DriverEvent::Log(LogLevel::Info, m) if m.starts_with("Reconnected") => vec![m.clone()],
+                DriverEvent::ValueChanged {
+                    path,
+                    value,
+                    source: Source::Device,
+                } if self.watched(path) => match self.tree().and_then(|t| t.param(path).cloned()) {
+                    Some(def) => vec![self.line(&def, value)],
+                    None => vec![],
+                },
+                _ => vec![],
+            },
+            SessionEvent::Remote(e) => match e {
+                ClientEvent::Value { param, value, source } => {
+                    let Ok(id) = param.parse::<ParamId>() else {
+                        return vec![];
+                    };
+                    if id.device != self.device_id || !self.watched(&id.path) {
+                        return vec![];
+                    }
+                    let Some(def) = self.tree().and_then(|t| t.param(&id.path).cloned()) else {
+                        return vec![];
+                    };
+                    let Ok(v) = value_from_json(&def, value) else {
+                        return vec![];
+                    };
+                    let line = self.line(&def, &v);
+                    // Say who changed it only when it was not the console itself.
+                    if *source == ChangeSource::Device {
+                        vec![line]
+                    } else {
+                        vec![format!("{line}, from another app")]
+                    }
+                }
+                ClientEvent::Announce(a) => vec![a.text.clone()],
+                ClientEvent::Error(m) => vec![m.clone()],
+                ClientEvent::Disconnected => vec!["The connection to the server closed.".into()],
+                ClientEvent::Health { .. } | ClientEvent::TreeChanged(_) => vec![],
+            },
         }
     }
 
@@ -231,7 +407,7 @@ impl Session {
         format!("{}: {}", def.name, speak_value(def, v, self.fmt))
     }
 
-    /// Resolves user input to a path on our device.
+    /// Resolves user input to a path on the current device.
     fn resolve(&self, raw: &str) -> Result<String, String> {
         if raw.contains(':') {
             let id: ParamId = raw.parse().map_err(|e: sb_model::IdError| e.to_string())?;
@@ -247,15 +423,34 @@ impl Session {
         }
     }
 
-    fn driver(&self) -> Result<&X32Driver, String> {
-        self.driver
-            .as_ref()
-            .ok_or_else(|| "Not connected. Use connect HOST, or connect mock.".to_string())
+    fn not_connected() -> String {
+        "Not connected. Use connect HOST, connect server HOST, or connect mock.".to_string()
+    }
+
+    fn tree(&self) -> Option<Arc<ParamTree>> {
+        match &self.backend {
+            Backend::Local { driver, .. } => Some(driver.tree()),
+            Backend::Remote { client, .. } => client.tree(&self.device_id),
+            Backend::None => None,
+        }
+    }
+
+    fn value(&self, path: &str) -> Option<Value> {
+        match &self.backend {
+            Backend::Local { driver, .. } => driver.value(path),
+            Backend::Remote { client, .. } => {
+                let tree = client.tree(&self.device_id)?;
+                let def = tree.param(path)?;
+                let j = client.value(&format!("{}:{path}", self.device_id))?;
+                value_from_json(def, &j).ok()
+            }
+            Backend::None => None,
+        }
     }
 
     /// Finds a parameter: the path itself, or a group's role parameter.
     fn param_or_role(&self, path: &str, role: Role) -> Result<ParamDef, String> {
-        let tree = self.driver()?.tree();
+        let tree = self.tree().ok_or_else(Self::not_connected)?;
         if let Some(p) = tree.param(path) {
             return Ok(p.clone());
         }
@@ -269,43 +464,67 @@ impl Session {
     }
 
     async fn apply(&mut self, def: &ParamDef, action: Action) -> Vec<String> {
-        if def.dangerous == Danger::Confirm && !self.assume_yes {
-            let confirmed = matches!(&self.pending, Some(p) if p.path == def.path && p.action == action && p.at.elapsed() <= CONFIRM_WINDOW);
-            if !confirmed {
-                self.pending = Some(Pending {
-                    path: def.path.clone(),
-                    action,
-                    at: Instant::now(),
-                });
-                return vec![format!(
-                    "{} needs confirmation. Repeat the command within 3 seconds to confirm.",
-                    def.name
-                )];
-            }
-        }
-        self.pending = None;
-        let d = match self.driver() {
-            Ok(d) => d,
-            Err(e) => return vec![e],
-        };
-        match action {
-            Action::Set(v) => match d.set(&def.path, v).await {
-                Ok(()) => {
-                    let held = d.value(&def.path).unwrap_or(Value::Trigger);
-                    vec![self.line(def, &held)]
+        let repeat = matches!(&self.pending, Some(p) if p.path == def.path && p.action == action && p.at.elapsed() <= CONFIRM_WINDOW);
+        let pending = self.pending.take();
+        match &self.backend {
+            Backend::None => vec![Self::not_connected()],
+            Backend::Local { driver, .. } => {
+                if def.dangerous == Danger::Confirm && !self.assume_yes && !repeat {
+                    self.pending = Some(Pending {
+                        path: def.path.clone(),
+                        action,
+                        at: Instant::now(),
+                        token: None,
+                    });
+                    return vec![format!(
+                        "{} needs confirmation. Repeat the command within 3 seconds to confirm.",
+                        def.name
+                    )];
                 }
-                Err(e) => vec![e.to_string()],
-            },
-            Action::Trigger => match d.trigger(&def.path).await {
-                Ok(()) => vec![format!("{}: done.", def.name)],
-                Err(e) => vec![e.to_string()],
-            },
+                match action {
+                    Action::Set(v) => match driver.set(&def.path, v).await {
+                        Ok(()) => vec![self.line(def, &driver.value(&def.path).unwrap_or(Value::Trigger))],
+                        Err(e) => vec![e.to_string()],
+                    },
+                    Action::Trigger => match driver.trigger(&def.path).await {
+                        Ok(()) => vec![format!("{}: done.", def.name)],
+                        Err(e) => vec![e.to_string()],
+                    },
+                }
+            }
+            Backend::Remote { client, .. } => {
+                let param = format!("{}:{}", self.device_id, def.path);
+                let token = if repeat { pending.and_then(|p| p.token) } else { None };
+                let reply = match &action {
+                    Action::Set(v) => client.set(&param, value_to_json(v), token).await,
+                    Action::Trigger => client.trigger(&param, token).await,
+                };
+                match reply {
+                    Ok(Reply::Applied(j)) => match value_from_json(def, &j) {
+                        Ok(v) => vec![self.line(def, &v)],
+                        Err(_) => vec![format!("{}: done.", def.name)],
+                    },
+                    Ok(Reply::Done) => vec![format!("{}: done.", def.name)],
+                    Ok(Reply::NeedsConfirm { token, text }) => {
+                        self.pending = Some(Pending {
+                            path: def.path.clone(),
+                            action,
+                            at: Instant::now(),
+                            token: Some(token),
+                        });
+                        vec![format!("{text} Repeat the command within 3 seconds.")]
+                    }
+                    Err(e) => vec![e.to_string()],
+                }
+            }
         }
     }
 
-    /// Reads values under `path` if any are missing (for one-shot use).
+    /// Reads values under `path` if any are missing (local one-shot use).
     async fn ensure_loaded(&self, path: &str) {
-        let Ok(d) = self.driver() else { return };
+        let Backend::Local { driver: d, .. } = &self.backend else {
+            return;
+        };
         let tree = d.tree();
         let missing = tree
             .params_under(path)
@@ -327,28 +546,33 @@ impl Session {
         if cmd == "sb" {
             return Box::pin(self.run(&args.join(" "))).await;
         }
+        // While pairing, a line with only the code is the code.
+        if self.pairing.is_some() && args.is_empty() && cmd.chars().all(|c| c.is_ascii_digit()) {
+            return (Flow::Continue, self.pair(&cmd).await);
+        }
         let out = match (cmd.as_str(), args) {
             ("help" | "?", _) => HELP.iter().map(|s| s.to_string()).collect(),
             ("quit" | "exit" | "q", _) => return (Flow::Quit, vec!["Goodbye.".into()]),
+            ("connect", ["server", host]) => match server_url(host) {
+                Ok(url) => self.connect_server(&url).await,
+                Err(e) => vec![e],
+            },
             ("connect", [host]) => {
-                let addr = if host.eq_ignore_ascii_case("mock") {
-                    self.start_mock().await
-                } else {
-                    parse_host(host)
-                };
+                let addr = if host.eq_ignore_ascii_case("mock") { self.start_mock().await } else { parse_host(host) };
                 match addr {
                     Ok(a) => self.connect(a, Some(RefreshScope::All)).await,
                     Err(e) => vec![e],
                 }
             }
-            ("connect", _) => vec!["Say which console, for example connect 192.168.1.50, or connect mock.".into()],
+            ("connect", _) => vec!["Say what to connect to, for example connect 192.168.1.50, connect server 192.168.1.20, or connect mock.".into()],
+            ("pair", code) if !code.is_empty() => self.pair(&code.join("")).await,
+            ("discover", _) => discover(Duration::from_secs(3)).await,
+            ("devices", _) => self.devices(),
+            ("use", [dev]) => self.use_device(dev),
             ("info", _) => self.info(),
             ("short", [onoff]) => {
                 self.fmt.short_form = onoff.eq_ignore_ascii_case("on");
-                vec![format!(
-                    "Short form {}.",
-                    if self.fmt.short_form { "on" } else { "off" }
-                )]
+                vec![format!("Short form {}.", if self.fmt.short_form { "on" } else { "off" })]
             }
             ("ls", rest) => self.ls(rest.first().copied().unwrap_or("")).await,
             ("get", [id]) => self.get(id).await,
@@ -373,15 +597,9 @@ impl Session {
                     },
                     None => String::new(),
                 };
-                let what = if p.is_empty() {
-                    "everything".to_string()
-                } else {
-                    p.clone()
-                };
+                let what = if p.is_empty() { "everything".to_string() } else { p.clone() };
                 self.watches.push(p);
-                vec![format!(
-                    "Watching {what}. Changes made on the console will be reported. Use unwatch to stop."
-                )]
+                vec![format!("Watching {what}. Changes made elsewhere will be reported. Use unwatch to stop.")]
             }
             ("unwatch", _) => {
                 self.watches.clear();
@@ -401,25 +619,68 @@ impl Session {
         (Flow::Continue, out)
     }
 
-    fn info(&self) -> Vec<String> {
-        let Ok(d) = self.driver() else {
-            return vec!["Not connected.".into()];
-        };
-        let mut out = Vec::new();
-        if let Some(i) = d.info() {
-            out.push(format!("Name: {}", i.name));
-            out.push(format!("Model: {}", i.model));
-            out.push(format!("Firmware: {}", i.firmware));
+    fn devices(&self) -> Vec<String> {
+        match &self.backend {
+            Backend::Remote { client, .. } => {
+                let mut out: Vec<String> = client
+                    .devices()
+                    .iter()
+                    .map(|d| format!("{}: {}, {}", d.id, d.name, health_text(d.health)))
+                    .collect();
+                if out.is_empty() {
+                    out.push("The server has no devices.".into());
+                }
+                out
+            }
+            Backend::Local { .. } => vec![format!("{}: connected directly", self.device_id)],
+            Backend::None => vec![Self::not_connected()],
         }
-        out.push(format!("Device ID: {}", self.device_id));
-        let state = match d.health() {
-            Some(Health::Connected) => "connected",
-            Some(Health::Degraded) => "unreliable",
-            Some(Health::Lost) => "lost, retrying",
-            None => "not connected",
-        };
-        out.push(format!("Connection: {state}"));
-        out.push(format!("Values loaded: {}", d.loaded_count()));
+    }
+
+    fn use_device(&mut self, dev: &str) -> Vec<String> {
+        match &self.backend {
+            Backend::Remote { client, .. } => match client.devices().iter().find(|d| d.id == dev) {
+                Some(d) => {
+                    self.device_id = d.id.clone();
+                    vec![format!("Using {}.", d.name)]
+                }
+                None => vec![format!("There is no device called {dev}. Type devices for the list.")],
+            },
+            _ => vec!["Choosing a device works when connected to a server.".into()],
+        }
+    }
+
+    fn info(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match &self.backend {
+            Backend::None => return vec!["Not connected.".into()],
+            Backend::Local { driver: d, .. } => {
+                if let Some(i) = d.info() {
+                    out.push(format!("Name: {}", i.name));
+                    out.push(format!("Model: {}", i.model));
+                    out.push(format!("Firmware: {}", i.firmware));
+                }
+                out.push(format!("Device ID: {}", self.device_id));
+                let state = match d.health() {
+                    Some(Health::Connected) => "connected",
+                    Some(Health::Degraded) => "unreliable",
+                    Some(Health::Lost) => "lost, retrying",
+                    None => "not connected",
+                };
+                out.push(format!("Connection: {state}"));
+                out.push(format!("Values loaded: {}", d.loaded_count()));
+            }
+            Backend::Remote { client, .. } => {
+                out.push(format!("Server ID: {}", client.server_id()));
+                out.push(format!("Role: {}", role_text(client.role())));
+                if let Some(d) = client.devices().iter().find(|d| d.id == self.device_id) {
+                    out.push(format!("Device: {}", d.name));
+                    out.push(format!("Device ID: {}", d.id));
+                    out.push(format!("Connection: {}", health_text(d.health)));
+                }
+                out.push(format!("Values loaded: {}", client.value_count()));
+            }
+        }
         out
     }
 
@@ -428,10 +689,9 @@ impl Session {
             Ok(p) => p,
             Err(e) => return vec![e],
         };
-        let Ok(d) = self.driver() else {
-            return vec!["Not connected.".into()];
+        let Some(tree) = self.tree() else {
+            return vec![Self::not_connected()];
         };
-        let tree = d.tree();
         let parent = if path.is_empty() { None } else { Some(path.as_str()) };
         if parent.is_some() && tree.group(&path).is_none() && tree.param(&path).is_none() {
             return vec![format!("There is nothing called {path}. Try ls.")];
@@ -442,7 +702,7 @@ impl Session {
             .map(|g| format!("{}: {}", g.path, g.name))
             .collect();
         for p in tree.params().iter().filter(|p| p.group == path || p.path == path) {
-            out.push(match d.value(&p.path) {
+            out.push(match self.value(&p.path) {
                 Some(v) if p.kind != ParamKind::Trigger => format!("{}: {}", p.path, self.line(p, &v)),
                 _ => format!("{}: {}", p.path, p.name),
             });
@@ -458,15 +718,15 @@ impl Session {
             Ok(p) => p,
             Err(e) => return vec![e],
         };
-        let Ok(d) = self.driver() else {
-            return vec!["Not connected.".into()];
-        };
+        if self.tree().is_none() {
+            return vec![Self::not_connected()];
+        }
         self.ensure_loaded(&path).await;
-        let tree = d.tree();
+        let tree = self.tree().expect("connected");
         if let Some(p) = tree.param(&path) {
-            return vec![match d.value(&path) {
+            return vec![match self.value(&path) {
                 Some(v) => self.line(p, &v),
-                None => format!("{}: unknown. The console did not answer.", p.name),
+                None => format!("{}: unknown. The device did not answer.", p.name),
             }];
         }
         if tree.group(&path).is_some() {
@@ -474,7 +734,7 @@ impl Session {
                 .params()
                 .iter()
                 .filter(|p| p.group == path && p.kind != ParamKind::Trigger)
-                .map(|p| match d.value(&p.path) {
+                .map(|p| match self.value(&p.path) {
                     Some(v) => self.line(p, &v),
                     None => format!("{}: unknown", p.name),
                 })
@@ -503,7 +763,7 @@ impl Session {
             Err(e) => return vec![e],
         };
         self.ensure_loaded(&def.path).await;
-        let Some(cur) = self.driver.as_ref().and_then(|d| d.value(&def.path)) else {
+        let Some(cur) = self.value(&def.path) else {
             return vec![format!("{}: the current value is not known yet.", def.name)];
         };
         match step_value(&def, &cur, steps, size) {
@@ -521,15 +781,14 @@ impl Session {
     }
 
     async fn scenes(&self) -> Vec<String> {
-        let Ok(d) = self.driver() else {
-            return vec!["Not connected.".into()];
+        let Some(tree) = self.tree() else {
+            return vec![Self::not_connected()];
         };
         self.ensure_loaded("scene").await;
-        let tree = d.tree();
         let out: Vec<String> = tree
             .params_under("scene")
             .filter(|p| p.path.ends_with("/name"))
-            .filter_map(|p| match d.value(&p.path) {
+            .filter_map(|p| match self.value(&p.path) {
                 Some(Value::Text(t)) if !t.trim().is_empty() => {
                     let n: u32 = p.path[6..9].parse().unwrap_or(0);
                     Some(format!("Scene {n}: {}", t.trim()))
@@ -543,4 +802,58 @@ impl Session {
             out
         }
     }
+}
+
+fn role_text(r: sb_sync::Role) -> &'static str {
+    match r {
+        sb_sync::Role::Admin => "admin",
+        sb_sync::Role::Operator => "operator",
+        sb_sync::Role::Viewer => "viewer",
+    }
+}
+
+/// Looks for servers advertised with mDNS.
+pub async fn discover(wait: Duration) -> Vec<String> {
+    let daemon = match mdns_sd::ServiceDaemon::new() {
+        Ok(d) => d,
+        Err(e) => return vec![format!("Could not search the network: {e}")],
+    };
+    let rx = match daemon.browse(sb_sync::MDNS_SERVICE) {
+        Ok(r) => r,
+        Err(e) => return vec![format!("Could not search the network: {e}")],
+    };
+    let mut found = Vec::new();
+    let deadline = Instant::now() + wait;
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match tokio::time::timeout(left, rx.recv_async()).await {
+            Ok(Ok(mdns_sd::ServiceEvent::ServiceResolved(info))) => {
+                let name = info
+                    .get_fullname()
+                    .trim_end_matches(sb_sync::MDNS_SERVICE)
+                    .trim_end_matches('.')
+                    .to_string();
+                let addr = info
+                    .get_addresses()
+                    .iter()
+                    .find(|a| a.is_ipv4())
+                    .or(info.get_addresses().iter().next())
+                    .map(|a| a.to_string());
+                if let Some(a) = addr {
+                    let line = format!("{name} at {a}:{}", info.get_port());
+                    if !found.contains(&line) {
+                        found.push(line);
+                    }
+                }
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
+    let _ = daemon.shutdown();
+    if found.is_empty() {
+        found.push("No servers found. You can still connect with connect server and an address.".into());
+    } else {
+        found.push("Connect with connect server and the address.".into());
+    }
+    found
 }

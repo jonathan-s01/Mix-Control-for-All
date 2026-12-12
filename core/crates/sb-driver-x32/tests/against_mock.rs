@@ -222,3 +222,30 @@ async fn survives_packet_loss() {
     d.wait_idle(Duration::from_millis(150), Duration::from_secs(5)).await;
     assert!(d.loaded_count() > first);
 }
+
+#[tokio::test]
+async fn sets_jump_ahead_of_a_full_refresh() {
+    let mock = MockX32::start(MockX32Options::default()).await.unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut d = X32Driver::new(X32Options {
+        max_messages_per_second: 300,
+        ..fast()
+    });
+    let cfg = DeviceConfig {
+        device_id: "x32-main".into(),
+        address: mock.addr(),
+        max_messages_per_second: None,
+    };
+    d.connect(&cfg, tx).await.unwrap();
+    // About 7 seconds of queries at 300 per second.
+    d.refresh(RefreshScope::All).await.unwrap();
+    sleep(Duration::from_millis(50)).await;
+    let started = Instant::now();
+    d.set("ch/09/mute", Value::Bool(true)).await.unwrap();
+    until(|| mock.get("/ch/09/mix/on") == Some(vec![OscType::Int(0)])).await;
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "set waited {:?}",
+        started.elapsed()
+    );
+}

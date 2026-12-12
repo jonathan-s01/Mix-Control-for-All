@@ -11,4 +11,14 @@ publish.workspace = true
 [lints]
 workspace = true
 [dependencies]
+sb-model.workspace = true
+sb-driver-api.workspace = true
+sb-announce.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+sb-driver-x32.workspace = true
+sb-driver-mock.workspace = true
 

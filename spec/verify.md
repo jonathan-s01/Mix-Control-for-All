@@ -17,6 +17,8 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 11. Linked bus pairs and stereo sends (spec 7.3). Not handled yet: each bus is separate.
 12. Stepping up from off lands on minus 60 dB (spec 8.4).
 13. App store exception wording (spec 17).
+14. mDNS advertising and discovery on a Raspberry Pi and on iPadOS (tested only on one Linux machine so far).
+15. Server performance on a Raspberry Pi: the 100 ms change delivery was measured on one computer over loopback.
 
 ## Open, not used by code yet
 

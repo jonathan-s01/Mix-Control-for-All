@@ -74,3 +74,29 @@ Reason: the console does not acknowledge /xremote, so a regular probe is needed 
 
 ## 2026-12-12: Meters and discovery are not in M1
 Spec 7.4 meters and 7.1 broadcast discovery are deferred; they are not in the M1 acceptance criteria. sb meter says so. Manual IP entry works.
+
+## 2026-12-12: Pairing adds three messages
+Spec 14.2 describes pairing but 14.3 has no messages for it. Added: pairing_required (server asks for the code), pair (client sends it), paired (server returns the token and role). The client then gets welcome as usual. Five wrong codes or five minutes end the attempt. The first client ever paired becomes admin; later ones are operators.
+Reason: needed to implement 14.2.
+
+## 2026-12-12: Tokens are stored as SHA-256 hashes
+clients.json in the server's data folder holds only hashes, and is readable only by its owner on Linux and macOS.
+Reason: a copied data folder should not let someone control the console.
+
+## 2026-12-12: Dangerous actions are confirmed by the server
+set, nudge and trigger accept confirm_token. A dangerous action without a valid token gets confirm_required with a new token, valid for 3 seconds and for the same parameter and value only. Clients cannot skip this.
+Reason: spec 12, enforced in one place so every client behaves the same.
+
+## 2026-12-12: Requests carry a transaction ID and get a direct reply
+A set or nudge is answered with a delta to that client carrying its txn; errors and confirm_required carry it too. A trigger is answered with an announcement whose coalesce key is the txn. Other clients get the change in their normal coalesced deltas; the setter does not get it twice.
+Reason: clients need to know the result of their own action, and the value the device actually holds after quantizing.
+
+## 2026-12-12: Sets go before bulk reads in the X32 driver
+The driver keeps two outgoing queues. Sets, actions and keep-alives go first; queries for a refresh go after.
+Reason: during a full refresh (about 2,100 values), a user's change must not wait several seconds.
+
+## 2026-12-12: The config schema validates every load and save, with backups
+Saving keeps the previous file in a backups folder (last 50). config_apply, undo and redo from clients answer not_supported until the panel editor in M5.
+
+## 2026-12-12: Speaking the pairing code through the server's own audio is not built yet
+The server prints the code with spaces between the digits so screen readers read them one at a time. Local speech output comes later.

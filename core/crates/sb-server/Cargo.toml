@@ -11,6 +11,28 @@ publish.workspace = true
 [lints]
 workspace = true
 [dependencies]
+sb-model.workspace = true
+sb-driver-api.workspace = true
+sb-driver-x32.workspace = true
+sb-driver-mock.workspace = true
+sb-engine.workspace = true
+sb-announce.workspace = true
+sb-sync.workspace = true
+sb-config.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+getrandom.workspace = true
+sha2 = "0.11"
+mdns-sd.workspace = true
+hostname = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
 
 
 [[bin]]

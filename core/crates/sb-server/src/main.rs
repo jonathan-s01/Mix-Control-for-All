@@ -1,7 +1,280 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
 
-//! Switchboard headless server. Placeholder until milestone M2 (spec section 14).
+//! sb-server: runs the core in server mode (spec 4.2).
 
-fn main() {
-    println!("sb-server is not built yet. It arrives in milestone M2. Use the sb command-line client for now.");
+use std::net::ToSocketAddrs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
+use sb_config::{Config, DeviceEntry};
+use sb_driver_api::{DeviceConfig, RefreshScope};
+use sb_driver_mock::{MockX32, MockX32Options};
+use sb_driver_x32::X32Driver;
+use sb_engine::Engine;
+use sb_server::{ClientStore, Server};
+use sb_sync::{DEFAULT_PORT, MDNS_SERVICE, PROTOCOL_VERSION, Role};
+
+/// Switchboard server. Holds device connections and serves apps and sb over WebSocket.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// Folder for config.json, clients.json and backups.
+    #[arg(long, default_value = "switchboard-data")]
+    data_dir: PathBuf,
+    /// Address and port to listen on.
+    #[arg(long, default_value_t = format!("0.0.0.0:{DEFAULT_PORT}"))]
+    listen: String,
+    /// Name shown and spoken to users. Defaults to the computer's name.
+    #[arg(long)]
+    name: Option<String>,
+    /// Add an X32 at this address to the config (saved), optionally with :PORT.
+    #[arg(long)]
+    x32: Option<String>,
+    /// Start a built-in fake X32 for testing (not saved to the config).
+    #[arg(long)]
+    mock: bool,
+    /// Do not advertise the server on the network with mDNS.
+    #[arg(long)]
+    no_mdns: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Manage paired clients.
+    Clients {
+        #[command(subcommand)]
+        action: ClientsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ClientsAction {
+    /// List paired clients, one per line.
+    List,
+    /// Remove a client. It must pair again to connect.
+    Revoke {
+        /// Client ID.
+        client_id: String,
+    },
+    /// Rename a client.
+    Rename {
+        /// Client ID.
+        client_id: String,
+        /// New name.
+        name: String,
+    },
+    /// Change a client's role: admin, operator or viewer.
+    Role {
+        /// Client ID.
+        client_id: String,
+        /// New role.
+        role: String,
+    },
+}
+
+fn role_name(r: Role) -> &'static str {
+    match r {
+        Role::Admin => "admin",
+        Role::Operator => "operator",
+        Role::Viewer => "viewer",
+    }
+}
+
+fn clients_command(store: &mut ClientStore, action: ClientsAction) -> anyhow::Result<()> {
+    match action {
+        ClientsAction::List => {
+            if store.list().is_empty() {
+                println!("No clients are paired.");
+            }
+            for c in store.list() {
+                println!("{}: {}, {}", c.client_id, c.name, role_name(c.role));
+            }
+        }
+        ClientsAction::Revoke { client_id } => {
+            if store.revoke(&client_id)? {
+                println!("Revoked {client_id}.");
+            } else {
+                bail!("There is no client called {client_id}.");
+            }
+        }
+        ClientsAction::Rename { client_id, name } => {
+            if store.rename(&client_id, &name)? {
+                println!("Renamed {client_id} to {name}.");
+            } else {
+                bail!("There is no client called {client_id}.");
+            }
+        }
+        ClientsAction::Role { client_id, role } => {
+            let r = match role.as_str() {
+                "admin" => Role::Admin,
+                "operator" => Role::Operator,
+                "viewer" => Role::Viewer,
+                _ => bail!("The role must be admin, operator or viewer."),
+            };
+            if store.set_role(&client_id, r)? {
+                println!("{client_id} is now {role}. It takes effect the next time it connects.");
+            } else {
+                bail!("There is no client called {client_id}.");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Spaces the digits so screen readers read them one at a time.
+fn spaced(code: &str) -> String {
+    code.chars().map(String::from).collect::<Vec<_>>().join(" ")
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_ansi(false)
+        .without_time()
+        .init();
+    let args = Args::parse();
+    let mut store = ClientStore::open(&args.data_dir.join("clients.json"))
+        .with_context(|| format!("Could not open {}", args.data_dir.display()))?;
+    if let Some(Command::Clients { action }) = args.command {
+        return clients_command(&mut store, action);
+    }
+
+    let config_path = args.data_dir.join("config.json");
+    let mut config = if config_path.exists() {
+        sb_config::load(&config_path)?
+    } else {
+        Config::default()
+    };
+    if let Some(host) = &args.x32 {
+        config.devices.retain(|d| d.id != "x32-main");
+        let (h, port) = match host.rsplit_once(':') {
+            Some((h, p)) if !h.contains(':') => (h.to_string(), Some(p.parse().context("The port must be a number.")?)),
+            _ => (host.clone(), None),
+        };
+        config.devices.push(DeviceEntry {
+            id: "x32-main".into(),
+            driver: "x32".into(),
+            name: "X32".into(),
+            host: Some(h),
+            port,
+            max_messages_per_second: None,
+        });
+        sb_config::save(&config_path, &config)?;
+        println!("Saved the X32 at {host} to {}.", config_path.display());
+    }
+
+    let host_name = hostname::get()
+        .ok()
+        .and_then(|h| h.into_string().ok())
+        .unwrap_or_else(|| "switchboard".into());
+    let name = args.name.clone().unwrap_or_else(|| host_name.clone());
+    let mut engine = Engine::new();
+    let mut _mock = None;
+    if args.mock {
+        let m = MockX32::start(MockX32Options {
+            demo_names: true,
+            ..Default::default()
+        })
+        .await?;
+        let cfg = DeviceConfig {
+            device_id: "x32-mock".into(),
+            address: m.addr(),
+            max_messages_per_second: None,
+        };
+        engine
+            .add_device("Mock X32", Box::new(X32Driver::default()), cfg)
+            .await?;
+        println!("Started a mock X32 as device x32-mock.");
+        _mock = Some(m);
+    }
+    for d in &config.devices {
+        if d.driver != "x32" {
+            println!("Skipping {}: the {} driver is not available yet.", d.name, d.driver);
+            continue;
+        }
+        let Some(host) = &d.host else {
+            println!("Skipping {}: it has no host.", d.name);
+            continue;
+        };
+        let port = d.port.unwrap_or(10023);
+        let Some(address) = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()) else {
+            println!("Skipping {}: could not find the address {host}.", d.name);
+            continue;
+        };
+        let cfg = DeviceConfig {
+            device_id: d.id.clone(),
+            address,
+            max_messages_per_second: d.max_messages_per_second,
+        };
+        match engine
+            .add_device(d.name.clone(), Box::new(X32Driver::default()), cfg)
+            .await
+        {
+            Ok(()) => println!("Connected to {} at {address}.", d.name),
+            Err(e) => println!("Could not connect to {}: {e}", d.name),
+        }
+    }
+    for d in engine.devices() {
+        if let Some(drv) = engine.driver(&d.id) {
+            let _ = drv.refresh(RefreshScope::All).await;
+        }
+    }
+    if engine.devices().is_empty() {
+        println!("No devices are connected. Start with --x32 ADDRESS, or --mock to try a fake console.");
+    }
+
+    let display_name = name.clone();
+    let server = Server::new(
+        engine,
+        store,
+        name.clone(),
+        Arc::new(move |device: &str, code: &str| {
+            // VERIFY: speaking the code through the server's own audio (spec 14.2) is not built yet.
+            println!("Pairing code for {device}: {}", spaced(code));
+            let _ = &display_name;
+        }),
+    );
+    *server.config.lock().unwrap() = serde_json::to_value(&config)?;
+    let listener = sb_sync::transport::listen(&args.listen).await?;
+    let port = listener.local_addr()?.port();
+    println!("{name} is listening on port {port}.");
+
+    let _mdns = if args.no_mdns {
+        None
+    } else {
+        advertise(&name, &host_name, port, server.clients.lock().unwrap().server_id())
+    };
+    tokio::select! {
+        _ = server.serve(listener) => {}
+        _ = tokio::signal::ctrl_c() => println!("Stopped."),
+    }
+    Ok(())
+}
+
+fn advertise(name: &str, host: &str, port: u16, server_id: &str) -> Option<mdns_sd::ServiceDaemon> {
+    let daemon = match mdns_sd::ServiceDaemon::new() {
+        Ok(d) => d,
+        Err(e) => {
+            println!("Not advertising on the network: {e}");
+            return None;
+        }
+    };
+    let props = [("protocol", PROTOCOL_VERSION), ("server_id", server_id)];
+    let info = mdns_sd::ServiceInfo::new(MDNS_SERVICE, name, &format!("{host}.local."), "", port, &props[..])
+        .map(|i| i.enable_addr_auto());
+    match info.and_then(|i| daemon.register(i)) {
+        Ok(()) => {
+            println!("Advertising on the network as {name}.");
+            Some(daemon)
+        }
+        Err(e) => {
+            println!("Not advertising on the network: {e}");
+            None
+        }
+    }
 }

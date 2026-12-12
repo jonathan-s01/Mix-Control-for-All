@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Switchboard server (spec sections 4.2 and 14): the engine plus a WebSocket listener,
+//! pairing, snapshots and coalesced deltas.
+
+pub mod clients;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sb_announce::{Announcement, Category, Priority};
+use sb_driver_api::{Health, Source};
+use sb_engine::{Engine, EngineError, EngineEvent, Outcome};
+use sb_model::{FormatOptions, ParamId, StepSize, speak_value};
+use sb_sync::transport::{self, Connection};
+use sb_sync::{
+    Change, ChangeSource, DeviceInfo, HealthState, Message, NudgeSize, PROTOCOL_VERSION, Role, WireAnnouncement,
+    compatible, now_ms, value_from_json, value_to_json,
+};
+use tokio::net::TcpListener;
+use tokio::sync::broadcast::error::RecvError;
+
+pub use clients::ClientStore;
+
+/// Deltas are sent at most this often per client (spec 14.4: up to 30 updates per second).
+pub const DELTA_INTERVAL: Duration = Duration::from_millis(33);
+/// Wrong pairing codes allowed per connection.
+pub const PAIRING_ATTEMPTS: u32 = 5;
+/// How long a pairing code is valid.
+pub const PAIRING_TTL: Duration = Duration::from_secs(300);
+
+/// Called with (device name, code) when a client needs pairing, so the server can show and
+/// speak the code.
+pub type PairingDisplay = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// Shared server state.
+pub struct Server {
+    /// The engine.
+    pub engine: Arc<Engine>,
+    /// Paired clients.
+    pub clients: Arc<Mutex<ClientStore>>,
+    /// Shown to users.
+    pub server_name: String,
+    /// The current config, sent on config_get.
+    pub config: Arc<Mutex<serde_json::Value>>,
+    pairing_display: PairingDisplay,
+}
+
+impl Server {
+    /// A server around an engine.
+    pub fn new(
+        engine: Engine,
+        clients: ClientStore,
+        server_name: impl Into<String>,
+        display: PairingDisplay,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            engine: Arc::new(engine),
+            clients: Arc::new(Mutex::new(clients)),
+            server_name: server_name.into(),
+            config: Arc::new(Mutex::new(serde_json::json!({}))),
+            pairing_display: display,
+        })
+    }
+
+    /// Accepts connections forever.
+    pub async fn serve(self: Arc<Self>, listener: TcpListener) {
+        loop {
+            let Ok((stream, peer)) = listener.accept().await else {
+                continue;
+            };
+            let me = self.clone();
+            tokio::spawn(async move {
+                match transport::accept(stream).await {
+                    Ok(conn) => me.handle(conn).await,
+                    Err(e) => tracing::warn!("WebSocket handshake with {peer} failed: {e}"),
+                }
+            });
+        }
+    }
+
+    fn server_id(&self) -> String {
+        self.clients.lock().unwrap().server_id().to_string()
+    }
+
+    fn device_infos(&self, scope: &HashSet<String>) -> Vec<DeviceInfo> {
+        self.engine
+            .devices()
+            .into_iter()
+            .filter(|d| scope.is_empty() || scope.contains(&d.id))
+            .map(|d| {
+                let (model, firmware) = self.driver_info(&d.id);
+                DeviceInfo {
+                    id: d.id,
+                    kind: d.kind,
+                    name: d.name,
+                    model,
+                    firmware,
+                    health: health(d.health),
+                }
+            })
+            .collect()
+    }
+
+    fn driver_info(&self, _device: &str) -> (Option<String>, Option<String>) {
+        // Driver-specific details arrive through a capability query in a later milestone.
+        (None, None)
+    }
+
+    fn snapshot(&self, scope: &HashSet<String>) -> Message {
+        let devices = self.device_infos(scope);
+        let mut trees = BTreeMap::new();
+        let mut values = BTreeMap::new();
+        for d in &devices {
+            if let Ok(t) = self.engine.tree(&d.id) {
+                trees.insert(d.id.clone(), (*t).clone());
+            }
+            for (id, v) in self.engine.values(&d.id) {
+                values.insert(id.to_string(), value_to_json(&v));
+            }
+        }
+        Message::Snapshot {
+            devices,
+            trees,
+            values,
+            config: None,
+        }
+    }
+
+    /// Runs one client connection to the end.
+    pub async fn handle(self: Arc<Self>, mut conn: Connection) {
+        let Some(Ok(Message::Hello {
+            protocol,
+            client_id,
+            device_name,
+            token,
+            ..
+        })) = conn.rx.recv().await
+        else {
+            let _ = conn.tx.send(Message::error(
+                "expected_hello",
+                "The first message must be hello.",
+                None,
+            ));
+            return;
+        };
+        if !compatible(&protocol) {
+            let _ = conn.tx.send(Message::error(
+                "protocol_mismatch",
+                format!(
+                    "This server speaks protocol version {PROTOCOL_VERSION} and the app speaks {protocol}. Update whichever is older."
+                ),
+                None,
+            ));
+            return;
+        }
+        let known = token
+            .as_deref()
+            .and_then(|t| self.clients.lock().unwrap().check(t).map(|c| c.role));
+        let role = match known {
+            Some(r) => r,
+            None => match self.pair(&mut conn, &client_id, &device_name).await {
+                Some(r) => r,
+                None => return,
+            },
+        };
+        let _ = conn.tx.send(Message::Welcome {
+            server_id: self.server_id(),
+            protocol: PROTOCOL_VERSION.into(),
+            role,
+            config_rev: 0,
+        });
+        tracing::info!("{device_name} connected as {role:?}");
+        ClientSession {
+            server: self.clone(),
+            conn,
+            role,
+            scope: None,
+            pending: BTreeMap::new(),
+            own: HashMap::new(),
+        }
+        .run()
+        .await;
+        tracing::info!("{device_name} disconnected");
+    }
+
+    async fn pair(&self, conn: &mut Connection, client_id: &str, device_name: &str) -> Option<Role> {
+        let code = clients::pairing_code();
+        (self.pairing_display)(device_name, &code);
+        let _ = conn.tx.send(Message::PairingRequired {
+            text: format!("Enter the 6-digit pairing code shown on {}.", self.server_name),
+        });
+        let started = Instant::now();
+        let mut left = PAIRING_ATTEMPTS;
+        while let Some(m) = conn.rx.recv().await {
+            if started.elapsed() > PAIRING_TTL {
+                let _ = conn.tx.send(Message::error(
+                    "pairing_expired",
+                    "The pairing code expired. Connect again for a new one.",
+                    None,
+                ));
+                return None;
+            }
+            match m {
+                Ok(Message::Pair { code: c }) if c.trim() == code => {
+                    let paired = self.clients.lock().unwrap().pair(client_id, device_name);
+                    return match paired {
+                        Ok((token, role)) => {
+                            let _ = conn.tx.send(Message::Paired { token, role });
+                            Some(role)
+                        }
+                        Err(e) => {
+                            let _ = conn.tx.send(Message::error(
+                                "server_error",
+                                format!("The server could not save the pairing: {e}"),
+                                None,
+                            ));
+                            None
+                        }
+                    };
+                }
+                Ok(Message::Pair { .. }) => {
+                    left -= 1;
+                    if left == 0 {
+                        let _ = conn.tx.send(Message::error(
+                            "pairing_failed",
+                            "Too many wrong codes. Connect again for a new code.",
+                            None,
+                        ));
+                        return None;
+                    }
+                    let tries = if left == 1 {
+                        "1 try".to_string()
+                    } else {
+                        format!("{left} tries")
+                    };
+                    let _ = conn.tx.send(Message::error(
+                        "bad_code",
+                        format!("That code is not right. {tries} left."),
+                        None,
+                    ));
+                }
+                _ => {
+                    let _ = conn.tx.send(Message::error(
+                        "pairing_required",
+                        "Pair first by sending the code.",
+                        None,
+                    ));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn health(h: Health) -> HealthState {
+    match h {
+        Health::Connected => HealthState::Connected,
+        Health::Degraded => HealthState::Degraded,
+        Health::Lost => HealthState::Lost,
+    }
+}
+
+fn error_code(e: &EngineError) -> &'static str {
+    match e {
+        EngineError::UnknownDevice(_) | EngineError::UnknownParam(_) => "not_found",
+        EngineError::NotSteppable(_) | EngineError::NoValue(_) => "bad_request",
+        EngineError::Driver(_) => "device_error",
+    }
+}
+
+struct ClientSession {
+    server: Arc<Server>,
+    conn: Connection,
+    role: Role,
+    /// Device IDs this client subscribed to. `None` before subscribe; empty set means all.
+    scope: Option<HashSet<String>>,
+    pending: BTreeMap<String, Change>,
+    /// This client's own recent sets, so the broadcast copy is not sent back to it.
+    own: HashMap<String, (serde_json::Value, Instant)>,
+}
+
+impl ClientSession {
+    fn send(&self, m: Message) {
+        let _ = self.conn.tx.send(m);
+    }
+
+    fn in_scope(&self, device: &str) -> bool {
+        matches!(&self.scope, Some(s) if s.is_empty() || s.contains(device))
+    }
+
+    async fn run(mut self) {
+        let mut events = self.server.engine.subscribe();
+        let mut tick = tokio::time::interval(DELTA_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                m = self.conn.rx.recv() => match m {
+                    Some(Ok(m)) => self.on_message(m).await,
+                    Some(Err(e)) => self.send(Message::error("bad_message", e, None)),
+                    None => return,
+                },
+                e = events.recv() => match e {
+                    Ok(e) => self.on_event(e),
+                    Err(RecvError::Lagged(_)) => {
+                        // Too far behind: start again from a fresh snapshot.
+                        self.pending.clear();
+                        if let Some(s) = &self.scope {
+                            self.send(self.server.snapshot(s));
+                        }
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+                _ = tick.tick() => {
+                    if !self.pending.is_empty() {
+                        let changes = std::mem::take(&mut self.pending).into_values().collect();
+                        self.send(Message::Delta { changes });
+                    }
+                }
+            }
+            if self.conn.tx.is_closed() {
+                return;
+            }
+        }
+    }
+
+    fn on_event(&mut self, e: EngineEvent) {
+        match e {
+            EngineEvent::Value { id, value, source } => {
+                if !self.in_scope(&id.device) {
+                    return;
+                }
+                let key = id.to_string();
+                let json = value_to_json(&value);
+                if let Some((v, at)) = self.own.get(&key)
+                    && *v == json
+                    && at.elapsed() < Duration::from_secs(1)
+                {
+                    self.own.remove(&key);
+                    return;
+                }
+                let source = match source {
+                    Source::Local => ChangeSource::Client,
+                    Source::Device => ChangeSource::Device,
+                };
+                self.pending.insert(
+                    key.clone(),
+                    Change {
+                        param: key,
+                        value: json,
+                        source,
+                        ts: now_ms(),
+                        txn: None,
+                    },
+                );
+            }
+            EngineEvent::TreeChanged { device } => {
+                if self.in_scope(&device) {
+                    let only: HashSet<String> = [device].into_iter().collect();
+                    self.send(self.server.snapshot(&only));
+                }
+            }
+            EngineEvent::Health { device, health: h } => {
+                if self.in_scope(&device) {
+                    self.send(Message::Health {
+                        device,
+                        state: health(h),
+                    });
+                }
+            }
+            EngineEvent::Announce(a) => {
+                if self.scope.is_some() {
+                    self.send(Message::Announce {
+                        announcement: WireAnnouncement::from(&a),
+                    });
+                }
+            }
+        }
+    }
+
+    fn can_control(&self, txn: &Option<String>) -> bool {
+        if self.role == Role::Viewer {
+            self.send(Message::error(
+                "forbidden",
+                "This device can only view. Ask an admin to change its role.",
+                txn.clone(),
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn parse_id(&self, param: &str, txn: &Option<String>) -> Option<ParamId> {
+        match param.parse::<ParamId>() {
+            Ok(id) => Some(id),
+            Err(e) => {
+                self.send(Message::error("bad_request", e.to_string(), txn.clone()));
+                None
+            }
+        }
+    }
+
+    fn reply(&mut self, id: &ParamId, result: Result<Outcome, EngineError>, txn: Option<String>) {
+        match result {
+            Ok(Outcome::Done(Some(v))) => {
+                let json = value_to_json(&v);
+                self.own.insert(id.to_string(), (json.clone(), Instant::now()));
+                self.pending.remove(&id.to_string());
+                self.send(Message::Delta {
+                    changes: vec![Change {
+                        param: id.to_string(),
+                        value: json,
+                        source: ChangeSource::Client,
+                        ts: now_ms(),
+                        txn,
+                    }],
+                });
+            }
+            Ok(Outcome::Done(None)) => {
+                // Triggers: confirm completion with an announcement to this client.
+                let name = self
+                    .server
+                    .engine
+                    .tree(&id.device)
+                    .ok()
+                    .and_then(|t| t.param(&id.path).map(|p| p.name.clone()))
+                    .unwrap_or_else(|| id.to_string());
+                let mut a = WireAnnouncement::from(&Announcement::new(
+                    format!("{name}: done."),
+                    Priority::Normal,
+                    Category::Action,
+                ));
+                a.coalesce_key = txn;
+                self.send(Message::Announce { announcement: a });
+            }
+            Ok(Outcome::NeedsConfirm { token, text }) => {
+                self.send(Message::ConfirmRequired {
+                    action: id.to_string(),
+                    confirm_token: token,
+                    text,
+                    txn,
+                });
+            }
+            Err(e) => self.send(Message::error(error_code(&e), e.to_string(), txn)),
+        }
+    }
+
+    async fn on_message(&mut self, m: Message) {
+        let engine = self.server.engine.clone();
+        match m {
+            Message::Subscribe { scopes } => {
+                let s: HashSet<String> = scopes.into_iter().filter(|s| s != "*").collect();
+                self.send(self.server.snapshot(&s));
+                self.scope = Some(s);
+            }
+            Message::Set {
+                param,
+                value,
+                txn,
+                confirm_token,
+            } => {
+                if !self.can_control(&txn) {
+                    return;
+                }
+                let Some(id) = self.parse_id(&param, &txn) else { return };
+                let def = engine.tree(&id.device).ok().and_then(|t| t.param(&id.path).cloned());
+                let Some(def) = def else {
+                    self.send(Message::error(
+                        "not_found",
+                        format!("There is no parameter called {param}."),
+                        txn,
+                    ));
+                    return;
+                };
+                let v = match value_from_json(&def, &value) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.send(Message::error("bad_value", e, txn));
+                        return;
+                    }
+                };
+                let r = engine.set(&id, v, confirm_token.as_deref()).await;
+                self.reply(&id, r, txn);
+            }
+            Message::Nudge {
+                param,
+                steps,
+                size,
+                txn,
+                confirm_token,
+            } => {
+                if !self.can_control(&txn) {
+                    return;
+                }
+                let Some(id) = self.parse_id(&param, &txn) else { return };
+                let size = match size {
+                    Some(NudgeSize::Coarse) => StepSize::Coarse,
+                    _ => StepSize::Fine,
+                };
+                let r = engine.nudge(&id, steps, size, confirm_token.as_deref()).await;
+                self.reply(&id, r, txn);
+            }
+            Message::Trigger {
+                param,
+                action,
+                confirm_token,
+                txn,
+            } => {
+                if !self.can_control(&txn) {
+                    return;
+                }
+                let Some(p) = param.or(action) else {
+                    self.send(Message::error("bad_request", "Say which action to trigger.", txn));
+                    return;
+                };
+                let Some(id) = self.parse_id(&p, &txn) else { return };
+                let r = engine.trigger(&id, confirm_token.as_deref()).await;
+                self.reply(&id, r, txn);
+            }
+            Message::Preview { param } => {
+                let Some(id) = self.parse_id(&param, &None) else { return };
+                let def = engine.tree(&id.device).ok().and_then(|t| t.param(&id.path).cloned());
+                let text = match (def, engine.value(&id)) {
+                    (Some(d), Some(v)) => format!("{}, {}", d.name, speak_value(&d, &v, FormatOptions::default())),
+                    (Some(d), None) => format!("{}, value not known yet", d.name),
+                    _ => format!("There is no parameter called {param}."),
+                };
+                let a = Announcement::new(text, Priority::Normal, Category::Preview).coalesce("preview");
+                self.send(Message::Announce {
+                    announcement: WireAnnouncement::from(&a),
+                });
+            }
+            Message::WhereAmI { .. } => {
+                let a = Announcement::new(
+                    "No surfaces or layers are set up yet.",
+                    Priority::Normal,
+                    Category::Layer,
+                );
+                self.send(Message::Announce {
+                    announcement: WireAnnouncement::from(&a),
+                });
+            }
+            Message::ConfigGet => {
+                let config = self.server.config.lock().unwrap().clone();
+                self.send(Message::Config { config, rev: 0 });
+            }
+            Message::ConfigApply { .. } | Message::Undo | Message::Redo => {
+                self.send(Message::error(
+                    "not_supported",
+                    "Editing from clients arrives with the panel editor in a later milestone.",
+                    None,
+                ));
+            }
+            Message::CapsUpdate { .. } => {}
+            Message::Hello { .. } | Message::Pair { .. } => {
+                self.send(Message::error("bad_request", "Already connected.", None));
+            }
+            _ => self.send(Message::error(
+                "bad_request",
+                "Servers do not accept that message.",
+                None,
+            )),
+        }
+    }
+}

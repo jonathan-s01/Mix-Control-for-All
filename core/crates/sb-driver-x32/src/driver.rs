@@ -289,28 +289,36 @@ async fn recv_loop(sock: Arc<UdpSocket>, shared: Arc<Shared>) {
 
 async fn send_loop(sock: Arc<UdpSocket>, shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<Outgoing>, rate: u32) {
     let gap = Duration::from_secs_f64(1.0 / f64::from(rate.max(1)));
-    let mut order: VecDeque<String> = VecDeque::new();
+    // Two queues: sets and actions go before bulk reads, so a user's change is never stuck
+    // behind a full refresh. Within each queue, the same key coalesces (latest wins).
+    let mut urgent: VecDeque<String> = VecDeque::new();
+    let mut bulk: VecDeque<String> = VecDeque::new();
     let mut latest: HashMap<String, OscMessage> = HashMap::new();
     let mut next_send = Instant::now();
-    let accept = |o: Outgoing, order: &mut VecDeque<String>, latest: &mut HashMap<String, OscMessage>| {
+    let accept = |o: Outgoing,
+                  urgent: &mut VecDeque<String>,
+                  bulk: &mut VecDeque<String>,
+                  latest: &mut HashMap<String, OscMessage>| {
         if latest.insert(o.key.clone(), o.msg).is_some() {
             // Coalesced into an entry already queued.
             *shared.pending.lock().unwrap() -= 1;
+        } else if o.key.starts_with("q ") {
+            bulk.push_back(o.key);
         } else {
-            order.push_back(o.key);
+            urgent.push_back(o.key);
         }
     };
     loop {
-        if order.is_empty() {
+        if urgent.is_empty() && bulk.is_empty() {
             match rx.recv().await {
-                Some(o) => accept(o, &mut order, &mut latest),
+                Some(o) => accept(o, &mut urgent, &mut bulk, &mut latest),
                 None => return,
             }
         }
         while let Ok(o) = rx.try_recv() {
-            accept(o, &mut order, &mut latest);
+            accept(o, &mut urgent, &mut bulk, &mut latest);
         }
-        if let Some(key) = order.pop_front() {
+        if let Some(key) = urgent.pop_front().or_else(|| bulk.pop_front()) {
             if let Some(msg) = latest.remove(&key) {
                 send(&sock, msg).await;
             }

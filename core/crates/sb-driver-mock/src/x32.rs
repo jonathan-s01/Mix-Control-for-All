@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rosc::{OscMessage, OscPacket, OscType};
+
+/// OSC argument type, re-exported for tests that inspect stored values.
+pub use rosc::OscType as OscArg;
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
