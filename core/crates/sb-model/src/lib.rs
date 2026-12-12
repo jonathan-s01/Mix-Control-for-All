@@ -1,3 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
 
-//! Placeholder. Built in milestone M1.
+//! Switchboard parameter model.
+//!
+//! Everything controllable or readable is a parameter (spec section 5). Controls bind to
+//! parameters, never to device addresses. This crate holds the definitions, typed values,
+//! spoken formatting (5.4), typed value entry (8.3) and stepping (8.4). It has no I/O.
+
+mod entry;
+mod format;
+mod id;
+mod param;
+mod step;
+mod tree;
+mod value;
+
+pub use entry::{EntryError, parse_entry};
+pub use format::{FormatOptions, speak_db, speak_pan, speak_value};
+pub use id::{IdError, ParamId};
+pub use param::{Danger, EnumOption, ParamDef, ParamKind, Range, Steps, ToggleLabels, Unit};
+pub use step::{StepSize, step_value};
+pub use tree::{Group, GroupKind, ParamTree, Role};
+pub use value::Value;

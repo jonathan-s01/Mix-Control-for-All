@@ -51,3 +51,26 @@ Reason: JSON has no negative infinity. A level parameter whose value is null is 
 
 ## 2026-12-12: Minimum Rust version is 1.88
 Reason: current releases of the time crate, which rosc depends on, need Rust 1.88; older ones have a published security advisory.
+
+## 2026-12-12: Spoken dB values keep one decimal place at every size
+Spec 5.4 says one decimal place below 10 dB and whole numbers above, but its own example is "minus 12.5 dB". The core keeps one decimal place and drops a trailing ".0" at every size, so "minus 12.5 dB", "0 dB" and "plus 4 dB" all hold. Short form rounds to whole numbers and drops "dB", for example "minus 12".
+Reason: matches every example in the spec. Revisit if whole numbers above 10 dB are wanted.
+
+## 2026-12-12: Stepping up from off lands on minus 60 dB
+Spec 8.4 leaves this as VERIFY between minus 90 and minus 60. Minus 60 dB is the default; each parameter can override it.
+Reason: minus 90 is inaudible and needs many steps to become useful.
+
+## 2026-12-12: Driver trait returns a tree snapshot and exposes current values
+`tree()` returns `Arc<ParamTree>` instead of a reference, and drivers have `value(path)`.
+Reason: the tree changes at runtime when channels are renamed, and the command-line client needs current values without its own store.
+
+## 2026-12-12: X32 sends and toggles are named for speech
+A send level is spoken as "Vocal 1 send to Bus 3 level"; its on switch speaks "send on" or "send off". Mute groups speak "muted" or "unmuted". Solo speaks "soloed" or "not soloed". Colours speak names such as "red" or "blue inverted".
+Reason: semantic labels (spec 5.4); "on" is never used for a mute.
+
+## 2026-12-12: The X32 driver detects a lost console by silence
+While connected it sends /status every 2 seconds and renews /xremote every 8 seconds. If nothing arrives for 5 seconds the console is lost; it then probes with /info on the 1, 2, 5, 10 second backoff and, on any reply, renews /xremote and re-reads everything.
+Reason: the console does not acknowledge /xremote, so a regular probe is needed to notice an unplug.
+
+## 2026-12-12: Meters and discovery are not in M1
+Spec 7.4 meters and 7.1 broadcast discovery are deferred; they are not in the M1 acceptance criteria. sb meter says so. Manual IP entry works.

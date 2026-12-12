@@ -8,7 +8,7 @@ Switchboard is the working name. The repository is called Mix Control for All.
 
 ## Status
 
-Early development. Milestone M0 (repository foundations) is in place. Milestone M1 (core model, X32 driver, command-line client) is next. Nothing here is ready for live use yet.
+Early development. Milestone M0 (repository foundations) and milestone M1 (core model, X32 driver, command-line client) are in place. M1 has been tested against the built-in fake console only, not yet a real X32. Nothing here is ready for live use yet.
 
 ## Where things are
 
@@ -27,6 +27,30 @@ You need a stable Rust toolchain, from rustup.rs.
 To build everything, run: cargo build --workspace
 
 To run the tests, run: cargo test --workspace
+
+## Trying it without a console
+
+The command-line client, sb, can start a fake X32 for you:
+
+cargo run -p sb-cli -- --mock
+
+Then type help. A few things to try, one per line:
+
+- ls ch
+- get ch/01
+- set ch/01/fader -6
+- set ch/01/pan L30
+- mute ch/01
+- down ch/01 2 coarse
+- scenes
+
+To talk to a real console, give its address instead: cargo run -p sb-cli -- --x32 192.168.1.50
+
+To run one command and exit, put it at the end: cargo run -p sb-cli -- --x32 192.168.1.50 get ch/01/fader
+
+To watch another client's changes, run the fake console on its own with cargo run -p sb-driver-mock --bin sb-mock-x32, then connect two copies of sb to 127.0.0.1 and use watch in one of them.
+
+Output is plain text, one fact per line, written to read well with a screen reader.
 
 ## Related project
 

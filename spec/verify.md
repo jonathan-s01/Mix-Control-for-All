@@ -1,0 +1,30 @@
+# VERIFY items
+
+Items the spec marks VERIFY, and assumptions the code makes, that must be checked against a real console or official documentation. When one is confirmed, say how, move it to the confirmed list, and note it in the decision log.
+
+## Open, used by code now
+
+1. X32 fader law segments and 1024-step quantizing (spec 7.2). Code: sb-driver-x32 fader_law.rs.
+2. Every address in the v1 address map (spec 7.3). Code: sb-driver-x32 map.rs.
+3. Matrix pan exists at /mtx/nn/mix/pan; main mono has no pan.
+4. Solo addresses /-stat/solosw/NN with combined index: inputs 1 to 32, aux in 33 to 40, FX returns 41 to 48, buses 49 to 64, matrices 65 to 70, main stereo 71, main mono 72, DCAs 73 to 80.
+5. Scene names at /-show/showfile/scene/NNN/name for 100 scenes, recall with /-action/goscene and an integer.
+6. Channel colour values 0 to 15 and their names, including inverted colours.
+7. Channel names are at most 12 characters.
+8. Reply formats of /info (server version, name, model, firmware), /xinfo and /status.
+9. The console does not echo a set back to its sender, but does send it to other /xremote subscribers.
+10. Safe message rate. The default is 300 messages per second (spec 7.1 suggests 200 to 500).
+11. Linked bus pairs and stereo sends (spec 7.3). Not handled yet: each bus is separate.
+12. Stepping up from off lands on minus 60 dB (spec 8.4).
+13. App store exception wording (spec 17).
+
+## Open, not used by code yet
+
+- Meter banks, value scale and clip threshold (spec 7.4).
+- Fastest reliable bulk read, for example /node queries (spec 7.1).
+- Maillot's X32 emulator availability (spec 7.5).
+- uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs, Mackie Control messages for the iCON Platform Nano, Companion APIs.
+
+## Confirmed
+
+None yet.

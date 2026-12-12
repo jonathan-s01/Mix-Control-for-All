@@ -727,7 +727,6 @@ dependencies = [
  "rosc",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

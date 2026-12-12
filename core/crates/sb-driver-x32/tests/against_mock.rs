@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Driver tests against the mock X32 (spec 7.5 and milestone M1).
+
+use std::time::Duration;
+
+use rosc::OscType;
+use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, RefreshScope, Source};
+use sb_driver_mock::{MockX32, MockX32Options};
+use sb_driver_x32::{X32Driver, X32Options, fader_law};
+use sb_model::{ParamKind, Value};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::time::{Instant, sleep, timeout};
+
+fn fast() -> X32Options {
+    X32Options {
+        xremote_interval: Duration::from_millis(200),
+        heartbeat: Duration::from_millis(100),
+        lost_after: Duration::from_millis(400),
+        backoff: vec![Duration::from_millis(100), Duration::from_millis(200)],
+        connect_timeout: Duration::from_millis(300),
+        max_messages_per_second: 5000,
+    }
+}
+
+async fn setup(mock_opts: MockX32Options) -> (MockX32, X32Driver, UnboundedReceiver<DriverEvent>) {
+    let mock = MockX32::start(mock_opts).await.unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut d = X32Driver::new(fast());
+    let cfg = DeviceConfig {
+        device_id: "x32-main".into(),
+        address: mock.addr(),
+        max_messages_per_second: None,
+    };
+    d.connect(&cfg, tx).await.unwrap();
+    (mock, d, rx)
+}
+
+/// Waits for an event matching `f`, up to two seconds.
+async fn wait_for(rx: &mut UnboundedReceiver<DriverEvent>, mut f: impl FnMut(&DriverEvent) -> bool) -> DriverEvent {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let e = timeout(left, rx.recv())
+            .await
+            .expect("timed out waiting for event")
+            .expect("channel open");
+        if f(&e) {
+            return e;
+        }
+    }
+}
+
+async fn until(mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !f() {
+        assert!(Instant::now() < deadline, "condition not reached in time");
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn connects_reads_firmware_and_loads_everything() {
+    let (_mock, d, _rx) = setup(MockX32Options {
+        demo_names: true,
+        ..Default::default()
+    })
+    .await;
+    assert_eq!(d.info().unwrap().firmware, "4.13");
+    d.refresh(RefreshScope::All).await.unwrap();
+    let readable = d
+        .tree()
+        .params()
+        .iter()
+        .filter(|p| p.kind != ParamKind::Trigger)
+        .count();
+    assert!(d.wait_idle(Duration::from_millis(150), Duration::from_secs(5)).await);
+    assert_eq!(d.loaded_count(), readable, "every v1 parameter loaded");
+    assert_eq!(d.value("ch/01/fader"), Some(Value::Number(0.0)));
+    assert_eq!(d.value("ch/01/mute"), Some(Value::Bool(false)));
+    assert_eq!(d.value("ch/01/pan"), Some(Value::Number(0.0)));
+    // Demo name flowed into the tree.
+    assert_eq!(d.tree().param("ch/01/fader").unwrap().name, "Vocal 1 fader");
+}
+
+#[tokio::test]
+async fn connect_fails_cleanly_when_nothing_answers() {
+    let mock = MockX32::start(MockX32Options::default()).await.unwrap();
+    mock.set_online(false);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut d = X32Driver::new(fast());
+    let cfg = DeviceConfig {
+        device_id: "x32-main".into(),
+        address: mock.addr(),
+        max_messages_per_second: None,
+    };
+    let err = d.connect(&cfg, tx).await.unwrap_err();
+    assert!(err.to_string().contains("did not answer"));
+}
+
+#[tokio::test]
+async fn sets_are_optimistic_and_reach_the_console() {
+    let (mock, d, mut rx) = setup(MockX32Options::default()).await;
+    d.set("ch/03/fader", Value::Number(-6.0)).await.unwrap();
+    let e = wait_for(
+        &mut rx,
+        |e| matches!(e, DriverEvent::ValueChanged { path, .. } if path == "ch/03/fader"),
+    )
+    .await;
+    let DriverEvent::ValueChanged { value, source, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(source, Source::Local);
+    let snapped = value.as_number().unwrap();
+    assert!((snapped + 6.0).abs() < 0.05);
+    let wire = fader_law::db_to_wire(-6.0);
+    until(|| mock.get("/ch/03/mix/fader") == Some(vec![OscType::Float(wire)])).await;
+
+    d.set("ch/03/mute", Value::Bool(true)).await.unwrap();
+    until(|| mock.get("/ch/03/mix/on") == Some(vec![OscType::Int(0)])).await;
+
+    d.set("ch/03/name", Value::Text("Lead vocal".into())).await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, DriverEvent::TreeChanged)).await;
+    assert_eq!(d.tree().param("ch/03/mute").unwrap().name, "Lead vocal mute");
+
+    let err = d.set("scene/001/name", Value::Text("x".into())).await.unwrap_err();
+    assert!(err.to_string().contains("read only"));
+    assert!(d.set("ch/03/mute", Value::Number(1.0)).await.is_err());
+}
+
+#[tokio::test]
+async fn remote_changes_arrive_and_xremote_stays_alive() {
+    let opts = MockX32Options {
+        xremote_ttl: Duration::from_millis(500),
+        ..Default::default()
+    };
+    let (mock, d, mut rx) = setup(opts).await;
+    // Longer than several subscription lifetimes: the driver must keep renewing.
+    sleep(Duration::from_millis(1500)).await;
+    assert_eq!(mock.subscriber_count(), 1);
+    mock.surface_set("/bus/04/mix/on", vec![OscType::Int(0)]).await;
+    let e = wait_for(
+        &mut rx,
+        |e| matches!(e, DriverEvent::ValueChanged { path, .. } if path == "bus/04/mute"),
+    )
+    .await;
+    assert_eq!(
+        e,
+        DriverEvent::ValueChanged {
+            path: "bus/04/mute".into(),
+            value: Value::Bool(true),
+            source: Source::Device
+        }
+    );
+    assert_eq!(d.value("bus/04/mute"), Some(Value::Bool(true)));
+}
+
+#[tokio::test]
+async fn rapid_sets_coalesce_and_latest_wins() {
+    let mock = MockX32::start(MockX32Options::default()).await.unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut d = X32Driver::new(X32Options {
+        max_messages_per_second: 50,
+        ..fast()
+    });
+    let cfg = DeviceConfig {
+        device_id: "x32-main".into(),
+        address: mock.addr(),
+        max_messages_per_second: None,
+    };
+    d.connect(&cfg, tx).await.unwrap();
+    for i in 0..100 {
+        d.set("ch/01/fader", Value::Number(-40.0 + f64::from(i) * 0.4))
+            .await
+            .unwrap();
+    }
+    let last = fader_law::db_to_wire(-40.0 + 99.0 * 0.4);
+    until(|| mock.get("/ch/01/mix/fader") == Some(vec![OscType::Float(last)])).await;
+    let sent = mock.received().iter().filter(|m| m.addr == "/ch/01/mix/fader").count();
+    assert!(sent < 10, "expected coalescing, console got {sent} fader messages");
+}
+
+#[tokio::test]
+async fn reconnects_after_unplug_and_refreshes() {
+    let (mock, d, mut rx) = setup(MockX32Options::default()).await;
+    d.refresh(RefreshScope::All).await.unwrap();
+    d.wait_idle(Duration::from_millis(100), Duration::from_secs(5)).await;
+
+    mock.set_online(false);
+    wait_for(&mut rx, |e| *e == DriverEvent::Health(Health::Lost)).await;
+    assert_eq!(d.health(), Some(Health::Lost));
+    // Changed on the console while we were away.
+    mock.surface_set("/ch/10/mix/on", vec![OscType::Int(0)]).await;
+
+    mock.set_online(true);
+    wait_for(&mut rx, |e| *e == DriverEvent::Health(Health::Connected)).await;
+    until(|| d.value("ch/10/mute") == Some(Value::Bool(true))).await;
+    // The subscription is back, so new remote changes arrive.
+    until(|| mock.subscriber_count() == 1).await;
+    mock.surface_set("/ch/11/mix/on", vec![OscType::Int(0)]).await;
+    until(|| d.value("ch/11/mute") == Some(Value::Bool(true))).await;
+}
+
+#[tokio::test]
+async fn scene_recall_sends_goscene() {
+    let (mock, d, _rx) = setup(MockX32Options::default()).await;
+    d.trigger("scene/007/recall").await.unwrap();
+    until(|| mock.recalled_scenes() == vec![7]).await;
+    assert!(d.trigger("ch/01/fader").await.is_err());
+}
+
+#[tokio::test]
+async fn survives_packet_loss() {
+    let (mock, d, _rx) = setup(MockX32Options::default()).await;
+    mock.set_drop_every(5);
+    d.refresh(RefreshScope::Prefix("ch".into())).await.unwrap();
+    d.wait_idle(Duration::from_millis(150), Duration::from_secs(5)).await;
+    let first = d.loaded_count();
+    assert!(first > 0);
+    // A second pass fills in what was lost.
+    d.refresh(RefreshScope::Prefix("ch".into())).await.unwrap();
+    d.wait_idle(Duration::from_millis(150), Duration::from_secs(5)).await;
+    assert!(d.loaded_count() > first);
+}

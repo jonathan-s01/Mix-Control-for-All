@@ -1,0 +1,626 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! X32 address map (spec section 7.3): model paths, OSC addresses and value conversion.
+//!
+//! VERIFY every address and range here against Maillot's document and a real console.
+//! Items with extra doubt are marked VERIFY inline.
+
+use std::collections::{BTreeMap, HashMap};
+
+use rosc::OscType;
+use sb_model::{
+    Danger, EnumOption, Group, GroupKind, ParamDef, ParamKind, ParamTree, Range, Role, Steps, ToggleLabels, Unit, Value,
+};
+
+use crate::fader_law::{MAX_DB, MIN_DB, db_to_wire, float_to_db};
+
+/// Maximum channel name length on the console. VERIFY.
+pub const NAME_MAX_LEN: usize = 12;
+/// Number of scenes. VERIFY.
+pub const SCENE_COUNT: usize = 100;
+/// Number of mix buses that inputs can send to.
+pub const BUS_COUNT: usize = 16;
+
+/// How a model value maps to OSC arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conv {
+    /// Fader float, model in dB.
+    Fader,
+    /// Console `on` int (1 = passing audio), model mute bool (true = muted).
+    MuteInverted,
+    /// Int 0/1, model bool as is (send on, mute group engaged, solo).
+    Bool,
+    /// Pan float 0..1, model -100..100.
+    Pan,
+    /// String.
+    Text,
+    /// Colour int 0..15, model enum key.
+    Color,
+    /// Scene recall: sends `/-action/goscene` with this index. Not readable.
+    SceneRecall(u16),
+}
+
+/// One mapped parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// Model path.
+    pub path: String,
+    /// OSC address read and written.
+    pub osc: String,
+    /// Conversion.
+    pub conv: Conv,
+}
+
+/// X32 colour palette, index = console value. VERIFY labels.
+pub const COLORS: [(&str, &str); 16] = [
+    ("OFF", "no colour"),
+    ("RD", "red"),
+    ("GN", "green"),
+    ("YE", "yellow"),
+    ("BL", "blue"),
+    ("MG", "magenta"),
+    ("CY", "cyan"),
+    ("WH", "white"),
+    ("OFFi", "no colour inverted"),
+    ("RDi", "red inverted"),
+    ("GNi", "green inverted"),
+    ("YEi", "yellow inverted"),
+    ("BLi", "blue inverted"),
+    ("MGi", "magenta inverted"),
+    ("CYi", "cyan inverted"),
+    ("WHi", "white inverted"),
+];
+
+/// The full v1 map plus the tree built from it.
+#[derive(Debug, Clone)]
+pub struct AddressMap {
+    by_path: HashMap<String, Binding>,
+    by_osc: HashMap<String, String>,
+    order: Vec<String>,
+    /// Strip group path to its default spoken name, for example `ch/01` to "Channel 1".
+    default_names: BTreeMap<String, String>,
+}
+
+/// A strip type: model prefix, OSC prefix, count, default name, group kind, solo index base.
+struct StripType {
+    model: &'static str,
+    osc: &'static str,
+    count: usize,
+    label: &'static str,
+    /// First combined solo index (1-based). VERIFY (spec 7.3).
+    solo_base: usize,
+    pan: bool,
+    sends: bool,
+    category: &'static str,
+}
+
+const STRIPS: &[StripType] = &[
+    StripType {
+        model: "ch",
+        osc: "/ch",
+        count: 32,
+        label: "Channel",
+        solo_base: 1,
+        pan: true,
+        sends: true,
+        category: "Input channels",
+    },
+    StripType {
+        model: "auxin",
+        osc: "/auxin",
+        count: 8,
+        label: "Aux in",
+        solo_base: 33,
+        pan: true,
+        sends: true,
+        category: "Aux ins",
+    },
+    StripType {
+        model: "fxrtn",
+        osc: "/fxrtn",
+        count: 8,
+        label: "FX return",
+        solo_base: 41,
+        pan: true,
+        sends: true,
+        category: "FX returns",
+    },
+    StripType {
+        model: "bus",
+        osc: "/bus",
+        count: 16,
+        label: "Bus",
+        solo_base: 49,
+        pan: true,
+        sends: false,
+        category: "Mix buses",
+    },
+    // VERIFY: matrix pan address.
+    StripType {
+        model: "mtx",
+        osc: "/mtx",
+        count: 6,
+        label: "Matrix",
+        solo_base: 65,
+        pan: true,
+        sends: false,
+        category: "Matrices",
+    },
+];
+
+impl AddressMap {
+    /// Builds the v1 map.
+    pub fn v1() -> Self {
+        let mut m = Self {
+            by_path: HashMap::new(),
+            by_osc: HashMap::new(),
+            order: Vec::new(),
+            default_names: BTreeMap::new(),
+        };
+        for st in STRIPS {
+            for i in 1..=st.count {
+                let g = format!("{}/{i:02}", st.model);
+                let o = format!("{}/{i:02}", st.osc);
+                m.default_names.insert(g.clone(), format!("{} {i}", st.label));
+                m.strip(&g, &o, st.pan, st.solo_base + i - 1);
+                if st.sends {
+                    for b in 1..=BUS_COUNT {
+                        m.add(
+                            format!("{g}/send/{b:02}/level"),
+                            format!("{o}/mix/{b:02}/level"),
+                            Conv::Fader,
+                        );
+                        m.add(format!("{g}/send/{b:02}/on"), format!("{o}/mix/{b:02}/on"), Conv::Bool);
+                    }
+                }
+            }
+        }
+        // VERIFY: main mono pan does not exist; solo indexes 71 and 72.
+        m.default_names.insert("main/st".into(), "Main stereo".into());
+        m.strip("main/st", "/main/st", true, 71);
+        m.default_names.insert("main/m".into(), "Main mono".into());
+        m.strip("main/m", "/main/m", false, 72);
+        for n in 1..=8 {
+            let g = format!("dca/{n}");
+            let o = format!("/dca/{n}");
+            m.default_names.insert(g.clone(), format!("DCA {n}"));
+            m.add(format!("{g}/fader"), format!("{o}/fader"), Conv::Fader);
+            m.add(format!("{g}/mute"), format!("{o}/on"), Conv::MuteInverted);
+            m.add(format!("{g}/name"), format!("{o}/config/name"), Conv::Text);
+            m.add(format!("{g}/color"), format!("{o}/config/color"), Conv::Color);
+            m.add(format!("{g}/solo"), format!("/-stat/solosw/{:02}", 72 + n), Conv::Bool);
+        }
+        for n in 1..=6 {
+            m.add(format!("mutegroup/{n}/mute"), format!("/config/mute/{n}"), Conv::Bool);
+        }
+        // VERIFY: scene name address and goscene index.
+        for s in 0..SCENE_COUNT {
+            m.add(
+                format!("scene/{s:03}/name"),
+                format!("/-show/showfile/scene/{s:03}/name"),
+                Conv::Text,
+            );
+            m.add(
+                format!("scene/{s:03}/recall"),
+                "/-action/goscene".into(),
+                Conv::SceneRecall(s as u16),
+            );
+        }
+        m
+    }
+
+    fn strip(&mut self, g: &str, o: &str, pan: bool, solo: usize) {
+        self.add(format!("{g}/fader"), format!("{o}/mix/fader"), Conv::Fader);
+        self.add(format!("{g}/mute"), format!("{o}/mix/on"), Conv::MuteInverted);
+        if pan {
+            self.add(format!("{g}/pan"), format!("{o}/mix/pan"), Conv::Pan);
+        }
+        self.add(format!("{g}/name"), format!("{o}/config/name"), Conv::Text);
+        self.add(format!("{g}/color"), format!("{o}/config/color"), Conv::Color);
+        self.add(format!("{g}/solo"), format!("/-stat/solosw/{solo:02}"), Conv::Bool);
+    }
+
+    fn add(&mut self, path: String, osc: String, conv: Conv) {
+        if !matches!(conv, Conv::SceneRecall(_)) {
+            self.by_osc.insert(osc.clone(), path.clone());
+        }
+        self.order.push(path.clone());
+        self.by_path.insert(path.clone(), Binding { path, osc, conv });
+    }
+
+    /// Binding for a model path.
+    pub fn by_path(&self, path: &str) -> Option<&Binding> {
+        self.by_path.get(path)
+    }
+
+    /// Model path for an OSC address.
+    pub fn path_for_osc(&self, osc: &str) -> Option<&str> {
+        self.by_osc.get(osc).map(String::as_str)
+    }
+
+    /// Bindings in reading order.
+    pub fn bindings(&self) -> impl Iterator<Item = &Binding> {
+        self.order.iter().map(|p| &self.by_path[p])
+    }
+
+    /// Builds the parameter tree. `names` holds console names by strip group path
+    /// (for example `ch/01` to "Vocal"); empty or missing names use the default.
+    pub fn build_tree(&self, names: &HashMap<String, String>) -> ParamTree {
+        let strip_name = |g: &str| -> String {
+            match names.get(g) {
+                Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+                _ => self.default_names.get(g).cloned().unwrap_or_else(|| g.to_string()),
+            }
+        };
+        let mut t = ParamTree::new();
+        let cat = |t: &mut ParamTree, path: &str, name: &str, kind: GroupKind| {
+            t.add_group(Group {
+                path: path.into(),
+                name: name.into(),
+                kind,
+                parent: None,
+                roles: BTreeMap::new(),
+            });
+        };
+        for st in STRIPS {
+            cat(&mut t, st.model, st.category, GroupKind::Device);
+        }
+        cat(&mut t, "main", "Main", GroupKind::Main);
+        cat(&mut t, "dca", "DCAs", GroupKind::Device);
+        cat(&mut t, "mutegroup", "Mute groups", GroupKind::Device);
+        cat(&mut t, "scene", "Scenes", GroupKind::SceneList);
+
+        for b in self.bindings() {
+            let (group, leaf) = b.path.rsplit_once('/').expect("paths have a group");
+            let mut def;
+            match b.conv {
+                Conv::Fader | Conv::MuteInverted | Conv::Pan | Conv::Text | Conv::Color | Conv::Bool
+                    if group.contains("/send/") =>
+                {
+                    // Send: group is like ch/01/send/03.
+                    let (strip, bus) = group.split_once("/send/").unwrap();
+                    let bus_name = strip_name(&format!("bus/{bus}"));
+                    let base = format!("{} send to {}", strip_name(strip), bus_name);
+                    ensure_group(
+                        &mut t,
+                        &format!("{strip}/send"),
+                        "Sends",
+                        GroupKind::Device,
+                        Some(strip),
+                    );
+                    ensure_group(
+                        &mut t,
+                        group,
+                        &format!("Send to {bus_name}"),
+                        GroupKind::Device,
+                        Some(&format!("{strip}/send")),
+                    );
+                    if b.conv == Conv::Fader {
+                        def = level_def(&b.path, &format!("{base} level"));
+                        def.tags = vec!["send".into(), "level".into()];
+                    } else {
+                        def = toggle_def(&b.path, &base, "send on", "send off");
+                        def.tags = vec!["send".into()];
+                    }
+                }
+                _ if group.starts_with("mutegroup/") => {
+                    let n = &group["mutegroup/".len()..];
+                    ensure_group(
+                        &mut t,
+                        group,
+                        &format!("Mute group {n}"),
+                        GroupKind::Device,
+                        Some("mutegroup"),
+                    );
+                    def = toggle_def(&b.path, &format!("Mute group {n}"), "muted", "unmuted");
+                    def.tags = vec!["mute".into(), "mutegroup".into()];
+                }
+                _ if group.starts_with("scene/") => {
+                    let n: usize = group["scene/".len()..].parse().unwrap_or(0);
+                    ensure_group(&mut t, group, &format!("Scene {n}"), GroupKind::Device, Some("scene"));
+                    if leaf == "recall" {
+                        def = ParamDef::new(&b.path, ParamKind::Trigger, format!("Recall scene {n}"));
+                        def.dangerous = Danger::Confirm;
+                        def.tags = vec!["scene".into()];
+                    } else {
+                        def = ParamDef::new(&b.path, ParamKind::Text, format!("Scene {n} name"));
+                        def.readonly = true;
+                    }
+                }
+                _ => {
+                    let parent = group.split('/').next().unwrap();
+                    let kind = strip_kind(parent);
+                    let sname = strip_name(group);
+                    ensure_group(&mut t, group, &sname, kind, Some(parent));
+                    def = match leaf {
+                        "fader" => {
+                            let mut d = level_def(&b.path, &format!("{sname} fader"));
+                            d.tags = vec!["fader".into()];
+                            d
+                        }
+                        "mute" => {
+                            let mut d = toggle_def(&b.path, &format!("{sname} mute"), "muted", "unmuted");
+                            d.tags = vec!["mute".into()];
+                            if group == "main/st" {
+                                d.dangerous = Danger::Confirm;
+                                d.tags.push("main".into());
+                            }
+                            d
+                        }
+                        "solo" => toggle_def(&b.path, &format!("{sname} solo"), "soloed", "not soloed"),
+                        "pan" => {
+                            let mut d = ParamDef::new(&b.path, ParamKind::Number, format!("{sname} pan"));
+                            d.unit = Unit::Pan;
+                            d.range = Some(Range {
+                                min: -100.0,
+                                max: 100.0,
+                            });
+                            d.steps = Some(Steps {
+                                fine: 2.0,
+                                coarse: 10.0,
+                            });
+                            d.tags = vec!["pan".into()];
+                            d
+                        }
+                        "name" => {
+                            let mut d = ParamDef::new(&b.path, ParamKind::Text, format!("{sname} name"));
+                            d.max_len = Some(NAME_MAX_LEN);
+                            d
+                        }
+                        "color" => {
+                            let mut d = ParamDef::new(&b.path, ParamKind::Color, format!("{sname} colour"));
+                            d.options = COLORS
+                                .iter()
+                                .map(|(k, l)| EnumOption {
+                                    key: (*k).into(),
+                                    label: (*l).into(),
+                                })
+                                .collect();
+                            d
+                        }
+                        other => ParamDef::new(&b.path, ParamKind::Text, other),
+                    };
+                    if let Some(role) = role_for(leaf)
+                        && let Some(g) = t.group_mut(group)
+                    {
+                        g.roles.insert(role, b.path.clone());
+                    }
+                    if group.starts_with("main/") {
+                        def.tags.push("main".into());
+                    }
+                }
+            }
+            if let Some(sends) = group.split_once("/send/").map(|(s, _)| s.to_string())
+                && let Some(g) = t.group_mut(&sends)
+            {
+                g.roles.insert(Role::Sends, format!("{sends}/send"));
+            }
+            t.add_param(def);
+        }
+        t
+    }
+}
+
+fn strip_kind(category: &str) -> GroupKind {
+    match category {
+        "ch" | "auxin" | "fxrtn" => GroupKind::Channel,
+        "bus" | "mtx" => GroupKind::Bus,
+        "main" => GroupKind::Main,
+        "dca" => GroupKind::Dca,
+        _ => GroupKind::Device,
+    }
+}
+
+fn role_for(leaf: &str) -> Option<Role> {
+    Some(match leaf {
+        "fader" => Role::Fader,
+        "mute" => Role::Mute,
+        "solo" => Role::Solo,
+        "pan" => Role::Pan,
+        "name" => Role::Name,
+        "color" => Role::Color,
+        _ => return None,
+    })
+}
+
+fn ensure_group(t: &mut ParamTree, path: &str, name: &str, kind: GroupKind, parent: Option<&str>) {
+    if t.group(path).is_none() {
+        t.add_group(Group {
+            path: path.into(),
+            name: name.into(),
+            kind,
+            parent: parent.map(Into::into),
+            roles: BTreeMap::new(),
+        });
+    }
+}
+
+fn level_def(path: &str, name: &str) -> ParamDef {
+    let mut d = ParamDef::new(path, ParamKind::Level, name);
+    d.unit = Unit::Db;
+    d.range = Some(Range {
+        min: MIN_DB,
+        max: MAX_DB,
+    });
+    d.has_off = true;
+    d
+}
+
+fn toggle_def(path: &str, name: &str, on: &str, off: &str) -> ParamDef {
+    let mut d = ParamDef::new(path, ParamKind::Toggle, name);
+    d.toggle_labels = Some(ToggleLabels {
+        on: on.into(),
+        off: off.into(),
+    });
+    d
+}
+
+fn arg_f(args: &[OscType]) -> Option<f64> {
+    match args.first()? {
+        OscType::Float(f) => Some(f64::from(*f)),
+        OscType::Double(d) => Some(*d),
+        OscType::Int(i) => Some(f64::from(*i)),
+        _ => None,
+    }
+}
+
+fn arg_i(args: &[OscType]) -> Option<i32> {
+    match args.first()? {
+        OscType::Int(i) => Some(*i),
+        OscType::Float(f) => Some(f.round() as i32),
+        _ => None,
+    }
+}
+
+/// Converts OSC arguments from the console to a model value.
+pub fn from_osc(conv: Conv, args: &[OscType]) -> Option<Value> {
+    Some(match conv {
+        Conv::Fader => Value::Number(float_to_db(arg_f(args)?)),
+        Conv::MuteInverted => Value::Bool(arg_i(args)? == 0),
+        Conv::Bool => Value::Bool(arg_i(args)? != 0),
+        Conv::Pan => Value::Number(((arg_f(args)?.clamp(0.0, 1.0) * 200.0) - 100.0).round()),
+        Conv::Text => match args.first()? {
+            OscType::String(s) => Value::Text(s.clone()),
+            _ => return None,
+        },
+        Conv::Color => {
+            let i = usize::try_from(arg_i(args)?).ok()?;
+            Value::Enum(COLORS.get(i)?.0.to_string())
+        }
+        Conv::SceneRecall(_) => return None,
+    })
+}
+
+/// Converts a model value to OSC arguments, and returns the value the console will hold.
+pub fn to_osc(conv: Conv, value: &Value) -> Result<(Vec<OscType>, Value), String> {
+    let wrong = || "That value is the wrong type for this parameter.".to_string();
+    Ok(match (conv, value) {
+        (Conv::Fader, Value::Number(db)) => {
+            let f = db_to_wire(*db);
+            (vec![OscType::Float(f)], Value::Number(float_to_db(f64::from(f))))
+        }
+        (Conv::MuteInverted, Value::Bool(m)) => (vec![OscType::Int(i32::from(!*m))], Value::Bool(*m)),
+        (Conv::Bool, Value::Bool(b)) => (vec![OscType::Int(i32::from(*b))], Value::Bool(*b)),
+        (Conv::Pan, Value::Number(p)) => {
+            let p = p.clamp(-100.0, 100.0).round();
+            (vec![OscType::Float(((p + 100.0) / 200.0) as f32)], Value::Number(p))
+        }
+        (Conv::Text, Value::Text(s)) => {
+            let s: String = s.chars().take(NAME_MAX_LEN).collect();
+            (vec![OscType::String(s.clone())], Value::Text(s))
+        }
+        (Conv::Color, Value::Enum(k)) => {
+            let i = COLORS.iter().position(|(key, _)| key == k).ok_or_else(wrong)?;
+            (vec![OscType::Int(i as i32)], value.clone())
+        }
+        _ => return Err(wrong()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_has_expected_counts() {
+        let m = AddressMap::v1();
+        let t = m.build_tree(&HashMap::new());
+        let faders = t
+            .params()
+            .iter()
+            .filter(|p| p.tags.contains(&"fader".to_string()))
+            .count();
+        // 32 + 8 + 8 + 16 + 6 + 2 + 8
+        assert_eq!(faders, 80);
+        let sends = t
+            .params_under("ch/05/send")
+            .filter(|p| p.kind == ParamKind::Level)
+            .count();
+        assert_eq!(sends, 16);
+        assert_eq!(t.params_under("mutegroup").count(), 6);
+        assert_eq!(
+            t.params_under("scene").filter(|p| p.kind == ParamKind::Trigger).count(),
+            100
+        );
+    }
+
+    #[test]
+    fn addresses_follow_spec() {
+        let m = AddressMap::v1();
+        assert_eq!(m.by_path("ch/01/fader").unwrap().osc, "/ch/01/mix/fader");
+        assert_eq!(m.by_path("ch/01/mute").unwrap().osc, "/ch/01/mix/on");
+        assert_eq!(m.by_path("auxin/08/name").unwrap().osc, "/auxin/08/config/name");
+        assert_eq!(m.by_path("main/st/mute").unwrap().osc, "/main/st/mix/on");
+        assert_eq!(m.by_path("dca/3/fader").unwrap().osc, "/dca/3/fader");
+        assert_eq!(m.by_path("mutegroup/2/mute").unwrap().osc, "/config/mute/2");
+        assert_eq!(m.by_path("ch/01/send/16/level").unwrap().osc, "/ch/01/mix/16/level");
+        assert_eq!(m.by_path("dca/8/solo").unwrap().osc, "/-stat/solosw/80");
+        assert_eq!(m.path_for_osc("/bus/02/mix/fader"), Some("bus/02/fader"));
+        assert!(m.by_path("main/m/pan").is_none());
+    }
+
+    #[test]
+    fn names_flow_into_spoken_names() {
+        let m = AddressMap::v1();
+        let mut names = HashMap::new();
+        names.insert("ch/01".to_string(), "Vocal 1".to_string());
+        names.insert("bus/03".to_string(), "Drum wedge".to_string());
+        let t = m.build_tree(&names);
+        assert_eq!(t.param("ch/01/fader").unwrap().name, "Vocal 1 fader");
+        assert_eq!(t.param("ch/02/mute").unwrap().name, "Channel 2 mute");
+        assert_eq!(
+            t.param("ch/01/send/03/level").unwrap().name,
+            "Vocal 1 send to Drum wedge level"
+        );
+        assert_eq!(t.group("ch/01").unwrap().roles[&Role::Fader], "ch/01/fader");
+        assert_eq!(t.group("ch/01").unwrap().roles[&Role::Sends], "ch/01/send");
+        assert_eq!(t.param("main/st/mute").unwrap().dangerous, Danger::Confirm);
+        assert_eq!(t.param("dca/1/mute").unwrap().dangerous, Danger::None);
+        assert_eq!(t.param("scene/004/recall").unwrap().dangerous, Danger::Confirm);
+    }
+
+    #[test]
+    fn mute_polarity_is_inverted() {
+        assert_eq!(
+            from_osc(Conv::MuteInverted, &[OscType::Int(1)]),
+            Some(Value::Bool(false))
+        );
+        assert_eq!(
+            from_osc(Conv::MuteInverted, &[OscType::Int(0)]),
+            Some(Value::Bool(true))
+        );
+        assert_eq!(
+            to_osc(Conv::MuteInverted, &Value::Bool(true)).unwrap().0,
+            vec![OscType::Int(0)]
+        );
+    }
+
+    #[test]
+    fn pan_and_colour_convert() {
+        assert_eq!(from_osc(Conv::Pan, &[OscType::Float(0.5)]), Some(Value::Number(0.0)));
+        assert_eq!(from_osc(Conv::Pan, &[OscType::Float(0.0)]), Some(Value::Number(-100.0)));
+        assert_eq!(from_osc(Conv::Pan, &[OscType::Float(0.65)]), Some(Value::Number(30.0)));
+        assert_eq!(
+            to_osc(Conv::Pan, &Value::Number(-30.0)).unwrap().0,
+            vec![OscType::Float(0.35)]
+        );
+        assert_eq!(
+            from_osc(Conv::Color, &[OscType::Int(1)]),
+            Some(Value::Enum("RD".into()))
+        );
+        assert_eq!(
+            to_osc(Conv::Color, &Value::Enum("WHi".into())).unwrap().0,
+            vec![OscType::Int(15)]
+        );
+    }
+
+    #[test]
+    fn fader_set_reports_snapped_value() {
+        let (args, held) = to_osc(Conv::Fader, &Value::Number(-6.0)).unwrap();
+        assert!(matches!(args[0], OscType::Float(_)));
+        let db = held.as_number().unwrap();
+        assert!((db + 6.0).abs() < 0.05 && db != -6.0);
+        let (_, off) = to_osc(Conv::Fader, &Value::Number(f64::NEG_INFINITY)).unwrap();
+        assert_eq!(off, Value::Number(f64::NEG_INFINITY));
+    }
+}
