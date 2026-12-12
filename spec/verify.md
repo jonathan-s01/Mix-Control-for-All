@@ -19,10 +19,10 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 13. App store exception wording (spec 17).
 14. mDNS advertising and discovery on a Raspberry Pi and on iPadOS (tested only on one Linux machine so far).
 15. Server performance on a Raspberry Pi: the 100 ms change delivery was measured on one computer over loopback.
+16. Meters (spec 7.4): the driver requests /meters with the string /meters/1, renews every 9 seconds, and reads a blob of a little-endian int32 count followed by little-endian floats, linear with 1.0 = 0 dBFS. It assumes 73 floats in this order: 32 channels, 8 aux ins, 8 FX returns, 16 buses, 6 matrices, main left, main right, main mono. Clipping is taken as -0.5 dBFS or above. Check all of this on a real console; the fake console uses the same assumptions, so the tests cannot catch a mistake here. See sb-driver-x32/src/map.rs (meter_layout).
 
 ## Open, not used by code yet
 
-- Meter banks, value scale and clip threshold (spec 7.4).
 - Fastest reliable bulk read, for example /node queries (spec 7.1).
 - Maillot's X32 emulator availability (spec 7.5).
 - uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs, Mackie Control messages for the iCON Platform Nano, Companion APIs.

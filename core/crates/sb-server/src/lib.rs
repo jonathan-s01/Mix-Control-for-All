@@ -25,6 +25,10 @@ pub use clients::ClientStore;
 
 /// Deltas are sent at most this often per client (spec 14.4: up to 30 updates per second).
 pub const DELTA_INTERVAL: Duration = Duration::from_millis(33);
+/// Meter frames go to each client at most this often, carrying the peak since the last one.
+pub const METER_INTERVAL: Duration = Duration::from_millis(100);
+
+static NEXT_WATCHER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// Wrong pairing codes allowed per connection.
 pub const PAIRING_ATTEMPTS: u32 = 5;
 /// How long a pairing code is valid.
@@ -187,6 +191,9 @@ impl Server {
             scope: None,
             pending: BTreeMap::new(),
             own: HashMap::new(),
+            watcher: NEXT_WATCHER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            meters: None,
+            meter_peaks: BTreeMap::new(),
         }
         .run()
         .await;
@@ -292,6 +299,12 @@ struct ClientSession {
     pending: BTreeMap<String, Change>,
     /// This client's own recent sets, so the broadcast copy is not sent back to it.
     own: HashMap<String, (serde_json::Value, Instant)>,
+    /// This client's ID as a meter watcher.
+    watcher: u64,
+    /// Device and path prefixes this client meters, if any.
+    meters: Option<(String, Vec<String>)>,
+    /// Peak per meter since the last frame sent.
+    meter_peaks: BTreeMap<String, Option<f64>>,
 }
 
 impl ClientSession {
@@ -304,9 +317,18 @@ impl ClientSession {
     }
 
     async fn run(mut self) {
+        self.serve().await;
+        if self.meters.is_some() {
+            let _ = self.server.engine.watch_meters(self.watcher, None).await;
+        }
+    }
+
+    async fn serve(&mut self) {
         let mut events = self.server.engine.subscribe();
         let mut tick = tokio::time::interval(DELTA_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut meter_tick = tokio::time::interval(METER_INTERVAL);
+        meter_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 m = self.conn.rx.recv() => match m {
@@ -329,6 +351,15 @@ impl ClientSession {
                     if !self.pending.is_empty() {
                         let changes = std::mem::take(&mut self.pending).into_values().collect();
                         self.send(Message::Delta { changes });
+                    }
+                }
+                _ = meter_tick.tick() => {
+                    if !self.meter_peaks.is_empty() {
+                        let frames = std::mem::take(&mut self.meter_peaks)
+                            .into_iter()
+                            .map(|(param, db)| sb_sync::MeterFrame { param, db })
+                            .collect();
+                        self.send(Message::Meters { frames });
                     }
                 }
             }
@@ -382,6 +413,26 @@ impl ClientSession {
                     });
                 }
             }
+            EngineEvent::Meters { device, frame } => {
+                let Some((want, prefixes)) = &self.meters else { return };
+                if *want != device {
+                    return;
+                }
+                for (path, db) in frame {
+                    if !prefixes.is_empty()
+                        && !prefixes
+                            .iter()
+                            .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+                    {
+                        continue;
+                    }
+                    let e = self.meter_peaks.entry(format!("{device}:{path}")).or_insert(None);
+                    *e = match (*e, db) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
+                }
+            }
             EngineEvent::Announce(a) => {
                 if self.scope.is_some() {
                     self.send(Message::Announce {
@@ -389,6 +440,39 @@ impl ClientSession {
                     });
                 }
             }
+        }
+    }
+
+    async fn watch_meters(&mut self, params: Vec<String>) {
+        let want = if params.is_empty() {
+            None
+        } else {
+            let mut device = None;
+            let mut prefixes = Vec::new();
+            for p in &params {
+                let (d, path) = p.split_once(':').unwrap_or((p.as_str(), ""));
+                if device.get_or_insert_with(|| d.to_string()) != d {
+                    self.send(Message::error(
+                        "bad_request",
+                        "Meters can be watched on one device at a time.",
+                        None,
+                    ));
+                    return;
+                }
+                if path.is_empty() {
+                    prefixes.clear();
+                    break;
+                }
+                prefixes.push(path.to_string());
+            }
+            device.map(|d| (d, prefixes))
+        };
+        match self.server.engine.watch_meters(self.watcher, want.clone()).await {
+            Ok(()) => {
+                self.meters = want;
+                self.meter_peaks.clear();
+            }
+            Err(e) => self.send(Message::error(error_code(&e), e.to_string(), None)),
         }
     }
 
@@ -566,6 +650,7 @@ impl ClientSession {
                 ));
             }
             Message::CapsUpdate { .. } => {}
+            Message::MeterWatch { params } => self.watch_meters(params).await,
             Message::Hello { .. } | Message::Pair { .. } => {
                 self.send(Message::error("bad_request", "Already connected.", None));
             }

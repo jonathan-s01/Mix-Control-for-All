@@ -1,0 +1,13 @@
+{
+  "type": "meters",
+  "frames": [
+    {
+      "param": "x32-main:ch/01",
+      "db": -18.1
+    },
+    {
+      "param": "x32-main:ch/02",
+      "db": null
+    }
+  ]
+}

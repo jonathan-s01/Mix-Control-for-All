@@ -33,6 +33,10 @@ pub struct MockX32Options {
     pub name: String,
     /// Fill channel names with demo names such as "Vocal 1".
     pub demo_names: bool,
+    /// How long a /meters request streams.
+    pub meter_ttl: Duration,
+    /// Time between meter frames.
+    pub meter_interval: Duration,
 }
 
 impl Default for MockX32Options {
@@ -43,6 +47,8 @@ impl Default for MockX32Options {
             firmware: "4.13".into(),
             name: "Mock X32".into(),
             demo_names: false,
+            meter_ttl: Duration::from_secs(10),
+            meter_interval: Duration::from_millis(50),
         }
     }
 }
@@ -56,7 +62,13 @@ struct State {
     packet_count: u32,
     recalled: Vec<i32>,
     received: Vec<OscMessage>,
+    /// Linear meter levels for /meters/1, 1.0 = 0 dBFS.
+    meters: Vec<f32>,
+    meter_subscribers: HashMap<SocketAddr, Instant>,
 }
+
+/// Number of floats in a /meters/1 frame. VERIFY against a real console.
+pub const METER_COUNT: usize = 73;
 
 /// A running fake X32.
 pub struct MockX32 {
@@ -64,6 +76,7 @@ pub struct MockX32 {
     state: Arc<Mutex<State>>,
     opts: MockX32Options,
     task: JoinHandle<()>,
+    meter_task: JoinHandle<()>,
 }
 
 fn default_values(demo_names: bool) -> HashMap<String, Vec<OscType>> {
@@ -156,13 +169,17 @@ impl MockX32 {
             packet_count: 0,
             recalled: Vec::new(),
             received: Vec::new(),
+            meters: demo_meters(opts.demo_names),
+            meter_subscribers: HashMap::new(),
         }));
         let task = tokio::spawn(serve(sock.clone(), state.clone(), opts.clone()));
+        let meter_task = tokio::spawn(stream_meters(sock.clone(), state.clone(), opts.meter_interval));
         Ok(Self {
             sock,
             state,
             opts,
             task,
+            meter_task,
         })
     }
 
@@ -226,6 +243,13 @@ impl MockX32 {
         self.state.lock().unwrap().received.clone()
     }
 
+    /// Sets one meter level (linear, 1.0 = 0 dBFS) by its index in /meters/1.
+    pub fn set_meter(&self, index: usize, linear: f32) {
+        if let Some(m) = self.state.lock().unwrap().meters.get_mut(index) {
+            *m = linear;
+        }
+    }
+
     /// Options the console was started with.
     pub fn options(&self) -> &MockX32Options {
         &self.opts
@@ -235,6 +259,55 @@ impl MockX32 {
 impl Drop for MockX32 {
     fn drop(&mut self) {
         self.task.abort();
+        self.meter_task.abort();
+    }
+}
+
+/// Demo levels: with demo names, channel 1 sits near -18 dBFS and channel 2 near -30.
+fn demo_meters(demo: bool) -> Vec<f32> {
+    let mut m = vec![0.0; METER_COUNT];
+    if demo {
+        m[0] = 0.125;
+        m[1] = 0.0316;
+    }
+    m
+}
+
+/// Encodes a meter blob: little-endian int32 count, then little-endian floats. VERIFY.
+pub fn meter_blob(levels: &[f32]) -> Vec<u8> {
+    let mut b = (levels.len() as i32).to_le_bytes().to_vec();
+    for l in levels {
+        b.extend(l.to_le_bytes());
+    }
+    b
+}
+
+async fn stream_meters(sock: Arc<UdpSocket>, state: Arc<Mutex<State>>, every: Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        let (targets, levels) = {
+            let mut st = state.lock().unwrap();
+            if !st.online {
+                continue;
+            }
+            let now = Instant::now();
+            st.meter_subscribers.retain(|_, exp| *exp > now);
+            (
+                st.meter_subscribers.keys().copied().collect::<Vec<_>>(),
+                st.meters.clone(),
+            )
+        };
+        if targets.is_empty() {
+            continue;
+        }
+        let buf = encode(OscMessage {
+            addr: "/meters/1".into(),
+            args: vec![OscType::Blob(meter_blob(&levels))],
+        });
+        for t in targets {
+            let _ = sock.send_to(&buf, t).await;
+        }
     }
 }
 
@@ -293,6 +366,11 @@ async fn serve(sock: Arc<UdpSocket>, state: Arc<Mutex<State>>, opts: MockX32Opti
                         args: vec![s("active"), s(&local), s(&opts.name)],
                     },
                 )),
+                "/meters" => {
+                    if matches!(msg.args.first(), Some(OscType::String(b)) if b == "/meters/1") {
+                        st.meter_subscribers.insert(from, Instant::now() + opts.meter_ttl);
+                    }
+                }
                 "/-action/goscene" => {
                     if let Some(OscType::Int(i)) = msg.args.first() {
                         st.recalled.push(*i);

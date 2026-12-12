@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sb_model::ParamTree;
+use sb_model::{MeterHistory, ParamTree};
 use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::transport::{self, Connection, TransportError};
 use crate::{
-    Caps, ChangeSource, DeviceInfo, HealthState, Message, NudgeSize, PROTOCOL_VERSION, Role, WireAnnouncement,
+    Caps, ChangeSource, DeviceInfo, HealthState, Message, MeterFrame, NudgeSize, PROTOCOL_VERSION, Role,
+    WireAnnouncement,
 };
 
 /// How long to wait for a reply.
@@ -75,6 +76,8 @@ pub enum ClientEvent {
     },
     /// Something to say.
     Announce(WireAnnouncement),
+    /// Meter levels arrived (only while watching meters).
+    Meters(Vec<MeterFrame>),
     /// An error not tied to a request.
     Error(String),
     /// The connection closed.
@@ -102,6 +105,13 @@ struct State {
     devices: Vec<DeviceInfo>,
     trees: BTreeMap<String, Arc<ParamTree>>,
     values: HashMap<String, Json>,
+    meters: HashMap<String, MeterHistory>,
+}
+
+/// Milliseconds since the first call, on a steady clock.
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
 type Waiting = Arc<Mutex<HashMap<String, oneshot::Sender<Message>>>>;
@@ -235,6 +245,23 @@ impl SyncClient {
     /// reply, or a later change, replaces it.
     pub fn set_local(&self, param: &str, value: Json) {
         self.state.lock().unwrap().values.insert(param.to_string(), value);
+    }
+
+    /// Streams meters for these strips (for example `x32-main:ch/01`), or stops with an
+    /// empty list. Levels arrive as `ClientEvent::Meters` and feed `meter_peak`.
+    pub fn watch_meters(&self, params: Vec<String>) -> Result<(), ClientError> {
+        if params.is_empty() {
+            self.state.lock().unwrap().meters.clear();
+        }
+        self.tx
+            .send(Message::MeterWatch { params })
+            .map_err(|_| ClientError::Closed)
+    }
+
+    /// The meter peak over the last `window`. Outer None: no levels arrived in that time.
+    pub fn meter_peak(&self, param: &str, window: Duration) -> Option<Option<f64>> {
+        let st = self.state.lock().unwrap();
+        st.meters.get(param)?.peak(now_ms(), window.as_millis() as u64)
     }
 
     /// Number of known values.
@@ -419,6 +446,16 @@ async fn background(
                 if !route(&announcement.coalesce_key, &m) {
                     let _ = events.send(ClientEvent::Announce(announcement.clone()));
                 }
+            }
+            Message::Meters { frames } => {
+                {
+                    let mut st = state.lock().unwrap();
+                    let t = now_ms();
+                    for f in frames {
+                        st.meters.entry(f.param.clone()).or_default().push(t, f.db);
+                    }
+                }
+                let _ = events.send(ClientEvent::Meters(frames.clone()));
             }
             Message::Health { device, state: h } => {
                 if let Some(d) = state.lock().unwrap().devices.iter_mut().find(|d| &d.id == device) {

@@ -1,0 +1,7 @@
+{
+  "type": "meter_watch",
+  "params": [
+    "x32-main:ch/01",
+    "x32-main:ch/02"
+  ]
+}

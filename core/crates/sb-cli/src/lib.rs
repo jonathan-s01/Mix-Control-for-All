@@ -12,12 +12,12 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, LogLevel, RefreshScope, Source};
+use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, LogLevel, MeterRequest, RefreshScope, Source};
 use sb_driver_mock::{MockX32, MockX32Options};
 use sb_driver_x32::{X32Driver, X32Options};
 use sb_model::{
-    Danger, FormatOptions, ParamDef, ParamId, ParamKind, ParamTree, Role, StepSize, Value, parse_entry, speak_value,
-    step_value,
+    Danger, FormatOptions, ParamDef, ParamId, ParamKind, ParamTree, Role, StepSize, Value, parse_entry, speak_meter,
+    speak_value, step_value,
 };
 use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Reply, SyncClient};
 use sb_sync::{Caps, ChangeSource, DEFAULT_PORT, HealthState, value_from_json, value_to_json};
@@ -87,6 +87,8 @@ pub struct Session {
     pub assume_yes: bool,
     opts: X32Options,
     state: state::StateFile,
+    /// Events read while waiting for meters, handed out by `next_event` first.
+    backlog: std::collections::VecDeque<SessionEvent>,
 }
 
 /// Parses "192.168.1.50" or "host:port" into a socket address, with a default port.
@@ -136,7 +138,7 @@ const HELP: &[&str] = &[
     "mute ID, unmute ID, solo ID, unsolo ID: ID can be a channel, like ch/01.",
     "watch [PREFIX]: report changes made elsewhere under PREFIX. unwatch stops all watches.",
     "scenes: list scenes with names. recall NUMBER: recall a scene.",
-    "meter ID: speak a level meter. Not available yet.",
+    "meter ID: speak a strip's peak level over the last second, for example meter ch/01.",
     "short on, short off: short spoken form, for example minus 12 instead of minus 12.5 dB.",
     "quit: leave.",
 ];
@@ -168,6 +170,7 @@ impl Session {
             assume_yes: false,
             opts: X32Options::default(),
             state,
+            backlog: Default::default(),
         }
     }
 
@@ -342,6 +345,9 @@ impl Session {
 
     /// Takes the next event, waiting for one. Never returns while not connected.
     pub async fn next_event(&mut self) -> Option<SessionEvent> {
+        if let Some(e) = self.backlog.pop_front() {
+            return Some(e);
+        }
         match &mut self.backend {
             Backend::Local { events, .. } => events.recv().await.map(SessionEvent::Driver),
             Backend::Remote { events, .. } => events.recv().await.map(SessionEvent::Remote),
@@ -398,7 +404,7 @@ impl Session {
                 ClientEvent::Announce(a) => vec![a.text.clone()],
                 ClientEvent::Error(m) => vec![m.clone()],
                 ClientEvent::Disconnected => vec!["The connection to the server closed.".into()],
-                ClientEvent::Health { .. } | ClientEvent::TreeChanged(_) => vec![],
+                ClientEvent::Health { .. } | ClientEvent::TreeChanged(_) | ClientEvent::Meters(_) => vec![],
             },
         }
     }
@@ -605,7 +611,8 @@ impl Session {
                 self.watches.clear();
                 vec!["Stopped watching.".into()]
             }
-            ("meter", _) => vec!["Meters are not available yet. They arrive in a later milestone.".into()],
+            ("meter", [id]) => self.meter(id).await,
+            ("meter", _) => vec!["Say which strip, for example meter ch/01.".into()],
             ("scenes", _) => self.scenes().await,
             ("recall", [n]) => match n.parse::<u32>() {
                 Ok(n) => match self.param_or_role(&format!("scene/{n:03}/recall"), Role::Fader) {
@@ -617,6 +624,64 @@ impl Session {
             _ => vec![format!("I don't know the command {line}. Type help for the list.")],
         };
         (Flow::Continue, out)
+    }
+
+    /// Speaks a strip's peak over about one second (spec 7.4).
+    async fn meter(&mut self, raw: &str) -> Vec<String> {
+        let path = match self.resolve(raw) {
+            Ok(p) => p,
+            Err(e) => return vec![e],
+        };
+        // A meter belongs to a strip: the first two parts of the path, such as ch/01.
+        let group: String = path.split('/').take(2).collect::<Vec<_>>().join("/");
+        let name = self
+            .tree()
+            .and_then(|t| t.group(&group).map(|g| g.name.clone()))
+            .unwrap_or_else(|| group.clone());
+        let window = Duration::from_millis(1000);
+        let peak = match &mut self.backend {
+            Backend::None => return vec![Self::not_connected()],
+            Backend::Local { driver, events } => {
+                if let Err(e) = driver.meters(MeterRequest::Start(vec![group.clone()])).await {
+                    return vec![e.to_string()];
+                }
+                let end = tokio::time::Instant::now() + window + Duration::from_millis(150);
+                let mut any = false;
+                let mut peak: Option<f64> = None;
+                while let Ok(Some(e)) = tokio::time::timeout_at(end, events.recv()).await {
+                    match e {
+                        DriverEvent::MeterFrame(f) => {
+                            for (p, db) in f {
+                                if p == group {
+                                    any = true;
+                                    peak = match (peak, db) {
+                                        (Some(a), Some(b)) => Some(a.max(b)),
+                                        (a, b) => a.or(b),
+                                    };
+                                }
+                            }
+                        }
+                        other => self.backlog.push_back(SessionEvent::Driver(other)),
+                    }
+                }
+                let _ = driver.meters(MeterRequest::Stop).await;
+                any.then_some(peak)
+            }
+            Backend::Remote { client, .. } => {
+                let id = format!("{}:{group}", self.device_id);
+                if let Err(e) = client.watch_meters(vec![id.clone()]) {
+                    return vec![e.to_string()];
+                }
+                tokio::time::sleep(window + Duration::from_millis(250)).await;
+                let peak = client.meter_peak(&id, window);
+                let _ = client.watch_meters(vec![]);
+                peak
+            }
+        };
+        match peak {
+            Some(p) => vec![speak_meter(&name, p)],
+            None => vec![format!("No meter readings arrived for {name}.")],
+        }
     }
 
     fn devices(&self) -> Vec<String> {

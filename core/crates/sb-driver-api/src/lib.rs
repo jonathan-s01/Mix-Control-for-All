@@ -88,8 +88,8 @@ pub enum DriverEvent {
     },
     /// The tree changed (for example a channel name changed, so spoken names changed).
     TreeChanged,
-    /// A meter frame: parameter paths and levels in dBFS.
-    MeterFrame(Vec<(String, f64)>),
+    /// A meter frame: strip group paths and levels in dBFS (None is silence).
+    MeterFrame(Vec<(String, Option<f64>)>),
     /// Connection health changed.
     Health(Health),
     /// A log line.

@@ -10,8 +10,9 @@ pub mod panel;
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
-use sb_model::{FormatOptions, ParamKind, StepSize, Value, parse_entry, speak_db, speak_value};
+use sb_model::{FormatOptions, ParamKind, StepSize, Value, parse_entry, speak_db, speak_meter, speak_value};
 use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Reply, SyncClient};
 use sb_sync::{Caps, ChangeSource, HealthState, Role, value_from_json, value_to_json};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -318,7 +319,14 @@ pub struct SwitchboardClient {
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
     sink: Arc<Mutex<Option<Arc<dyn EventListener>>>>,
     adjust_tx: tokio::sync::mpsc::UnboundedSender<(String, serde_json::Value)>,
+    /// The meter being streamed: its ID, when streaming started, and the last request.
+    meter_watch: MeterWatch,
 }
+
+type MeterWatch = Arc<Mutex<Option<(String, Instant, Instant)>>>;
+
+/// How long meters keep streaming after the last spoken-meter request.
+const METER_LINGER: Duration = Duration::from_secs(10);
 
 impl SwitchboardClient {
     fn wrap(r: Ready) -> Arc<Self> {
@@ -347,6 +355,7 @@ impl SwitchboardClient {
             fmt: Arc::new(Mutex::new(FormatOptions::default())),
             confirms: Mutex::new(HashMap::new()),
             listener: Mutex::new(None),
+            meter_watch: Arc::default(),
         })
     }
 
@@ -600,6 +609,50 @@ impl SwitchboardClient {
             .map_err(|_| fail("The connection to the server closed."))
     }
 
+    /// Speaks a strip's meter: the peak over the last second, for example "Vocal 1, peak
+    /// minus 18" (spec 7.4). The first request takes about a second while meters start;
+    /// meters keep streaming for 10 seconds after the last request, so repeats are instant.
+    pub async fn speak_meter(&self, device: String, strip: Strip) -> Result<String, SwitchboardError> {
+        let Some(meter) = strip.meter.clone() else {
+            return Ok(format!("{} has no meter.", strip.name));
+        };
+        let id = format!("{device}:{meter}");
+        let window = Duration::from_secs(1);
+        let fresh = {
+            let mut w = self.meter_watch.lock().unwrap();
+            let fresh = w
+                .as_ref()
+                .is_none_or(|(cur, since, _)| *cur != id || since.elapsed() < window);
+            let since = match w.as_ref() {
+                Some((cur, since, _)) if *cur == id => *since,
+                _ => Instant::now(),
+            };
+            *w = Some((id.clone(), since, Instant::now()));
+            fresh
+        };
+        if fresh {
+            self.inner
+                .watch_meters(vec![id.clone()])
+                .map_err(|e| fail(e.to_string()))?;
+            on_runtime(async move { tokio::time::sleep(window + Duration::from_millis(250)).await }).await?;
+        }
+        // Stop streaming 10 seconds after the last request.
+        let inner = self.inner.clone();
+        let watch = self.meter_watch.clone();
+        RUNTIME.spawn(async move {
+            tokio::time::sleep(METER_LINGER).await;
+            let mut w = watch.lock().unwrap();
+            if w.as_ref().is_some_and(|(_, _, last)| last.elapsed() >= METER_LINGER) {
+                *w = None;
+                let _ = inner.watch_meters(vec![]);
+            }
+        });
+        Ok(match self.inner.meter_peak(&id, window) {
+            Some(peak) => speak_meter(&strip.name, peak),
+            None => format!("No meter readings arrived for {}.", strip.name),
+        })
+    }
+
     /// One channel's sends to every bus, for the "open sends" action.
     pub fn channel_sends(&self, device: String, channel: String) -> Option<Page> {
         panel::channel_sends(&*self.inner.tree(&device)?, &channel)
@@ -638,6 +691,7 @@ impl SwitchboardClient {
                         listener.on_health(device, state == HealthState::Connected, health_text(state).into())
                     }
                     ClientEvent::Error(t) => listener.on_error(t),
+                    ClientEvent::Meters(_) => {}
                     ClientEvent::Disconnected => {
                         listener.on_disconnected();
                         break;

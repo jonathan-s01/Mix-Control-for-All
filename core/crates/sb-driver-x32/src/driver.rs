@@ -19,7 +19,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::map::{AddressMap, Conv, from_osc, to_osc};
+use crate::map::{AddressMap, Conv, METER_BANK, decode_meter_blob, from_osc, meter_layout, to_osc};
 
 /// Timing and pacing. Defaults follow spec 6.3 and 7.1; tests shorten them.
 #[derive(Debug, Clone)]
@@ -36,6 +36,8 @@ pub struct X32Options {
     pub connect_timeout: Duration,
     /// Default outgoing rate limit. VERIFY: tune on hardware (spec 7.1 suggests 200 to 500).
     pub max_messages_per_second: u32,
+    /// How often to renew a meter request. The console streams for about 10 seconds.
+    pub meter_renew: Duration,
 }
 
 impl Default for X32Options {
@@ -47,6 +49,7 @@ impl Default for X32Options {
             backoff: [1, 2, 5, 10].map(Duration::from_secs).to_vec(),
             connect_timeout: Duration::from_secs(2),
             max_messages_per_second: 300,
+            meter_renew: Duration::from_secs(9),
         }
     }
 }
@@ -83,9 +86,52 @@ struct Shared {
     last_rx: Mutex<Instant>,
     rx_notify: Notify,
     health: Mutex<Health>,
+    /// Meter prefixes wanted, or None when meters are off. An empty list means all.
+    meters: Mutex<Option<Vec<String>>>,
+    meter_layout: Vec<String>,
 }
 
 impl Shared {
+    fn request_meters(&self) {
+        self.enqueue(
+            "meters".into(),
+            OscMessage {
+                addr: "/meters".into(),
+                args: vec![OscType::String(METER_BANK.into())],
+            },
+        );
+    }
+
+    fn handle_meters(&self, args: &[OscType]) {
+        let Some(prefixes) = self.meters.lock().unwrap().clone() else {
+            return;
+        };
+        let Some(OscType::Blob(blob)) = args.first() else {
+            return;
+        };
+        let levels = decode_meter_blob(blob);
+        let mut frame: Vec<(String, Option<f64>)> = Vec::new();
+        for (path, db) in self.meter_layout.iter().zip(levels) {
+            if !prefixes.is_empty() && !prefixes.iter().any(|p| path.starts_with(p.as_str())) {
+                continue;
+            }
+            // Stereo pairs appear twice in a row: keep the louder side.
+            if let Some(last) = frame.last_mut()
+                && last.0 == *path
+            {
+                last.1 = match (last.1, db) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                continue;
+            }
+            frame.push((path.clone(), db));
+        }
+        if !frame.is_empty() {
+            self.emit(DriverEvent::MeterFrame(frame));
+        }
+    }
+
     fn emit(&self, e: DriverEvent) {
         let _ = self.sink.send(e);
     }
@@ -155,6 +201,7 @@ impl Shared {
             return;
         }
         match msg.addr.as_str() {
+            METER_BANK => self.handle_meters(&msg.args),
             "/info" => {
                 let s: Vec<String> = msg
                     .args
@@ -347,10 +394,15 @@ async fn supervise(sock: Arc<UdpSocket>, shared: Arc<Shared>, opts: X32Options) 
         args: vec![],
     };
     let mut last_xremote = Instant::now();
+    let mut last_meters = Instant::now();
     loop {
         // Connected: keep /xremote alive and probe.
         loop {
-            sleep(opts.heartbeat).await;
+            sleep(opts.heartbeat.min(opts.meter_renew)).await;
+            if shared.meters.lock().unwrap().is_some() && last_meters.elapsed() >= opts.meter_renew {
+                shared.request_meters();
+                last_meters = Instant::now();
+            }
             if last_xremote.elapsed() >= opts.xremote_interval {
                 send(&sock, xremote()).await;
                 last_xremote = Instant::now();
@@ -389,6 +441,10 @@ async fn supervise(sock: Arc<UdpSocket>, shared: Arc<Shared>, opts: X32Options) 
         shared.log(LogLevel::Info, "Reconnected to the console. Refreshing.");
         send(&sock, xremote()).await;
         last_xremote = Instant::now();
+        if shared.meters.lock().unwrap().is_some() {
+            shared.request_meters();
+            last_meters = Instant::now();
+        }
         shared.query_all(None);
     }
 }
@@ -400,10 +456,10 @@ impl Driver for X32Driver {
     }
 
     fn capabilities(&self) -> Capabilities {
-        // Discovery and meters arrive later (spec 7.1, 7.4).
+        // Discovery needs the multicast entitlement on iOS; later (spec 7.1).
         Capabilities {
             discovery: false,
-            meters: false,
+            meters: true,
             scenes: true,
         }
     }
@@ -457,6 +513,8 @@ impl Driver for X32Driver {
             last_rx: Mutex::new(Instant::now()),
             rx_notify: Notify::new(),
             health: Mutex::new(Health::Connected),
+            meters: Mutex::new(None),
+            meter_layout: meter_layout(),
         });
         shared.handle(info_msg);
         let rate = cfg.max_messages_per_second.unwrap_or(self.opts.max_messages_per_second);
@@ -550,8 +608,16 @@ impl Driver for X32Driver {
         Ok(())
     }
 
-    async fn meters(&self, _req: MeterRequest) -> Result<()> {
-        Err(DriverError::Unsupported("meters yet"))
+    async fn meters(&self, req: MeterRequest) -> Result<()> {
+        let s = self.shared()?;
+        match req {
+            MeterRequest::Start(prefixes) => {
+                *s.meters.lock().unwrap() = Some(prefixes);
+                s.request_meters();
+            }
+            MeterRequest::Stop => *s.meters.lock().unwrap() = None,
+        }
+        Ok(())
     }
 }
 

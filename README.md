@@ -68,7 +68,7 @@ cargo run -p sb-cli -- --server 192.168.1.20
 
 The first time, the server prints a 6-digit pairing code and sb asks for it. Type the code and press Return. sb remembers the pairing, so later connections need no code. The first device ever paired becomes the admin; later ones are operators.
 
-In sb, discover lists servers on the network.
+In sb, discover lists servers on the network, and meter ch/01 speaks a strip's peak level over the last second.
 
 To manage paired devices on the server, run one of these:
 

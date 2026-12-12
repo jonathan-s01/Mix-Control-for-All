@@ -265,3 +265,32 @@ fn listener_gets_changes_from_elsewhere() {
     }
     assert_eq!(seen.lock().unwrap()[0], "Bass fader: minus 20 dB true");
 }
+
+#[test]
+fn meters_are_spoken_on_demand() {
+    let rig = rig();
+    let c = paired(&rig);
+    let pages = c.pages("x32-main".into());
+    let ch1 = pages[0].strips[0].clone();
+    assert_eq!(ch1.meter.as_deref(), Some("ch/01"));
+    let t = Instant::now();
+    assert_eq!(
+        block(c.speak_meter("x32-main".into(), ch1.clone())).unwrap(),
+        "Vocal 1, peak minus 18"
+    );
+    assert!(
+        t.elapsed() >= Duration::from_secs(1),
+        "first request waits for a second of levels"
+    );
+    let t = Instant::now();
+    assert_eq!(
+        block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
+        "Vocal 1, peak minus 18"
+    );
+    assert!(t.elapsed() < Duration::from_millis(200), "repeat requests are instant");
+    let dca = pages.iter().find(|p| p.id == "dca").unwrap().strips[0].clone();
+    assert_eq!(
+        block(c.speak_meter("x32-main".into(), dca)).unwrap(),
+        "DCA 1 has no meter."
+    );
+}

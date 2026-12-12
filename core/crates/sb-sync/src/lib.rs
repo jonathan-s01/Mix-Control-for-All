@@ -201,6 +201,9 @@ pub enum Message {
     CapsUpdate {
         caps: Caps,
     },
+    MeterWatch {
+        params: Vec<String>,
+    },
     // Server to client.
     Welcome {
         server_id: String,

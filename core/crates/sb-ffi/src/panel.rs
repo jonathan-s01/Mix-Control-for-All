@@ -37,6 +37,16 @@ pub struct Strip {
     pub name_param: Option<String>,
     /// For channel strips: the sends group, opened with "open sends".
     pub sends: Option<String>,
+    /// Meter ID (the strip group path, for example ch/01) if the strip has a meter.
+    pub meter: Option<String>,
+}
+
+/// The meter for a group path, if that kind of strip has one. VERIFY per driver: this
+/// matches the X32 meter bank (spec 7.4).
+pub fn meter_for(group: &str) -> Option<String> {
+    let mut parts = group.split('/');
+    let (cat, n) = (parts.next()?, parts.next()?);
+    matches!(cat, "ch" | "auxin" | "fxrtn" | "bus" | "mtx" | "main").then(|| format!("{cat}/{n}"))
 }
 
 /// One page of strips.
@@ -112,6 +122,7 @@ fn strip_for(tree: &ParamTree, group: &str) -> Option<Strip> {
         pan: role(Role::Pan),
         name_param: role(Role::Name),
         sends: role(Role::Sends),
+        meter: meter_for(group),
     })
 }
 
@@ -158,6 +169,7 @@ pub fn pages(tree: &ParamTree) -> Vec<Page> {
             pan: None,
             name_param: None,
             sends: None,
+            meter: None,
         })
         .collect();
     page("mute-groups", "Mute groups", groups);
@@ -183,6 +195,7 @@ pub fn pages(tree: &ParamTree) -> Vec<Page> {
                     pan: None,
                     name_param: None,
                     sends: None,
+                    meter: meter_for(&g.path),
                 });
             }
         }
@@ -217,6 +230,7 @@ pub fn channel_sends(tree: &ParamTree, channel: &str) -> Option<Page> {
                 pan: None,
                 name_param: None,
                 sends: None,
+                meter: meter_for(channel),
             })
         })
         .collect();

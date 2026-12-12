@@ -129,3 +129,10 @@ Reason: Full Keyboard Access and Switch Control users need to reach them. VoiceO
 
 ## 2026-12-12: Section headings and notes use full-contrast text
 The default grey section headers failed Xcode's contrast audit. Low-vision users are a first audience.
+
+## 2026-12-12: Meters are keyed by strip and watched with a new meter_watch message
+A meter ID is the strip's group path, for example x32-main:ch/01, not a separate parameter in the tree. Clients send meter_watch with the strips they want (an empty list stops). The server keeps meters streaming from a device only while some client watches it, and sends each client at most 10 frames a second carrying the peak since the last frame.
+Reason: spec 14.3 lists meters on or off under subscribe, but a subscribe also resends the whole snapshot. A separate message keeps meter requests cheap.
+
+## 2026-12-12: Spoken meters use whole decibels
+"Vocal 1, peak minus 18", or "no signal" below -90 dBFS, and "clipping" at -0.5 dBFS or above. The first request takes about a second while levels arrive; meters keep streaming 10 seconds after the last request, so repeats answer at once.

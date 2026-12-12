@@ -113,6 +113,7 @@ async fn commands_work_through_the_server() {
     assert_eq!(run(&mut s, "get ch/02/mute").await, vec!["Vocal 2 mute: muted"]);
     assert_eq!(run(&mut s, "ls ch").await.len(), 32);
     assert_eq!(run(&mut s, "devices").await, vec!["x32-main: Main X32, connected"]);
+    assert_eq!(run(&mut s, "meter ch/01").await, vec!["Vocal 1, peak minus 18"]);
     assert_eq!(
         run(&mut s, "mute main/st").await,
         vec!["Main stereo mute. Activate again to confirm. Repeat the command within 3 seconds."]

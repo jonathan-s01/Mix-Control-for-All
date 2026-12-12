@@ -232,9 +232,7 @@ struct StripActions: ViewModifier {
             .accessibilityAction(named: "Speak pan") {
                 model.announcer.say(model.state(strip)?.pan.map { "Pan \($0)." } ?? "This strip has no pan.")
             }
-            .accessibilityAction(named: "Speak meter") {
-                model.announcer.say("Meters are not available yet.")
-            }
+            .accessibilityAction(named: "Speak meter") { model.speakMeter(strip) }
             .accessibilityAction(named: "Open sends") {
                 if let p = model.sends(of: strip.id) {
                     sends = p
@@ -276,8 +274,21 @@ struct ExpandedStripRow: View {
                     ToggleButton(path: solo, title: "Solo", on: s?.soloed == true, onText: "soloed", offText: "not soloed")
                 }
             }
-            if let pan = strip.pan {
-                KnobControl(path: pan, name: "Pan", down: "Pan left", up: "Pan right")
+            HStack(spacing: 12) {
+                if let pan = strip.pan {
+                    KnobControl(path: pan, name: "Pan", down: "Pan left", up: "Pan right")
+                }
+                if strip.meter != nil {
+                    Button {
+                        model.speakMeter(strip)
+                    } label: {
+                        Label("Meter", systemImage: "waveform")
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Speak meter")
+                    .accessibilityHint("Speaks the peak level over the last second.")
+                }
             }
         }
         .padding(.vertical, 4)
@@ -410,11 +421,14 @@ struct ToggleButton: View {
 /// Draws a fader position. Decorative: the value is spoken elsewhere.
 struct LevelBar: View {
     let position: Double?
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.25))
+                Capsule()
+                    .fill(Color.secondary.opacity(contrast == .increased ? 0.45 : 0.25))
+                    .overlay(Capsule().stroke(Color(uiColor: .label), lineWidth: contrast == .increased ? 1 : 0))
                 Capsule()
                     .fill(Color.accentColor)
                     .frame(width: g.size.width * min(max(position ?? 0, 0), 1))

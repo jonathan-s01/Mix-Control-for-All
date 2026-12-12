@@ -120,3 +120,23 @@ async fn two_clients_see_each_others_changes() {
     }
     assert_eq!(seen, vec!["Channel 7 fader: minus 12.5 dB", "Channel 7 mute: muted"]);
 }
+
+#[tokio::test]
+async fn meters_are_spoken_on_demand() {
+    let mock = MockX32::start(MockX32Options {
+        demo_names: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let mut s = session(&mock).await;
+    assert_eq!(run(&mut s, "meter ch/01").await, vec!["Vocal 1, peak minus 18"]);
+    assert_eq!(run(&mut s, "meter ch/01/fader").await, vec!["Vocal 1, peak minus 18"]);
+    let silent = run(&mut s, "meter ch/05").await;
+    assert!(silent[0].ends_with(", no signal"), "{silent:?}");
+    mock.set_meter(70, 0.99);
+    assert_eq!(
+        run(&mut s, "meter main/st").await,
+        vec!["Main stereo, peak 0, clipping"]
+    );
+}

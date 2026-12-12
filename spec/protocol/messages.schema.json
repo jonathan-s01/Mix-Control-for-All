@@ -44,6 +44,9 @@
       "$ref": "#/$defs/caps_update"
     },
     {
+      "$ref": "#/$defs/meter_watch"
+    },
+    {
       "$ref": "#/$defs/welcome"
     },
     {
@@ -409,6 +412,26 @@
         },
         "caps": {
           "$ref": "#/$defs/caps"
+        }
+      }
+    },
+    "meter_watch": {
+      "description": "Client to server: stream meters for these strips (parameter or group IDs on one device, or a device ID for all its meters). An empty list stops meters for this client.",
+      "type": "object",
+      "required": [
+        "type",
+        "params"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "meter_watch"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

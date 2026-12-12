@@ -28,7 +28,8 @@ In the simulator, type 127.0.0.1 as the address and select Connect. On a real iP
 
 - Each page (Inputs, Buses and so on) is a list of strips. The rotor has Channels, Muted channels and Soloed channels.
 - In the compact layout, the default with VoiceOver, each strip is one item. Its label is the name and number, and its value is the level, then muted or soloed. Swipe up or down to change the level by one step. The actions rotor has toggle mute, toggle solo, set exact level, coarse step up and down, pan left and right, speak pan, speak meter, open sends, open details, and reset to 0 dB. Double tap opens the details.
-- In the expanded layout, the level, mute, solo and pan are separate items. The plus and minus buttons are for touch and are hidden from VoiceOver.
+- Speak meter reads the strip's peak over the last second, for example "Vocal 1, peak minus 18". The first time takes about a second.
+- In the expanded layout, the level, mute, solo, pan and meter are separate items. The plus, minus and pan arrow buttons have labels, so keyboard and switch users can reach them too.
 - Main mute and scene recall ask for confirmation. Activate again within 3 seconds, or use the Confirm button.
 - Settings has the strip layout, where announcements go, short values, announcing changes made elsewhere, and keeping the screen on.
 

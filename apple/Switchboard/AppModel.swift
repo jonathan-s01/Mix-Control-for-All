@@ -191,6 +191,18 @@ final class AppModel {
         return client.channelSends(device: deviceId, channel: channel)
     }
 
+    /// Speaks a strip's peak over the last second (spec 7.4). Takes about a second the first time.
+    func speakMeter(_ strip: Strip) {
+        guard let client, let deviceId else { return }
+        Task {
+            do {
+                announcer.say(try await client.speakMeter(device: deviceId, strip: strip), priority: .high)
+            } catch {
+                announcer.say(Self.message(error), priority: .high)
+            }
+        }
+    }
+
     func bump() {
         guard !revisionPending else { return }
         revisionPending = true

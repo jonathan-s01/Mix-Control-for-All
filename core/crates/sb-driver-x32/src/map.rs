@@ -21,6 +21,42 @@ pub const SCENE_COUNT: usize = 100;
 /// Number of mix buses that inputs can send to.
 pub const BUS_COUNT: usize = 16;
 
+/// Meter bank requested with `/meters` (spec 7.4).
+pub const METER_BANK: &str = "/meters/1";
+
+/// What each float in a `/meters/1` frame belongs to, by strip group path. Main stereo has
+/// two entries (left and right); the louder one is used. VERIFY: bank contents and order
+/// against a real console.
+pub fn meter_layout() -> Vec<String> {
+    let mut out = Vec::new();
+    for (model, count) in [("ch", 32), ("auxin", 8), ("fxrtn", 8), ("bus", 16), ("mtx", 6)] {
+        for i in 1..=count {
+            out.push(format!("{model}/{i:02}"));
+        }
+    }
+    out.push("main/st".into());
+    out.push("main/st".into());
+    out.push("main/m".into());
+    out
+}
+
+/// Decodes a meter blob: a little-endian int32 count, then that many little-endian floats,
+/// linear with 1.0 = 0 dBFS. Returns levels in dBFS, None for silence. VERIFY on hardware.
+pub fn decode_meter_blob(blob: &[u8]) -> Vec<Option<f64>> {
+    if blob.len() < 4 {
+        return Vec::new();
+    }
+    let n = i32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]).max(0) as usize;
+    blob[4..]
+        .chunks_exact(4)
+        .take(n)
+        .map(|c| {
+            let lin = f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+            (lin > 1e-6).then(|| 20.0 * lin.log10())
+        })
+        .collect()
+}
+
 /// How a model value maps to OSC arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conv {
@@ -520,6 +556,20 @@ pub fn to_osc(conv: Conv, value: &Value) -> Result<(Vec<OscType>, Value), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meter_blob_decodes_to_dbfs() {
+        let mut blob = 3i32.to_le_bytes().to_vec();
+        for f in [1.0f32, 0.125, 0.0] {
+            blob.extend(f.to_le_bytes());
+        }
+        let v = decode_meter_blob(&blob);
+        assert_eq!(v.len(), 3);
+        assert!((v[0].unwrap()).abs() < 1e-9);
+        assert!((v[1].unwrap() + 18.06).abs() < 0.01);
+        assert_eq!(v[2], None);
+        assert_eq!(meter_layout().len(), 73);
+    }
 
     #[test]
     fn map_has_expected_counts() {

@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use rosc::OscType;
-use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, RefreshScope, Source};
+use sb_driver_api::{DeviceConfig, Driver, DriverEvent, Health, MeterRequest, RefreshScope, Source};
 use sb_driver_mock::{MockX32, MockX32Options};
 use sb_driver_x32::{X32Driver, X32Options, fader_law};
 use sb_model::{ParamKind, Value};
@@ -20,6 +20,7 @@ fn fast() -> X32Options {
         backoff: vec![Duration::from_millis(100), Duration::from_millis(200)],
         connect_timeout: Duration::from_millis(300),
         max_messages_per_second: 5000,
+        meter_renew: Duration::from_millis(300),
     }
 }
 
@@ -248,4 +249,62 @@ async fn sets_jump_ahead_of_a_full_refresh() {
         "set waited {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn meters_stream_while_requested_and_renew() {
+    let (mock, d, mut rx) = setup(MockX32Options {
+        demo_names: true,
+        meter_ttl: Duration::from_millis(400),
+        meter_interval: Duration::from_millis(20),
+        ..Default::default()
+    })
+    .await;
+    assert!(d.capabilities().meters);
+    d.meters(MeterRequest::Start(vec!["ch/".into()])).await.unwrap();
+    // Past the mock's 400 ms stream time: renewal (every 300 ms) keeps frames coming.
+    sleep(Duration::from_millis(900)).await;
+    while rx.try_recv().is_ok() {}
+    let frame = timeout(Duration::from_secs(1), async {
+        loop {
+            if let Some(DriverEvent::MeterFrame(f)) = rx.recv().await {
+                return f;
+            }
+        }
+    })
+    .await
+    .expect("meter frames keep arriving");
+    assert_eq!(frame.len(), 32, "only input channels were asked for");
+    assert_eq!(frame[0].0, "ch/01");
+    assert!((frame[0].1.unwrap() + 18.06).abs() < 0.05);
+    assert_eq!(frame[2].1, None);
+
+    mock.set_meter(70, 0.5);
+    mock.set_meter(71, 1.0);
+    d.meters(MeterRequest::Start(vec!["main/".into()])).await.unwrap();
+    let frame = timeout(Duration::from_secs(1), async {
+        loop {
+            if let Some(DriverEvent::MeterFrame(f)) = rx.recv().await
+                && f[0].0 == "main/st"
+            {
+                return f;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(frame.len(), 2, "main stereo is one entry, then mono");
+    assert!(frame[0].1.unwrap().abs() < 1e-6, "louder side of the pair");
+
+    d.meters(MeterRequest::Stop).await.unwrap();
+    sleep(Duration::from_millis(600)).await;
+    while rx.try_recv().is_ok() {}
+    sleep(Duration::from_millis(200)).await;
+    let mut late = 0;
+    while let Ok(e) = rx.try_recv() {
+        if matches!(e, DriverEvent::MeterFrame(_)) {
+            late += 1;
+        }
+    }
+    assert_eq!(late, 0, "no frames after stop and expiry");
 }

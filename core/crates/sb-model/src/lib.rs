@@ -9,6 +9,7 @@
 mod entry;
 mod format;
 mod id;
+mod meter;
 mod param;
 mod step;
 mod tree;
@@ -17,6 +18,7 @@ mod value;
 pub use entry::{EntryError, parse_entry};
 pub use format::{FormatOptions, speak_db, speak_pan, speak_value};
 pub use id::{IdError, ParamId};
+pub use meter::{CLIP_DBFS, MeterHistory, SILENCE_DBFS, speak_meter};
 pub use param::{Danger, EnumOption, ParamDef, ParamKind, Range, Steps, ToggleLabels, Unit};
 pub use step::{StepSize, step_value};
 pub use tree::{Group, GroupKind, ParamTree, Role};

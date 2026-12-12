@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sb_announce::{Announcement, Category, Priority};
-use sb_driver_api::{DeviceConfig, Driver, DriverError, DriverEvent, Health, Source};
+use sb_driver_api::{DeviceConfig, Driver, DriverError, DriverEvent, Health, MeterRequest, Source};
 use sb_model::{Danger, ParamId, ParamKind, ParamTree, StepSize, Value, step_value};
 use tokio::sync::{broadcast, mpsc};
 
@@ -44,6 +44,13 @@ pub enum EngineEvent {
     },
     /// Something to say.
     Announce(Announcement),
+    /// Meter levels: strip group paths and dBFS (None is silence). Only while watched.
+    Meters {
+        /// Device ID.
+        device: String,
+        /// Levels.
+        frame: Vec<(String, Option<f64>)>,
+    },
 }
 
 /// Result of a set or trigger.
@@ -116,6 +123,8 @@ pub struct Engine {
     devices: BTreeMap<String, Device>,
     events: broadcast::Sender<EngineEvent>,
     confirms: Mutex<HashMap<String, PendingConfirm>>,
+    /// Who wants meters: watcher ID to device and path prefixes (empty = all).
+    meter_watchers: tokio::sync::Mutex<HashMap<u64, (String, Vec<String>)>>,
 }
 
 impl Default for Engine {
@@ -138,6 +147,7 @@ impl Engine {
             devices: BTreeMap::new(),
             events,
             confirms: Mutex::new(HashMap::new()),
+            meter_watchers: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -199,12 +209,58 @@ impl Engine {
                             None => continue,
                         }
                     }
-                    DriverEvent::MeterFrame(_) | DriverEvent::Log(..) => continue,
+                    DriverEvent::MeterFrame(frame) => EngineEvent::Meters {
+                        device: device.clone(),
+                        frame,
+                    },
+                    DriverEvent::Log(..) => continue,
                 };
                 let _ = events.send(out);
             }
         });
         self.devices.insert(cfg.device_id, Device { name, driver, health });
+        Ok(())
+    }
+
+    /// Sets what one watcher (a client or a surface) wants metered: a device and path
+    /// prefixes (empty means every meter), or None to stop. Meters stream from a device only
+    /// while someone watches it (spec 7.4).
+    pub async fn watch_meters(&self, watcher: u64, want: Option<(String, Vec<String>)>) -> Result<(), EngineError> {
+        if let Some((device, _)) = &want {
+            let d = self.dev(device)?;
+            if !d.driver.capabilities().meters {
+                return Err(EngineError::Driver(DriverError::Unsupported("meters")));
+            }
+        }
+        let mut w = self.meter_watchers.lock().await;
+        let before: Vec<String> = w.values().map(|(d, _)| d.clone()).collect();
+        match want {
+            Some(x) => w.insert(watcher, x),
+            None => w.remove(&watcher),
+        };
+        // Per device: None means every meter, otherwise the union of prefixes.
+        let mut wanted: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
+        for (device, prefixes) in w.values() {
+            let e = wanted.entry(device.clone()).or_insert_with(|| Some(Vec::new()));
+            if prefixes.is_empty() {
+                *e = None;
+            } else if let Some(v) = e {
+                v.extend(prefixes.iter().cloned());
+            }
+        }
+        for (device, prefixes) in &wanted {
+            let mut list = prefixes.clone().unwrap_or_default();
+            list.sort();
+            list.dedup();
+            self.dev(device)?.driver.meters(MeterRequest::Start(list)).await?;
+        }
+        for device in before {
+            if !wanted.contains_key(&device)
+                && let Ok(d) = self.dev(&device)
+            {
+                d.driver.meters(MeterRequest::Stop).await?;
+            }
+        }
         Ok(())
     }
 
