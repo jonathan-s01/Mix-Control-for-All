@@ -86,6 +86,9 @@ pub struct Surface {
     sent: HashMap<String, Value>,
     shown: HashMap<String, Out>,
     confirm: Option<(String, u64)>,
+    /// The strip last selected or touched. One-fader Mackie surfaces such as the Platform Nano
+    /// move their fader between 8 strips and report it this way.
+    focus: Option<u32>,
     fmt: FormatOptions,
 }
 
@@ -99,11 +102,16 @@ impl Surface {
         } else {
             config.layers.clone()
         };
-        let strips = controls
-            .iter()
-            .filter(|c| matches!(c.kind, ControlKind::Fader | ControlKind::Knob | ControlKind::Encoder))
-            .filter_map(|c| strip_number(&c.id))
-            .max()
+        // The bank is as wide as the faders; without faders, as wide as the knobs.
+        let widest = |kinds: &[ControlKind]| {
+            controls
+                .iter()
+                .filter(|c| kinds.contains(&c.kind))
+                .filter_map(|c| strip_number(&c.id))
+                .max()
+        };
+        let strips = widest(&[ControlKind::Fader])
+            .or_else(|| widest(&[ControlKind::Knob, ControlKind::Encoder]))
             .unwrap_or(1);
         Self {
             config,
@@ -119,6 +127,7 @@ impl Surface {
             sent: HashMap::new(),
             shown: HashMap::new(),
             confirm: None,
+            focus: None,
             fmt: FormatOptions::default(),
         }
     }
@@ -214,6 +223,12 @@ impl Surface {
             }
             return out;
         }
+        if matches!(e.input, Input::Touch | Input::Press)
+            && (id.starts_with("select") || id.starts_with("fader"))
+            && let Some(n) = strip_number(id)
+        {
+            self.focus = Some(n);
+        }
         let resolved = self.resolve(id, world);
         match &e.input {
             Input::Touch => {
@@ -231,7 +246,13 @@ impl Surface {
             }
             Input::Unpress => {}
             input => {
-                let Some(r) = resolved else { return out };
+                let Some(r) = resolved else {
+                    // Silence would leave a blind user guessing whether the press arrived.
+                    if *input == Input::Press {
+                        say(&mut out, format!("{}, not used", self.position(id)), SayKind::Preview);
+                    }
+                    return out;
+                };
                 self.act(id, &r, input, world, now_ms, &mut out);
             }
         }
@@ -374,9 +395,11 @@ impl Surface {
                     }
                     _ => None,
                 });
+            let plain = format!("{} {first}", capital(noun));
             match name {
-                Some(n) => format!("{} {first}, {n}", capital(noun)),
-                None => format!("{} {first}", capital(noun)),
+                // A default name like "Channel 2" would only repeat the number.
+                Some(n) if !n.eq_ignore_ascii_case(&plain) => format!("{plain}, {n}"),
+                _ => plain,
             }
         } else {
             let last = (self.bank + self.strips).min(self.config.bank.count);
@@ -398,7 +421,18 @@ impl Surface {
             [one] => format!("{one}. "),
             [top, rest @ ..] => format!("{top}, over {}. ", rest.join(", ")),
         };
-        format!("{layers}{}", self.bank_text(world))
+        let mut s = format!("{layers}{}", self.bank_text(world));
+        // On a multi-strip bank, also name the strip last selected or touched.
+        if self.strips > 1
+            && let Some(f) = self.focus
+            && let Some(r) = self.resolve(&format!("fader{f}"), world)
+            && let Action::Param { target } = &r.action
+            && r.exists
+            && let Some(d) = world.tree().param(target)
+        {
+            s.push_str(&format!(". On {}", strip_label(d, world.tree())));
+        }
+        s
     }
 
     fn layer_active(&self, l: &LayerConfig) -> bool {
@@ -411,12 +445,12 @@ impl Surface {
 
     /// The binding for a control on the highest active layer that binds it.
     fn resolve(&self, control: &str, world: &dyn World) -> Option<Resolved> {
-        let strip = strip_number(control).unwrap_or(1);
-        let n = self.bank + strip;
         for l in self.layers.iter().rev().filter(|l| self.layer_active(l)) {
             let Some(b) = l.bindings.iter().find(|b| matches_control(&b.control, control)) else {
                 continue;
             };
+            let strip = b.strip.or_else(|| strip_number(control)).unwrap_or(1);
+            let n = self.bank + strip;
             let render = |t: &str| t.replace("${nn}", &format!("{n:02}")).replace("${n}", &n.to_string());
             let (action, exists) = match &b.action {
                 Action::Param { target } => {

@@ -164,11 +164,11 @@ fn one_fader_surface_banks_one_channel_at_a_time() {
     let w = world();
     let mut s = surface(1);
     let e = s.handle(&ev("channel_right", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Channel 2, Channel 2"]);
+    assert_eq!(says(&e), vec!["Channel 2"]);
     let e = s.handle(&ev("bank_right", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Channel 10, Channel 10"]);
+    assert_eq!(says(&e), vec!["Channel 10"]);
     let e = s.handle(&ev("bank_left", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Channel 2, Channel 2"]);
+    assert_eq!(says(&e), vec!["Channel 2"]);
     let e = s.handle(&ev("fader1", Input::Touch), &w, 0);
     assert_eq!(says(&e), vec!["Fader, Channel 2, minus 6 dB"]);
 }
@@ -189,7 +189,7 @@ fn layers_overlay_fall_through_and_where_am_i() {
     let e = s.handle(&ev("bank_right", Input::Press), &w, 0);
     assert_eq!(says(&e), vec!["Channels 9 to 16"]);
     let e = s.handle(&ev("rec1", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Buses, over Channels. Channels 9 to 16"]);
+    assert_eq!(says(&e), vec!["Buses, over Channels. Channels 9 to 16. On Bus 10"]);
     // Bus 17 does not exist: that strip is silent rather than falling through.
     let e = s.handle(&ev("fader8", Input::Touch), &w, 0);
     assert_eq!(says(&e), vec!["Fader 8, Bus 16, unknown"]);
@@ -197,7 +197,7 @@ fn layers_overlay_fall_through_and_where_am_i() {
     let e = s.handle(&ev("fader2", Input::Touch), &w, 0);
     assert_eq!(says(&e), vec!["Fader 2, nothing assigned"]);
     let e = s.handle(&ev("flip", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Buses off. Channels. Channels 17 to 24"]);
+    assert_eq!(says(&e), vec!["Buses off. Channels. Channels 17 to 24. On Channel 18"]);
 }
 
 #[test]
@@ -224,6 +224,7 @@ fn buttons_toggle_preview_modifier_and_confirm() {
             key: None,
             bindings: vec![SurfaceBinding {
                 control: "mute1".into(),
+                strip: None,
                 action: Action::Param {
                     target: "main/st/mute".into(),
                 },
@@ -259,4 +260,20 @@ fn feedback_drives_leds_and_the_display() {
         out: Out::Led(false),
     });
     assert_eq!(bytes, vec![0x90, 16, 0]);
+}
+
+#[test]
+fn nano_style_strip_stepping_speaks_and_is_remembered() {
+    // The Platform Nano reports its channel buttons as select N plus a touch on fader N.
+    let w = world();
+    let mut s = surface(8);
+    let e = s.feed(&[0x90, 25, 127, 0x90, 105, 127, 0x90, 25, 0, 0x90, 105, 0], &w, 0);
+    assert_eq!(
+        says(&e),
+        vec!["Channel 2, minus 6 dB", "Fader 2, Channel 2, minus 6 dB"]
+    );
+    let e = s.handle(&ev("rec1", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Channels. Channels 1 to 8. On Channel 2"]);
+    let e = s.handle(&ev("f1", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["F1 button, not used"]);
 }

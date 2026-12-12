@@ -96,12 +96,47 @@ const MC_BUTTONS: &[(u8, &str, &str)] = &[
     (49, "channel_right", "Channel right button"),
     (50, "flip", "Flip button"),
     (51, "global", "Global view button"),
+    (52, "name_value", "Name and value button"),
+    (53, "smpte_beats", "SMPTE and beats button"),
+    (54, "f1", "F1 button"),
+    (55, "f2", "F2 button"),
+    (56, "f3", "F3 button"),
+    (57, "f4", "F4 button"),
+    (58, "f5", "F5 button"),
+    (59, "f6", "F6 button"),
+    (60, "f7", "F7 button"),
+    (61, "f8", "F8 button"),
+    (62, "midi_tracks", "MIDI tracks button"),
+    (63, "inputs", "Inputs button"),
+    (64, "audio_tracks", "Audio tracks button"),
+    (65, "audio_instrument", "Audio instrument button"),
+    (66, "aux", "Aux button"),
+    (67, "busses", "Buses button"),
+    (68, "outputs", "Outputs button"),
+    (69, "user", "User button"),
     (70, "shift", "Shift button"),
     (71, "option", "Option button"),
     (72, "control", "Control button"),
     (73, "alt", "Alt button"),
+    (74, "read", "Read button"),
+    (75, "write", "Write button"),
+    (76, "trim", "Trim button"),
+    (77, "touch", "Touch button"),
+    (78, "latch", "Latch button"),
+    (79, "group", "Group button"),
+    (80, "save", "Save button"),
+    (81, "undo", "Undo button"),
+    (82, "cancel", "Cancel button"),
+    (83, "enter", "Enter button"),
+    (84, "marker", "Marker button"),
+    (85, "nudge", "Nudge button"),
+    (86, "cycle", "Cycle button"),
+    (87, "drop", "Drop button"),
+    (88, "replace", "Replace button"),
+    (89, "click", "Click button"),
+    (90, "solo_global", "Global solo button"),
     (91, "rewind", "Rewind button"),
-    (92, "forward", "Forward button"),
+    (92, "forward", "Fast forward button"),
     (93, "stop", "Stop button"),
     (94, "play", "Play button"),
     (95, "record", "Record button"),
@@ -111,6 +146,8 @@ const MC_BUTTONS: &[(u8, &str, &str)] = &[
     (99, "right", "Right button"),
     (100, "zoom", "Zoom button"),
     (101, "scrub", "Scrub button"),
+    (102, "user_a", "User switch A"),
+    (103, "user_b", "User switch B"),
 ];
 
 /// Per-strip button rows: first note, ID prefix, spoken name.
@@ -210,6 +247,7 @@ impl Profile {
 fn bind(control: &str, action: Action) -> SurfaceBinding {
     SurfaceBinding {
         control: control.into(),
+        strip: None,
         action,
     }
 }
@@ -269,7 +307,13 @@ fn mc_layers(strips: u8) -> Vec<LayerConfig> {
 
 fn mc_controls(strips: u8, touch: bool, master: bool) -> Vec<ControlInfo> {
     let mut v = Vec::new();
-    let num = |i: u8| if strips == 1 { String::new() } else { format!(" {i}") };
+    let num = |i: u8| {
+        if strips == 1 && i == 1 {
+            String::new()
+        } else {
+            format!(" {i}")
+        }
+    };
     for i in 1..=strips {
         v.push(ControlInfo {
             id: format!("fader{i}"),
@@ -278,6 +322,8 @@ fn mc_controls(strips: u8, touch: bool, master: bool) -> Vec<ControlInfo> {
             feedback: true,
             position: format!("Fader{}", num(i)),
         });
+    }
+    for i in 1..=8u8 {
         v.push(ControlInfo {
             id: format!("vpot{i}"),
             kind: ControlKind::Encoder,
@@ -330,9 +376,9 @@ fn ev(control: impl Into<String>, input: Input) -> InputEvent {
     }
 }
 
-fn mc_note_id(strips: u8, note: u8) -> Option<String> {
+fn mc_note_id(note: u8) -> Option<String> {
     for (base, id, _) in MC_ROWS {
-        if (*base..base + 8).contains(&note) && note - base < strips {
+        if (*base..base + 8).contains(&note) {
             return Some(format!("{id}{}", note - base + 1));
         }
     }
@@ -358,13 +404,15 @@ fn mc_decode(strips: u8, m: &MidiMsg, out: &mut Vec<InputEvent>) {
                 out.push(ev(id, if down { Input::Touch } else { Input::Release }));
             } else if note == MC_MASTER_TOUCH {
                 out.push(ev("master", if down { Input::Touch } else { Input::Release }));
-            } else if let Some(id) = mc_note_id(strips, note) {
+            } else if let Some(id) = mc_note_id(note) {
                 out.push(ev(id, if down { Input::Press } else { Input::Unpress }));
             }
         }
         MidiMsg::Cc { cc, val, .. } => {
             let steps = Relative::SignMagnitude.decode(val);
-            if (MC_VPOT_CC..MC_VPOT_CC + 8).contains(&cc) && cc - MC_VPOT_CC < strips {
+            // Knobs and strip buttons are decoded for all 8 strips, whatever the number of
+            // faders: the Platform Nano has one fader but sends knobs 1 and 5 to 8.
+            if (MC_VPOT_CC..MC_VPOT_CC + 8).contains(&cc) {
                 out.push(ev(format!("vpot{}", cc - MC_VPOT_CC + 1), Input::Turn(steps)));
             } else if cc == MC_JOG_CC {
                 out.push(ev("jog", Input::Turn(steps)));
@@ -678,8 +726,9 @@ mod tests {
             master: false,
         });
         assert_eq!(positions(&p)["fader1"], "Fader");
-        // A second strip's messages are ignored.
-        assert!(p.decode(&[0xE1, 0, 64, 0x90, 17, 127]).is_empty());
+        // A second fader's messages are ignored, but every knob is read.
+        assert!(p.decode(&[0xE1, 0, 64]).is_empty());
+        assert_eq!(p.decode(&[0xB0, 20, 1]), vec![ev("vpot5", Input::Turn(1))]);
     }
 
     #[test]

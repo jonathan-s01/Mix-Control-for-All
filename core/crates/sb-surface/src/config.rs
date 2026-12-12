@@ -293,6 +293,10 @@ pub enum LayerMode {
 pub struct SurfaceBinding {
     /// Control ID or pattern.
     pub control: String,
+    /// The strip this binding counts as, instead of the number at the end of the control's ID.
+    /// For example a top knob on a one-fader surface can act on the fader's channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<u32>,
     /// What it does.
     #[serde(flatten)]
     pub action: Action,

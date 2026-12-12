@@ -27,7 +27,7 @@
       "name": "Platform Nano",
       "profile": {
         "type": "mackie_control",
-        "strips": 1,
+        "strips": 8,
         "touch": true
       },
       "port": "Platform Nano",

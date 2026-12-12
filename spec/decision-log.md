@@ -167,3 +167,7 @@ Reason: spec 10.5. One block per surface is easier to read and edit in a list th
 ## 2026-12-12: Surface behaviour details
 A strip whose target does not exist (bus 17 on a 16-bus layer) is silent rather than falling through, so the same fader never jumps between kinds of thing. Encoders speak their new value, since they have no touch. Buttons on confirm-mode parameters need a second press within 3 seconds, counted on the surface. Previews and layer changes interrupt the surface's previous preview and coalesce by surface. Announcements now carry a target, and the server sends surface speech only to the announcer client; a user target reaches every client until users are tied to clients. Surfaces with no touch sensing say so when they connect.
 Reason: spec 10.3 to 10.5 and 12.
+
+## 2026-12-12: The Platform Nano is an 8-strip Mackie Control surface
+Testing the Nano showed it keeps a current strip among 8, moves its one fader to it, and reports moves as select N plus a touch on fader N. So it is configured with 8 strips: banks move by 8, and the channel buttons are handled by the Nano itself. Knobs and strip buttons are read for all 8 strips whatever the number of faders. The surface remembers the strip last selected or touched and where-am-I names it. A press on a button with no binding says its name and "not used", so a blind user knows the press arrived. A binding may set strip to act on another strip's channel.
+Reason: spec 10.6, from hardware testing.
