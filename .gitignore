@@ -5,3 +5,6 @@
 xcuserdata/
 /apple/build/
 /tools/out/
+/apple/Generated/
+/apple/Frameworks/
+/apple/Switchboard.xcodeproj/

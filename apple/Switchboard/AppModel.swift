@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+import Foundation
+import Observation
+import UIKit
+
+/// App state: connection, pages, and every action. Views stay thin.
+@MainActor
+@Observable
+final class AppModel {
+    enum Phase {
+        case disconnected
+        case connecting
+        case pairing(PendingPairing, prompt: String, url: String)
+        case connected
+    }
+
+    struct Confirmation {
+        let token: String
+        let text: String
+        let key: String
+        let at: Date
+    }
+
+    var phase: Phase = .disconnected
+    var status = ""
+    var error: String?
+    var client: SwitchboardClient?
+    var devices: [DeviceSummary] = []
+    var deviceId: String?
+    var pages: [Page] = []
+    /// Bumped whenever values change, so strips re-read their state.
+    var revision = 0
+    var confirmation: Confirmation?
+    var layout: StripLayout = Settings.layout ?? (UIAccessibility.isVoiceOverRunning ? .compact : .expanded)
+
+    let announcer = Announcer()
+    private var listener: Listener?
+    private var revisionPending = false
+
+    // MARK: Connecting
+
+    func connect(address: String) async {
+        let address = address.trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty else {
+            error = "Enter the server's address, for example 192.168.1.20."
+            return
+        }
+        Settings.lastAddress = address
+        error = nil
+        phase = .connecting
+        status = "Connecting to \(address)."
+        announcer.say(status)
+        let url = serverUrl(address: address)
+        let options = ConnectOptions(
+            address: address,
+            clientId: Settings.clientId,
+            deviceName: "Switchboard on \(UIDevice.current.model)",
+            token: Keychain.token(for: url),
+            screenReaderActive: UIAccessibility.isVoiceOverRunning,
+            platform: "ipados"
+        )
+        do {
+            switch try await Switchboard.connect(options: options) {
+            case let .ready(client, _):
+                attach(client)
+            case let .needsPairing(pairing, text, url):
+                phase = .pairing(pairing, prompt: text, url: url)
+                status = text
+                announcer.say(text)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    func pair(code: String) async {
+        guard case let .pairing(pairing, prompt, url) = phase else { return }
+        error = nil
+        do {
+            switch try await pairing.pair(code: code) {
+            case let .paired(client, token, role):
+                Keychain.save(token, for: url)
+                announcer.say("Paired as \(role).")
+                attach(client)
+            case let .wrongCode(text):
+                error = text
+                phase = .pairing(pairing, prompt: prompt, url: url)
+                announcer.say(text, priority: .high)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    func cancelPairing() {
+        phase = .disconnected
+        status = ""
+    }
+
+    func disconnect() {
+        client = nil
+        listener = nil
+        pages = []
+        devices = []
+        deviceId = nil
+        phase = .disconnected
+        status = "Disconnected."
+        announcer.say(status)
+    }
+
+    private func attach(_ client: SwitchboardClient) {
+        client.setShortForm(short: Settings.shortForm)
+        let l = Listener(model: self)
+        client.setListener(listener: l)
+        self.listener = l
+        self.client = client
+        devices = client.devices()
+        if deviceId == nil || !devices.contains(where: { $0.id == deviceId }) {
+            deviceId = devices.first?.id
+        }
+        reloadPages()
+        phase = .connected
+        if let d = devices.first(where: { $0.id == deviceId }) {
+            status = "Connected. \(d.name), \(d.status)."
+        } else {
+            status = "Connected. The server has no devices yet."
+        }
+        announcer.say(status)
+    }
+
+    func reloadPages() {
+        guard let client, let deviceId else {
+            pages = []
+            return
+        }
+        pages = client.pages(device: deviceId)
+        bump()
+    }
+
+    func selectDevice(_ id: String) {
+        deviceId = id
+        reloadPages()
+    }
+
+    private func fail(_ e: Error) {
+        let text = Self.message(e)
+        error = text
+        phase = .disconnected
+        status = ""
+        announcer.say(text, priority: .high)
+    }
+
+    static func message(_ e: Error) -> String {
+        if case let SwitchboardError.Failed(text) = e { return text }
+        return e.localizedDescription
+    }
+
+    // MARK: Reading
+
+    func state(_ strip: Strip) -> StripState? {
+        _ = revision
+        guard let client, let deviceId else { return nil }
+        return client.stripState(device: deviceId, strip: strip)
+    }
+
+    func valueText(_ path: String) -> String {
+        _ = revision
+        guard let client, let deviceId else { return "" }
+        return client.valueText(device: deviceId, path: path) ?? "unknown"
+    }
+
+    func name(_ path: String) -> String {
+        guard let client, let deviceId else { return path }
+        return client.paramName(device: deviceId, path: path) ?? path
+    }
+
+    func entryHint(_ path: String) -> String {
+        guard let client, let deviceId else { return "" }
+        return client.entryHint(device: deviceId, path: path)
+    }
+
+    func scenes() -> [SceneEntry] {
+        _ = revision
+        guard let client, let deviceId else { return [] }
+        return client.scenes(device: deviceId)
+    }
+
+    func sends(of channel: String) -> Page? {
+        guard let client, let deviceId else { return nil }
+        return client.channelSends(device: deviceId, channel: channel)
+    }
+
+    func bump() {
+        guard !revisionPending else { return }
+        revisionPending = true
+        // Coalesce bursts of changes into one redraw per frame.
+        DispatchQueue.main.async { [weak self] in
+            self?.revisionPending = false
+            self?.revision += 1
+        }
+    }
+
+    // MARK: Acting
+
+    /// Steps a level straight away. VoiceOver reads the new value when this returns.
+    func adjust(_ path: String?, steps: Int32, coarse: Bool = false) {
+        guard let path, let client, let deviceId else { return }
+        do {
+            try client.adjust(device: deviceId, path: path, steps: steps, coarse: coarse)
+            revision += 1
+        } catch {
+            announcer.say(Self.message(error), priority: .high)
+        }
+    }
+
+    /// Runs an action that may need confirmation. `key` identifies it so a second
+    /// activation within 3 seconds confirms it (spec 12).
+    func perform(key: String, speakResult: Bool = true, _ action: @escaping (SwitchboardClient, String) async throws -> ActionResult) {
+        guard let client, let deviceId else { return }
+        if let c = confirmation, c.key == key, Date().timeIntervalSince(c.at) <= 3 {
+            confirmPending()
+            return
+        }
+        Task {
+            do {
+                handle(try await action(client, deviceId), key: key, speak: speakResult)
+            } catch {
+                announcer.say(Self.message(error), priority: .high)
+            }
+        }
+    }
+
+    func toggle(_ path: String?) {
+        guard let path else { return }
+        perform(key: "toggle \(path)") { c, d in try await c.toggle(device: d, path: path) }
+    }
+
+    func nudge(_ path: String?, steps: Int32, coarse: Bool) {
+        guard let path else { return }
+        perform(key: "nudge \(path) \(steps) \(coarse)") { c, d in
+            try await c.nudge(device: d, path: path, steps: steps, coarse: coarse)
+        }
+    }
+
+    func setText(_ path: String, _ text: String) async -> String? {
+        guard let client, let deviceId else { return "Not connected." }
+        do {
+            handle(try await client.setText(device: deviceId, path: path, text: text), key: "set \(path)", speak: true)
+            return nil
+        } catch {
+            return Self.message(error)
+        }
+    }
+
+    func trigger(_ path: String) {
+        perform(key: "trigger \(path)") { c, d in try await c.trigger(device: d, path: path) }
+    }
+
+    func confirmPending() {
+        guard let c = confirmation, let client else { return }
+        confirmation = nil
+        Task {
+            do {
+                handle(try await client.confirm(token: c.token), key: c.key, speak: true)
+            } catch {
+                announcer.say(Self.message(error), priority: .high)
+            }
+        }
+    }
+
+    private func handle(_ r: ActionResult, key: String, speak: Bool) {
+        switch r {
+        case let .done(spoken):
+            revision += 1
+            if speak { announcer.say(spoken) }
+        case let .needsConfirmation(token, text):
+            confirmation = Confirmation(token: token, text: text, key: key, at: Date())
+            announcer.say(text, priority: .high)
+        }
+    }
+
+    // MARK: Events from the core (called on the main actor by Listener)
+
+    func onValue(path: String, spoken: String, fromElsewhere: Bool) {
+        bump()
+        if fromElsewhere && Settings.announceElsewhere {
+            announcer.say(spoken, priority: .low)
+        }
+    }
+
+    func onTreeChanged() {
+        reloadPages()
+    }
+
+    func onHealth(device: String, connected: Bool, text: String) {
+        devices = client?.devices() ?? []
+        bump()
+    }
+
+    func onDisconnected() {
+        guard client != nil else { return }
+        client = nil
+        listener = nil
+        pages = []
+        phase = .disconnected
+        error = "The connection to the server closed."
+        announcer.say(error ?? "", priority: .critical, interrupt: true)
+    }
+}
+
+/// Receives core events on a background thread and hands them to the model.
+final class Listener: EventListener, @unchecked Sendable {
+    private weak var model: AppModel?
+
+    init(model: AppModel) {
+        self.model = model
+    }
+
+    func onValue(device: String, path: String, spoken: String, fromElsewhere: Bool) {
+        Task { @MainActor [weak model] in model?.onValue(path: path, spoken: spoken, fromElsewhere: fromElsewhere) }
+    }
+
+    func onAnnouncement(text: String, priority: AnnouncementPriority, interrupt: Bool) {
+        Task { @MainActor [weak model] in model?.announcer.say(text, priority: priority, interrupt: interrupt) }
+    }
+
+    func onTreeChanged(device: String) {
+        Task { @MainActor [weak model] in model?.onTreeChanged() }
+    }
+
+    func onHealth(device: String, connected: Bool, text: String) {
+        Task { @MainActor [weak model] in model?.onHealth(device: device, connected: connected, text: text) }
+    }
+
+    func onError(text: String) {
+        Task { @MainActor [weak model] in model?.announcer.say(text, priority: .high) }
+    }
+
+    func onDisconnected() {
+        Task { @MainActor [weak model] in model?.onDisconnected() }
+    }
+}

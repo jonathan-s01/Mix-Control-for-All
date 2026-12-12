@@ -100,3 +100,25 @@ Saving keeps the previous file in a backups folder (last 50). config_apply, undo
 
 ## 2026-12-12: Speaking the pairing code through the server's own audio is not built yet
 The server prints the code with spaces between the digits so screen readers read them one at a time. Local speech output comes later.
+
+## 2026-12-12: The iPad app is a thin client over the Rust core through UniFFI
+sb-ffi wraps the sync client with UniFFI 0.33 (proc-macro bindings) and builds an XCFramework. The app gets pages, strip state, spoken values, value entry parsing and stepping from the core. Swift only draws and handles accessibility.
+Reason: spec 2 and 4.1, one source of behaviour and wording for every platform.
+
+## 2026-12-12: Auto-panel pages are built in the core
+sb-ffi builds the pages: Inputs, Aux and FX, Buses, Matrix, Main, DCAs, Mute groups, then one "Sends to" page per bus. A strip's state comes with its accessibility label and value already worded.
+Reason: spec 9.4. Other clients can reuse the same pages later.
+
+## 2026-12-12: Swiping a fader changes it locally first
+adjust steps the value in the core's local copy and returns straight away, then sends it in order in the background. VoiceOver reads the new value right after the swipe. The server's reply corrects the value if the console quantised it. Dangerous parameters are refused by adjust and go through the confirmed path instead.
+Reason: waiting for a network round trip before VoiceOver reads the value felt slow and could read the old value.
+
+## 2026-12-12: The Scene record is called SceneEntry in the bindings
+Reason: Scene clashes with SwiftUI's Scene protocol.
+
+## 2026-12-12: sb-server has a hidden --test-pairing-code flag
+It fixes the pairing code so automated UI tests can pair. It prints a warning and is not shown in help.
+Reason: UI tests cannot read the server's console.
+
+## 2026-12-12: In the compact strip, double tap opens details
+Double tap does not toggle mute, so a stray double tap cannot silence a channel. Mute is a custom action.

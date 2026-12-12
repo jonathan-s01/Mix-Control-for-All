@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Auto-panels (spec 9.4), built once in the core from a device's tree so every platform
+//! shows the same pages in the same reading order.
+
+use sb_model::{FormatOptions, ParamKind, ParamTree, Role, Value, speak_value};
+
+/// What a strip's switch means, so the compact value says the right thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SwitchKind {
+    /// A mute: "muted" needs attention.
+    Mute,
+    /// A send on switch: "send off" needs attention.
+    SendOn,
+}
+
+/// One strip on a page.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Strip {
+    /// Group path, for example ch/01, or ch/01/send/03 on a sends page.
+    pub id: String,
+    /// Name, for example "Vocal 1".
+    pub name: String,
+    /// Position, for example "channel 1".
+    pub number_label: String,
+    /// Level parameter path.
+    pub fader: Option<String>,
+    /// Switch parameter path (mute, or send on).
+    pub toggle: Option<String>,
+    /// What the switch means.
+    pub switch_kind: SwitchKind,
+    /// Solo parameter path.
+    pub solo: Option<String>,
+    /// Pan parameter path.
+    pub pan: Option<String>,
+    /// Name parameter path.
+    pub name_param: Option<String>,
+    /// For channel strips: the sends group, opened with "open sends".
+    pub sends: Option<String>,
+}
+
+/// One page of strips.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Page {
+    /// Stable ID, for example inputs or sends-bus-03.
+    pub id: String,
+    /// Heading, for example "Inputs" or "Sends to Drum wedge".
+    pub title: String,
+    /// Strips in reading order.
+    pub strips: Vec<Strip>,
+}
+
+/// The live state of a strip, ready to show and speak.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StripState {
+    /// Accessibility label: name and number, for example "Vocal 1, channel 1".
+    pub label: String,
+    /// Accessibility value: level, then muted or send off, then soloed, for example
+    /// "minus 6 dB, muted".
+    pub value: String,
+    /// Level in dB; None if unknown; negative infinity is off.
+    pub level_db: Option<f64>,
+    /// Fader position from 0 to 1 for drawing, if known.
+    pub level_position: Option<f64>,
+    /// True if muted, or the send is off.
+    pub attention: bool,
+    /// True if soloed.
+    pub soloed: bool,
+    /// Pan spoken, for example "left 30".
+    pub pan: Option<String>,
+}
+
+fn singular(category: &str) -> &str {
+    match category {
+        "ch" => "channel",
+        "auxin" => "aux in",
+        "fxrtn" => "FX return",
+        "bus" => "bus",
+        "mtx" => "matrix",
+        "dca" => "DCA",
+        "mutegroup" => "mute group",
+        _ => category,
+    }
+}
+
+/// "channel 1" for ch/01, "main stereo" for main/st.
+pub fn number_label(group: &str) -> String {
+    match group {
+        "main/st" => "main stereo".into(),
+        "main/m" => "main mono".into(),
+        g => match g.split_once('/') {
+            Some((cat, n)) => match n.parse::<u32>() {
+                Ok(n) => format!("{} {n}", singular(cat)),
+                Err(_) => g.to_string(),
+            },
+            None => g.to_string(),
+        },
+    }
+}
+
+fn strip_for(tree: &ParamTree, group: &str) -> Option<Strip> {
+    let g = tree.group(group)?;
+    let role = |r: Role| g.roles.get(&r).cloned();
+    Some(Strip {
+        id: group.to_string(),
+        name: g.name.clone(),
+        number_label: number_label(group),
+        fader: role(Role::Fader),
+        toggle: role(Role::Mute),
+        switch_kind: SwitchKind::Mute,
+        solo: role(Role::Solo),
+        pan: role(Role::Pan),
+        name_param: role(Role::Name),
+        sends: role(Role::Sends),
+    })
+}
+
+fn strips_in(tree: &ParamTree, category: &str) -> Vec<Strip> {
+    tree.children(Some(category))
+        .filter_map(|g| strip_for(tree, &g.path))
+        .collect()
+}
+
+/// Builds the auto-panel pages for a device (spec 9.4).
+pub fn pages(tree: &ParamTree) -> Vec<Page> {
+    let mut out = Vec::new();
+    let mut page = |id: &str, title: &str, strips: Vec<Strip>| {
+        if !strips.is_empty() {
+            out.push(Page {
+                id: id.into(),
+                title: title.into(),
+                strips,
+            });
+        }
+    };
+    page("inputs", "Inputs", strips_in(tree, "ch"));
+    let mut aux = strips_in(tree, "auxin");
+    aux.extend(strips_in(tree, "fxrtn"));
+    page("aux-fx", "Aux and FX", aux);
+    page("buses", "Buses", strips_in(tree, "bus"));
+    page("matrix", "Matrix", strips_in(tree, "mtx"));
+    page("main", "Main", strips_in(tree, "main"));
+    page("dca", "DCAs", strips_in(tree, "dca"));
+    // Mute groups: a switch only.
+    let groups: Vec<Strip> = tree
+        .children(Some("mutegroup"))
+        .map(|g| Strip {
+            id: g.path.clone(),
+            name: g.name.clone(),
+            number_label: number_label(&g.path),
+            fader: None,
+            toggle: tree
+                .params_under(&g.path)
+                .find(|p| p.kind == ParamKind::Toggle)
+                .map(|p| p.path.clone()),
+            switch_kind: SwitchKind::Mute,
+            solo: None,
+            pan: None,
+            name_param: None,
+            sends: None,
+        })
+        .collect();
+    page("mute-groups", "Mute groups", groups);
+    // Sends on fader: one page per bus, every input's send to it.
+    for bus in tree.children(Some("bus")) {
+        let n = bus.path.rsplit('/').next().unwrap_or("");
+        let mut strips = Vec::new();
+        for src in ["ch", "auxin", "fxrtn"] {
+            for g in tree.children(Some(src)) {
+                let send = format!("{}/send/{n}", g.path);
+                let level = format!("{send}/level");
+                if tree.param(&level).is_none() {
+                    continue;
+                }
+                strips.push(Strip {
+                    id: send.clone(),
+                    name: g.name.clone(),
+                    number_label: number_label(&g.path),
+                    fader: Some(level),
+                    toggle: Some(format!("{send}/on")).filter(|p| tree.param(p).is_some()),
+                    switch_kind: SwitchKind::SendOn,
+                    solo: None,
+                    pan: None,
+                    name_param: None,
+                    sends: None,
+                });
+            }
+        }
+        page(
+            &format!("sends-{}", bus.path.replace('/', "-")),
+            &format!("Sends to {}", bus.name),
+            strips,
+        );
+    }
+    out
+}
+
+/// One channel's sends to every bus, for "open sends".
+pub fn channel_sends(tree: &ParamTree, channel: &str) -> Option<Page> {
+    let g = tree.group(channel)?;
+    let strips: Vec<Strip> = tree
+        .children(Some(&format!("{channel}/send")))
+        .filter_map(|s| {
+            let bus = s.path.rsplit('/').next()?;
+            let bus_name = tree
+                .group(&format!("bus/{bus}"))
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| format!("Bus {bus}"));
+            Some(Strip {
+                id: s.path.clone(),
+                name: bus_name,
+                number_label: number_label(&format!("bus/{bus}")),
+                fader: Some(format!("{}/level", s.path)).filter(|p| tree.param(p).is_some()),
+                toggle: Some(format!("{}/on", s.path)).filter(|p| tree.param(p).is_some()),
+                switch_kind: SwitchKind::SendOn,
+                solo: None,
+                pan: None,
+                name_param: None,
+                sends: None,
+            })
+        })
+        .collect();
+    Some(Page {
+        id: format!("sends-of-{}", channel.replace('/', "-")),
+        title: format!("{} sends", g.name),
+        strips,
+    })
+}
+
+/// Computes the strip's label and value from current values.
+pub fn strip_state(
+    tree: &ParamTree,
+    strip: &Strip,
+    value: &dyn Fn(&str) -> Option<Value>,
+    fmt: FormatOptions,
+) -> StripState {
+    let label = if strip.name.eq_ignore_ascii_case(&strip.number_label) {
+        strip.name.clone()
+    } else {
+        format!("{}, {}", strip.name, strip.number_label)
+    };
+    let mut parts = Vec::new();
+    let mut level_db = None;
+    if let Some(f) = &strip.fader
+        && let (Some(def), Some(v)) = (tree.param(f), value(f))
+    {
+        parts.push(speak_value(def, &v, fmt));
+        level_db = v.as_number();
+    }
+    let switch_on = strip.toggle.as_deref().and_then(value).and_then(|v| v.as_bool());
+    let attention = match (strip.switch_kind, switch_on) {
+        (SwitchKind::Mute, Some(true)) => {
+            parts.push("muted".into());
+            true
+        }
+        (SwitchKind::SendOn, Some(false)) => {
+            parts.push("send off".into());
+            true
+        }
+        (SwitchKind::Mute, Some(false)) if strip.fader.is_none() => {
+            parts.push("unmuted".into());
+            false
+        }
+        _ => false,
+    };
+    let soloed = strip
+        .solo
+        .as_deref()
+        .and_then(value)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if soloed {
+        parts.push("soloed".into());
+    }
+    let pan = strip
+        .pan
+        .as_deref()
+        .and_then(|p| Some(speak_value(tree.param(p)?, &value(p)?, fmt)));
+    if parts.is_empty() {
+        parts.push("value not known yet".into());
+    }
+    StripState {
+        label,
+        value: parts.join(", "),
+        level_db,
+        level_position: level_db.map(position_for_db),
+        attention,
+        soloed,
+        pan,
+    }
+}
+
+/// A drawing position from 0 to 1 for a dB level, using the X32-style fader law shape.
+/// For drawing only; the device's own law is applied in its driver.
+pub fn position_for_db(db: f64) -> f64 {
+    if db == f64::NEG_INFINITY || db <= -90.0 {
+        0.0
+    } else if db >= 10.0 {
+        1.0
+    } else if db >= -10.0 {
+        (db + 30.0) / 40.0
+    } else if db >= -30.0 {
+        (db + 50.0) / 80.0
+    } else if db >= -60.0 {
+        (db + 70.0) / 160.0
+    } else {
+        (db + 90.0) / 480.0
+    }
+}

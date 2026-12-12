@@ -1,3 +1,43 @@
 # Apple app
 
-The SwiftUI app for iPad, iPhone and Mac will live here (spec section 4.1). It starts in milestone M3.
+The SwiftUI app for iPad (spec section 4.1). It is a thin client: it talks to the Switchboard server, and all parsing, stepping and spoken wording come from the Rust core through UniFFI bindings, so every client says the same thing.
+
+It needs iPadOS 17 or later. It also runs on iPhone, but the layout is designed for iPad first.
+
+## Building
+
+You need a Mac with Xcode, rustup, and XcodeGen (brew install xcodegen).
+
+1. Add the iOS Rust targets once: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+2. From the repository root, build the core and the Swift bindings: tools/build-apple-core.sh
+3. Generate the Xcode project: cd apple, then xcodegen generate
+4. Open apple/Switchboard.xcodeproj in Xcode, or build from Terminal:
+   xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' build
+
+If xcode-select points at the Command Line Tools, set DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer for the script and xcodebuild.
+
+The generated project, bindings and framework are not checked in. Run steps 2 and 3 again after changing the Rust core or project.yml.
+
+## Trying it
+
+Start a server with the fake console on the Mac: cargo run -p sb-server -- --mock
+
+In the simulator, type 127.0.0.1 as the address and select Connect. On a real iPad, use the Mac's address, or pick the server from the list of servers on the network. Type the pairing code the server prints.
+
+## How it works with VoiceOver
+
+- Each page (Inputs, Buses and so on) is a list of strips. The rotor has Channels, Muted channels and Soloed channels.
+- In the compact layout, the default with VoiceOver, each strip is one item. Its label is the name and number, and its value is the level, then muted or soloed. Swipe up or down to change the level by one step. The actions rotor has toggle mute, toggle solo, set exact level, coarse step up and down, pan left and right, speak pan, speak meter, open sends, open details, and reset to 0 dB. Double tap opens the details.
+- In the expanded layout, the level, mute, solo and pan are separate items. The plus and minus buttons are for touch and are hidden from VoiceOver.
+- Main mute and scene recall ask for confirmation. Activate again within 3 seconds, or use the Confirm button.
+- Settings has the strip layout, where announcements go, short values, announcing changes made elsewhere, and keeping the screen on.
+
+## Tests
+
+The UI tests connect to a local server and run Xcode's accessibility audit on the connect screen and the panel. Start the server with a fixed pairing code first:
+
+cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810
+
+Then run: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' test
+
+The fixed code is for testing only. Never use it on a shared network.

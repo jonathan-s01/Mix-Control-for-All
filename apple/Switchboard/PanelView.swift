@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+import SwiftUI
+import UIKit
+
+/// Where the sidebar leads.
+enum Destination: Hashable {
+    case page(String)
+    case scenes
+    case settings
+}
+
+/// The connected screen: pages in a sidebar, the chosen page beside it.
+struct PanelView: View {
+    @Environment(AppModel.self) private var model
+    @State private var selection: Destination?
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                Section {
+                    ForEach(model.pages, id: \.id) { page in
+                        NavigationLink(value: Destination.page(page.id)) {
+                            Text(page.title)
+                        }
+                    }
+                } header: {
+                    Text("Pages")
+                }
+                Section {
+                    NavigationLink(value: Destination.scenes) {
+                        Label("Scenes", systemImage: "list.number")
+                    }
+                    NavigationLink(value: Destination.settings) {
+                        Label("Settings", systemImage: "gear")
+                    }
+                }
+                Section {
+                    if model.devices.count > 1 {
+                        Picker("Device", selection: Binding(
+                            get: { model.deviceId ?? "" },
+                            set: { model.selectDevice($0) }
+                        )) {
+                            ForEach(model.devices, id: \.id) { d in
+                                Text(d.name).tag(d.id)
+                            }
+                        }
+                    }
+                    ForEach(model.devices, id: \.id) { d in
+                        Label("\(d.name), \(d.status)", systemImage: d.connected ? "checkmark.circle" : "exclamationmark.triangle")
+                            .accessibilityIdentifier("deviceStatus")
+                    }
+                    Button("Disconnect", role: .destructive) { model.disconnect() }
+                } header: {
+                    Text("Server")
+                }
+            }
+            .navigationTitle("Switchboard")
+        } detail: {
+            NavigationStack {
+                switch selection {
+                case let .page(id):
+                    if let page = model.pages.first(where: { $0.id == id }) {
+                        PageView(page: page)
+                    } else {
+                        ContentUnavailableView("This page is no longer available", systemImage: "questionmark")
+                    }
+                case .scenes:
+                    ScenesView()
+                case .settings:
+                    SettingsView()
+                case nil:
+                    ContentUnavailableView(
+                        "Choose a page",
+                        systemImage: "slider.vertical.3",
+                        description: Text(model.pages.isEmpty ? "The server has no pages for this device yet." : "Pick Inputs, Buses or another page from the list.")
+                    )
+                }
+            }
+        }
+        .onAppear {
+            if selection == nil, let first = model.pages.first {
+                selection = .page(first.id)
+            }
+            UIApplication.shared.isIdleTimerDisabled = Settings.keepAwake
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+}
+
+/// A page of strips, with rotors for channels and muted channels (spec 13.4).
+struct PageView: View {
+    @Environment(AppModel.self) private var model
+    let page: Page
+    @Namespace private var rotor
+
+    var body: some View {
+        List {
+            ForEach(page.strips, id: \.id) { strip in
+                StripRow(strip: strip)
+                    .accessibilityRotorEntry(id: strip.id, in: rotor)
+            }
+        }
+        .navigationTitle(page.title)
+        .accessibilityRotor("Channels") {
+            ForEach(page.strips, id: \.id) { strip in
+                AccessibilityRotorEntry(Text(strip.name), id: strip.id, in: rotor)
+            }
+        }
+        .accessibilityRotor("Muted channels") {
+            ForEach(page.strips.filter { model.state($0)?.attention == true }, id: \.id) { strip in
+                AccessibilityRotorEntry(Text(strip.name), id: strip.id, in: rotor)
+            }
+        }
+        .accessibilityRotor("Soloed channels") {
+            ForEach(page.strips.filter { model.state($0)?.soloed == true }, id: \.id) { strip in
+                AccessibilityRotorEntry(Text(strip.name), id: strip.id, in: rotor)
+            }
+        }
+    }
+}
+
+/// Chooses the strip layout from settings.
+struct StripRow: View {
+    @Environment(AppModel.self) private var model
+    let strip: Strip
+
+    var body: some View {
+        switch model.layout {
+        case .compact: CompactStripRow(strip: strip)
+        case .expanded: ExpandedStripRow(strip: strip)
+        }
+    }
+}
+
+/// Words for the strip's switch: mute or send on.
+extension Strip {
+    var toggleName: String {
+        switch switchKind {
+        case .mute: "mute"
+        case .sendOn: "send on"
+        }
+    }
+}
+
+/// The whole strip as one element (spec 8.2, compact).
+struct CompactStripRow: View {
+    @Environment(AppModel.self) private var model
+    let strip: Strip
+    @State private var entry: EntryTarget?
+    @State private var details = false
+    @State private var sends: Page?
+
+    var body: some View {
+        let s = model.state(strip)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(strip.name).font(.headline)
+                Text(strip.numberLabel).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            LevelBar(position: s?.levelPosition)
+                .frame(width: 120, height: 10)
+            Text(s?.value ?? "unknown")
+                .font(.body.monospacedDigit())
+                .multilineTextAlignment(.trailing)
+            if s?.attention == true {
+                Image(systemName: strip.switchKind == .mute ? "speaker.slash.fill" : "speaker.slash")
+                    .foregroundStyle(.red)
+            }
+            if s?.soloed == true {
+                Text("S").font(.headline).foregroundStyle(.yellow)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { details = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(s?.label ?? strip.name)
+        .accessibilityValue(s?.value ?? "unknown")
+        .accessibilityIdentifier("strip \(strip.id)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Swipe up or down to adjust. Double tap for details.")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.adjust(strip.fader, steps: 1)
+            case .decrement: model.adjust(strip.fader, steps: -1)
+            @unknown default: break
+            }
+        }
+        .accessibilityAction { details = true }
+        .modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends))
+        .sheet(item: $entry) { EntrySheet(target: $0) }
+        .sheet(isPresented: $details) { StripDetails(strip: strip) }
+        .sheet(item: $sends) { page in
+            NavigationStack {
+                PageView(page: page)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sends = nil } } }
+            }
+        }
+    }
+}
+
+/// The custom actions for a strip (spec 8.1 and 8.2). They also work from Full Keyboard Access.
+struct StripActions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let strip: Strip
+    @Binding var entry: EntryTarget?
+    @Binding var details: Bool
+    @Binding var sends: Page?
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "Toggle \(strip.toggleName)") { model.toggle(strip.toggle) }
+            .accessibilityAction(named: "Toggle solo") { model.toggle(strip.solo) }
+            .accessibilityAction(named: "Set exact level") {
+                if let f = strip.fader { entry = EntryTarget(path: f) }
+            }
+            .accessibilityAction(named: "Coarse step up") { model.adjust(strip.fader, steps: 1, coarse: true) }
+            .accessibilityAction(named: "Coarse step down") { model.adjust(strip.fader, steps: -1, coarse: true) }
+            .accessibilityAction(named: "Pan left") { model.nudge(strip.pan, steps: -1, coarse: true) }
+            .accessibilityAction(named: "Pan right") { model.nudge(strip.pan, steps: 1, coarse: true) }
+            .accessibilityAction(named: "Speak pan") {
+                model.announcer.say(model.state(strip)?.pan.map { "Pan \($0)." } ?? "This strip has no pan.")
+            }
+            .accessibilityAction(named: "Speak meter") {
+                model.announcer.say("Meters are not available yet.")
+            }
+            .accessibilityAction(named: "Open sends") {
+                if let p = model.sends(of: strip.id) {
+                    sends = p
+                } else {
+                    model.announcer.say("This strip has no sends.")
+                }
+            }
+            .accessibilityAction(named: "Open details") { details = true }
+            .accessibilityAction(named: "Reset to 0 dB") {
+                if let f = strip.fader { Task { _ = await model.setText(f, "0") } }
+            }
+    }
+}
+
+/// Each part of the strip as its own control (spec 8.2, expanded).
+struct ExpandedStripRow: View {
+    @Environment(AppModel.self) private var model
+    let strip: Strip
+    @State private var entry: EntryTarget?
+
+    var body: some View {
+        let s = model.state(strip)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(strip.name), \(strip.numberLabel)")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                if let fader = strip.fader {
+                    FaderControl(path: fader, name: "Level", position: s?.levelPosition, entry: $entry)
+                }
+                if let t = strip.toggle {
+                    ToggleButton(path: t, title: strip.switchKind == .mute ? "Mute" : "Send on", on: strip.switchKind == .mute ? s?.attention == true : s?.attention == false)
+                }
+                if let solo = strip.solo {
+                    ToggleButton(path: solo, title: "Solo", on: s?.soloed == true)
+                }
+            }
+            if let pan = strip.pan {
+                KnobControl(path: pan, name: "Pan")
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(s?.label ?? strip.name)
+        .sheet(item: $entry) { EntrySheet(target: $0) }
+    }
+}
+
+/// A fader as its own adjustable element, with on-screen buttons for touch.
+struct FaderControl: View {
+    @Environment(AppModel.self) private var model
+    let path: String
+    let name: String
+    let position: Double?
+    @Binding var entry: EntryTarget?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            StepButton(systemImage: "minus") { model.adjust(path, steps: -1) }
+            VStack(spacing: 2) {
+                LevelBar(position: position).frame(minWidth: 80, maxWidth: 200).frame(height: 10)
+                Text(model.valueText(path)).font(.callout.monospacedDigit())
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { entry = EntryTarget(path: path) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(model.valueText(path))
+            .accessibilityAdjustableAction { d in
+                model.adjust(path, steps: d == .increment ? 1 : -1)
+            }
+            .accessibilityAction(named: "Coarse step up") { model.adjust(path, steps: 1, coarse: true) }
+            .accessibilityAction(named: "Coarse step down") { model.adjust(path, steps: -1, coarse: true) }
+            .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
+            .accessibilityAction(named: "Reset to 0 dB") { Task { _ = await model.setText(path, "0") } }
+            StepButton(systemImage: "plus") { model.adjust(path, steps: 1) }
+        }
+    }
+}
+
+/// A knob such as pan: adjustable, with step buttons for touch.
+struct KnobControl: View {
+    @Environment(AppModel.self) private var model
+    let path: String
+    let name: String
+    @State private var entry: EntryTarget?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(name)
+            StepButton(systemImage: "chevron.left") { model.nudge(path, steps: -1, coarse: false) }
+            Text(model.valueText(path))
+                .font(.callout.monospacedDigit())
+                .frame(minWidth: 80)
+                .contentShape(Rectangle())
+                .onTapGesture { entry = EntryTarget(path: path) }
+            StepButton(systemImage: "chevron.right") { model.nudge(path, steps: 1, coarse: false) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(model.valueText(path))
+        .accessibilityAdjustableAction { d in
+            model.nudge(path, steps: d == .increment ? 1 : -1, coarse: false)
+        }
+        .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
+        .sheet(item: $entry) { EntrySheet(target: $0) }
+    }
+}
+
+/// A plus or minus button. Hidden from VoiceOver, which uses swipe up and down instead.
+struct StepButton: View {
+    let systemImage: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A switch shown as a button with a selected state (spec 8.1).
+struct ToggleButton: View {
+    @Environment(AppModel.self) private var model
+    let path: String
+    let title: String
+    let on: Bool
+
+    var body: some View {
+        Button {
+            model.toggle(path)
+        } label: {
+            Text(title)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .tint(on ? (title == "Solo" ? .yellow : .red) : .gray)
+        .accessibilityValue(on ? "on" : "off")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Draws a fader position. Decorative: the value is spoken elsewhere.
+struct LevelBar: View {
+    let position: Double?
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.25))
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: g.size.width * min(max(position ?? 0, 0), 1))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One strip with every control on its own, opened from a compact strip.
+struct StripDetails: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let strip: Strip
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ExpandedStripRow(strip: strip)
+                if let p = strip.nameParam {
+                    LabeledContent("Name", value: model.valueText(p))
+                }
+                if let p = model.sends(of: strip.id) {
+                    NavigationLink("Sends") { PageView(page: p) }
+                }
+            }
+            .navigationTitle("\(strip.name), \(strip.numberLabel)")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}

@@ -45,6 +45,7 @@ pub struct Server {
     /// The current config, sent on config_get.
     pub config: Arc<Mutex<serde_json::Value>>,
     pairing_display: PairingDisplay,
+    fixed_code: Mutex<Option<String>>,
 }
 
 impl Server {
@@ -61,7 +62,14 @@ impl Server {
             server_name: server_name.into(),
             config: Arc::new(Mutex::new(serde_json::json!({}))),
             pairing_display: display,
+            fixed_code: Mutex::new(None),
         })
+    }
+
+    /// Uses the same pairing code every time. For automated tests only: never on a real
+    /// network.
+    pub fn set_fixed_pairing_code(&self, code: Option<String>) {
+        *self.fixed_code.lock().unwrap() = code;
     }
 
     /// Accepts connections forever.
@@ -186,7 +194,12 @@ impl Server {
     }
 
     async fn pair(&self, conn: &mut Connection, client_id: &str, device_name: &str) -> Option<Role> {
-        let code = clients::pairing_code();
+        let code = self
+            .fixed_code
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(clients::pairing_code);
         (self.pairing_display)(device_name, &code);
         let _ = conn.tx.send(Message::PairingRequired {
             text: format!("Enter the 6-digit pairing code shown on {}.", self.server_name),

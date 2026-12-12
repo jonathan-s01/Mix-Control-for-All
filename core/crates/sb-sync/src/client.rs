@@ -231,6 +231,12 @@ impl SyncClient {
         self.state.lock().unwrap().values.get(param).cloned()
     }
 
+    /// Updates the local copy straight away, before the server confirms. The server's
+    /// reply, or a later change, replaces it.
+    pub fn set_local(&self, param: &str, value: Json) {
+        self.state.lock().unwrap().values.insert(param.to_string(), value);
+    }
+
     /// Number of known values.
     pub fn value_count(&self) -> usize {
         self.state.lock().unwrap().values.len()

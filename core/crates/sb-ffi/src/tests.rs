@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! FFI surface tests against a real server and mock console.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sb_driver_api::{DeviceConfig, RefreshScope};
+use sb_driver_mock::{MockX32, MockX32Options};
+use sb_driver_x32::X32Driver;
+use sb_engine::Engine;
+use sb_server::{ClientStore, Server};
+
+use super::*;
+
+struct Rig {
+    _mock: MockX32,
+    addr: String,
+    codes: Arc<Mutex<Vec<String>>>,
+}
+
+fn rig() -> Rig {
+    RUNTIME.block_on(async {
+        let mock = MockX32::start(MockX32Options {
+            demo_names: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let mut engine = Engine::new();
+        let cfg = DeviceConfig {
+            device_id: "x32-main".into(),
+            address: mock.addr(),
+            max_messages_per_second: Some(5000),
+        };
+        engine
+            .add_device("Main X32", Box::new(X32Driver::default()), cfg)
+            .await
+            .unwrap();
+        engine
+            .driver("x32-main")
+            .unwrap()
+            .refresh(RefreshScope::All)
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.values("x32-main").len() < 2113 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let codes = Arc::new(Mutex::new(Vec::new()));
+        let c = codes.clone();
+        let server = Server::new(
+            engine,
+            ClientStore::in_memory(),
+            "Rack Pi",
+            Arc::new(move |_: &str, code: &str| c.lock().unwrap().push(code.into())),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(server.serve(listener));
+        Rig {
+            _mock: mock,
+            addr,
+            codes,
+        }
+    })
+}
+
+fn opts(rig: &Rig) -> ConnectOptions {
+    ConnectOptions {
+        address: rig.addr.clone(),
+        client_id: "ipad".into(),
+        device_name: "Test iPad".into(),
+        token: None,
+        screen_reader_active: true,
+        platform: "test".into(),
+    }
+}
+
+/// Drives async exports the way a foreign executor would: from outside the runtime.
+fn block<T>(f: impl Future<Output = T>) -> T {
+    futures_lite_block_on(f)
+}
+
+fn futures_lite_block_on<T>(f: impl Future<Output = T>) -> T {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(f)
+}
+
+fn paired(rig: &Rig) -> Arc<SwitchboardClient> {
+    let ConnectOutcome::NeedsPairing { pairing, text, .. } = block(connect(opts(rig))).unwrap() else {
+        panic!()
+    };
+    assert_eq!(text, "Enter the 6-digit pairing code shown on Rack Pi.");
+    let code = rig.codes.lock().unwrap().last().cloned().unwrap();
+    let spaced: String = code.chars().map(|c| format!("{c} ")).collect();
+    match block(pairing.pair(spaced)).unwrap() {
+        PairOutcome::Paired { client, token, role } => {
+            assert!(!token.is_empty());
+            assert!(role == "admin" || role == "operator");
+            client
+        }
+        PairOutcome::WrongCode { text } => panic!("{text}"),
+    }
+}
+
+#[test]
+fn urls() {
+    assert_eq!(server_url("192.168.1.20".into()), "ws://192.168.1.20:8650");
+    assert_eq!(server_url("pi.local:9000".into()), "ws://pi.local:9000");
+    assert_eq!(server_url("ws://x:1".into()), "ws://x:1");
+    assert_eq!(server_url("fe80::1".into()), "ws://[fe80::1]:8650");
+    assert_eq!(spoken_db(-12.5, false), "minus 12.5 dB");
+}
+
+#[test]
+fn wrong_code_can_retry() {
+    let rig = rig();
+    let ConnectOutcome::NeedsPairing { pairing, .. } = block(connect(opts(&rig))).unwrap() else {
+        panic!()
+    };
+    let code = rig.codes.lock().unwrap()[0].clone();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let PairOutcome::WrongCode { text } = block(pairing.pair(wrong.into())).unwrap() else {
+        panic!()
+    };
+    assert_eq!(text, "That code is not right. 4 tries left.");
+    assert!(matches!(block(pairing.pair(code)).unwrap(), PairOutcome::Paired { .. }));
+}
+
+#[test]
+fn pages_and_strips() {
+    let rig = rig();
+    let c = paired(&rig);
+    let devs = c.devices();
+    assert_eq!(devs[0].name, "Main X32");
+    let pages = c.pages("x32-main".into());
+    let titles: Vec<&str> = pages.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(
+        &titles[..7],
+        &["Inputs", "Aux and FX", "Buses", "Matrix", "Main", "DCAs", "Mute groups"]
+    );
+    assert_eq!(titles[7], "Sends to Bus 1");
+    assert_eq!(pages.len(), 7 + 16);
+    let inputs = &pages[0];
+    assert_eq!(inputs.strips.len(), 32);
+    let s = c.strip_state("x32-main".into(), inputs.strips[0].clone());
+    assert_eq!(s.label, "Vocal 1, channel 1");
+    assert_eq!(s.value, "0 dB");
+    assert_eq!(
+        c.strip_state("x32-main".into(), inputs.strips[20].clone()).label,
+        "Channel 21"
+    );
+    let sends = &pages[7];
+    assert_eq!(sends.strips[0].fader.as_deref(), Some("ch/01/send/01/level"));
+    assert_eq!(c.strip_state("x32-main".into(), sends.strips[0].clone()).value, "off");
+    let scenes = c.scenes("x32-main".into());
+    assert_eq!(scenes.len(), 100);
+    assert_eq!(scenes[1].name, "Service");
+    assert_eq!(
+        c.entry_hint("x32-main".into(), "ch/01/fader".into()),
+        "Enter a level from off to plus 10 dB."
+    );
+}
+
+#[test]
+fn actions_and_confirmation() {
+    let rig = rig();
+    let c = paired(&rig);
+    let d = || "x32-main".to_string();
+    let r = block(c.set_text(d(), "ch/01/fader".into(), "-6".into())).unwrap();
+    assert_eq!(
+        r,
+        ActionResult::Done {
+            spoken: "Vocal 1 fader: minus 6 dB".into()
+        }
+    );
+    let r = block(c.nudge(d(), "ch/01/fader".into(), -1, true)).unwrap();
+    assert_eq!(
+        r,
+        ActionResult::Done {
+            spoken: "Vocal 1 fader: minus 9 dB".into()
+        }
+    );
+    let r = block(c.toggle(d(), "ch/01/mute".into())).unwrap();
+    assert_eq!(
+        r,
+        ActionResult::Done {
+            spoken: "Vocal 1 mute: muted".into()
+        }
+    );
+    let strip = c.pages(d())[0].strips[0].clone();
+    assert_eq!(c.strip_state(d(), strip).value, "minus 9 dB, muted");
+    let e = block(c.set_text(d(), "ch/01/fader".into(), "loud".into())).unwrap_err();
+    assert_eq!(e.to_string(), "Enter a level from off to plus 10 dB.");
+
+    c.adjust(d(), "ch/01/fader".into(), 1, false).unwrap();
+    assert_eq!(
+        c.value_text(d(), "ch/01/fader".into()).unwrap(),
+        "minus 8.5 dB",
+        "visible at once"
+    );
+    assert!(c.adjust(d(), "main/st/mute".into(), 1, false).is_err());
+    let sends = c.channel_sends(d(), "ch/01".into()).unwrap();
+    assert_eq!(sends.title, "Vocal 1 sends");
+    assert_eq!(sends.strips.len(), 16);
+    assert_eq!(sends.strips[2].number_label, "bus 3");
+    let ActionResult::NeedsConfirmation { token, text } = block(c.toggle(d(), "main/st/mute".into())).unwrap() else {
+        panic!()
+    };
+    assert_eq!(text, "Main stereo mute. Activate again to confirm.");
+    assert_eq!(
+        block(c.confirm(token)).unwrap(),
+        ActionResult::Done {
+            spoken: "Main stereo mute: muted".into()
+        }
+    );
+    let ActionResult::NeedsConfirmation { token, .. } = block(c.trigger(d(), "scene/001/recall".into())).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        block(c.confirm(token)).unwrap(),
+        ActionResult::Done {
+            spoken: "Recall scene 1: done.".into()
+        }
+    );
+}
+
+struct Collect(Arc<Mutex<Vec<String>>>);
+
+impl EventListener for Collect {
+    fn on_value(&self, _d: String, _p: String, spoken: String, from_elsewhere: bool) {
+        self.0.lock().unwrap().push(format!("{spoken} {from_elsewhere}"));
+    }
+    fn on_announcement(&self, text: String, _p: AnnouncementPriority, _i: bool) {
+        self.0.lock().unwrap().push(text);
+    }
+    fn on_tree_changed(&self, d: String) {
+        self.0.lock().unwrap().push(format!("tree {d}"));
+    }
+    fn on_health(&self, _d: String, _c: bool, t: String) {
+        self.0.lock().unwrap().push(t);
+    }
+    fn on_error(&self, t: String) {
+        self.0.lock().unwrap().push(t);
+    }
+    fn on_disconnected(&self) {}
+}
+
+#[test]
+fn listener_gets_changes_from_elsewhere() {
+    let rig = rig();
+    let a = paired(&rig);
+    let b = paired(&rig);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    b.set_listener(Box::new(Collect(seen.clone())));
+    block(a.set_text("x32-main".into(), "ch/04/fader".into(), "-20".into())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while seen.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(seen.lock().unwrap()[0], "Bass fader: minus 20 dB true");
+}

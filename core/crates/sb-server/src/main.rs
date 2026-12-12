@@ -35,6 +35,9 @@ struct Args {
     /// Start a built-in fake X32 for testing (not saved to the config).
     #[arg(long)]
     mock: bool,
+    /// Use this fixed 6-digit pairing code. Only for automated tests on your own computer.
+    #[arg(long, hide = true)]
+    test_pairing_code: Option<String>,
     /// Do not advertise the server on the network with mDNS.
     #[arg(long)]
     no_mdns: bool,
@@ -240,6 +243,13 @@ async fn main() -> anyhow::Result<()> {
         }),
     );
     *server.config.lock().unwrap() = serde_json::to_value(&config)?;
+    if let Some(code) = &args.test_pairing_code {
+        if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+            bail!("The test pairing code must be 6 digits.");
+        }
+        println!("Warning: using a fixed pairing code for testing. Do not use this on a shared network.");
+        server.set_fixed_pairing_code(Some(code.clone()));
+    }
     let listener = sb_sync::transport::listen(&args.listen).await?;
     let port = listener.local_addr()?.port();
     println!("{name} is listening on port {port}.");

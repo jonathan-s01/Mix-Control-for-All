@@ -8,7 +8,7 @@ Switchboard is the working name. The repository is called Mix Control for All.
 
 ## Status
 
-Early development. Milestones M0 (foundations), M1 (core model, X32 driver, command-line client) and M2 (server, sync protocol, announcement engine) are in place. Everything has been tested against the built-in fake console only, not yet a real X32 or a Raspberry Pi. Nothing here is ready for live use yet.
+Early development. Milestones M0 (foundations), M1 (core model, X32 driver, command-line client) and M2 (server, sync protocol, announcement engine) are in place. M3, the iPad app, is under way. Everything has been tested against the built-in fake console only, not yet a real X32 or a Raspberry Pi. Nothing here is ready for live use yet.
 
 ## Where things are
 
@@ -17,8 +17,8 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 - spec/config holds the JSON Schema for configuration files, with examples.
 - spec/protocol holds the JSON Schema for the sync protocol between server and clients, with examples.
 - core/crates holds the Rust core. Each crate has one job; the spec, section 4.3, lists them.
-- apple will hold the SwiftUI app for iPad, iPhone and Mac.
-- tools will hold build and packaging scripts.
+- apple holds the SwiftUI app for iPad. apple/README.md says how to build it.
+- tools holds build scripts.
 
 ## Building
 
@@ -78,6 +78,10 @@ To manage paired devices on the server, run one of these:
 - cargo run -p sb-server -- clients revoke CLIENT-ID
 
 The connection between apps and the server is not encrypted yet, so use it on a trusted network. The X32 itself has no password; anyone on the same network can control it.
+
+## The iPad app
+
+The iPad app connects to the server, so start the server first. It needs a Mac with Xcode. apple/README.md has the steps.
 
 ## Related project
 
