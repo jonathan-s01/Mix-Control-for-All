@@ -18,14 +18,15 @@ struct PanelView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
+                // Headings are ordinary rows here: the sidebar's own section headers fail the
+                // contrast audit against its translucent background whatever colour they use.
                 Section {
+                    SidebarHeading("Pages")
                     ForEach(model.pages, id: \.id) { page in
                         NavigationLink(value: Destination.page(page.id)) {
                             Text(page.title)
                         }
                     }
-                } header: {
-                    SectionHeader("Pages")
                 }
                 Section {
                     NavigationLink(value: Destination.scenes) {
@@ -36,6 +37,7 @@ struct PanelView: View {
                     }
                 }
                 Section {
+                    SidebarHeading("Server")
                     if model.devices.count > 1 {
                         Picker("Device", selection: Binding(
                             get: { model.deviceId ?? "" },
@@ -51,8 +53,6 @@ struct PanelView: View {
                             .accessibilityIdentifier("deviceStatus")
                     }
                     Button("Disconnect", role: .destructive) { model.disconnect() }
-                } header: {
-                    SectionHeader("Server")
                 }
             }
             .navigationTitle("Switchboard")
@@ -425,5 +425,19 @@ struct StripDetails: View {
             .navigationTitle("\(strip.name), \(strip.numberLabel)")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+/// A heading row in the sidebar, announced as a heading.
+struct SidebarHeading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.headline)
+            .foregroundStyle(Color(uiColor: .label))
+            .accessibilityAddTraits(.isHeader)
+            .selectionDisabled()
     }
 }
