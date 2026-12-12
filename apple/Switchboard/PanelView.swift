@@ -44,11 +44,11 @@ struct PanelView: View {
                     }
                     .sidebarRow(selected: false)
                     NavigationLink(value: Destination.scenes) {
-                        Label("Scenes", systemImage: "list.number")
+                        Text("Scenes")
                     }
                     .sidebarRow(selected: selection == .scenes)
                     NavigationLink(value: Destination.settings) {
-                        Label("Settings", systemImage: "gear")
+                        Text("Settings")
                     }
                     .sidebarRow(selected: selection == .settings)
                 }
