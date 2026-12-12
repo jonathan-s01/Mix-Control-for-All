@@ -1,0 +1,11 @@
+{
+  "type": "announce",
+  "announcement": {
+    "text": "Lost contact with Main X32. Retrying.",
+    "priority": "critical",
+    "category": "connection",
+    "interrupt": true,
+    "coalesce_key": "health:x32-main",
+    "ttl_ms": 10000
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "delta",
+  "changes": [
+    {
+      "param": "x32-main:ch/01/mute",
+      "value": true,
+      "source": "device",
+      "ts": 1765561200000
+    },
+    {
+      "param": "x32-main:ch/02/fader",
+      "value": null,
+      "source": "local",
+      "ts": 1765561200050
+    }
+  ]
+}

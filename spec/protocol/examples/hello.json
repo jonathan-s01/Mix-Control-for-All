@@ -1,0 +1,12 @@
+{
+  "type": "hello",
+  "protocol": "1.0",
+  "client_id": "ipad-jonathan",
+  "device_name": "Jonathan's iPad",
+  "token": "example-token",
+  "caps": {
+    "screen_reader_active": true,
+    "tts_available": true,
+    "platform": "ipados"
+  }
+}

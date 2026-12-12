@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest something new.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need to do
+      description: Describe the task, not only the solution.
+    validations:
+      required: true
+  - type: input
+    id: screen-reader
+    attributes:
+      label: Screen reader or other assistive technology you use, if any

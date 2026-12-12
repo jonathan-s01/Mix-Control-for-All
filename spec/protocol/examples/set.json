@@ -1,0 +1,6 @@
+{
+  "type": "set",
+  "param": "x32-main:ch/01/fader",
+  "value": -6,
+  "txn": "t1"
+}

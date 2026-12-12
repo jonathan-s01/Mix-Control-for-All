@@ -1,0 +1,23 @@
+[package]
+name = "sb-driver-mock"
+description = "Deterministic fake devices, including a fake X32, for Switchboard tests and demos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+rosc.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing-subscriber.workspace = true
+
+[[bin]]
+name = "sb-mock-x32"
+path = "src/bin/sb-mock-x32.rs"

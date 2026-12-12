@@ -1,0 +1,22 @@
+[package]
+name = "sb-driver-x32"
+description = "Behringer X32 and Midas M32 OSC driver for Switchboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+sb-model.workspace = true
+sb-driver-api.workspace = true
+async-trait.workspace = true
+rosc.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+sb-driver-mock.workspace = true

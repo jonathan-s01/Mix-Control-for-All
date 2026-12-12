@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "x32-main",
+      "driver": "x32",
+      "name": "Main X32",
+      "host": "192.168.1.50",
+      "port": 10023
+    }
+  ],
+  "announcements": {
+    "verbosity": "medium",
+    "moving_interval_ms": 300,
+    "settle_ms": 250,
+    "short_form": false
+  },
+  "safety": {
+    "confirm_window_ms": 3000,
+    "overrides": {
+      "x32-main:main/st/mute": "confirm"
+    }
+  }
+}

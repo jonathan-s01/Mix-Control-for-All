@@ -1,0 +1,6 @@
+{
+  "type": "confirm_required",
+  "action": "x32-main:main/st/mute",
+  "confirm_token": "c-81f2",
+  "text": "Main mute. Activate again to confirm."
+}

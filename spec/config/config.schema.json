@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jonathan-s01/Mix-Control-for-All/spec/config/config.schema.json",
+  "title": "Switchboard configuration",
+  "description": "Spec section 16. Draft for M0: devices, announcements and safety are detailed; panels, surfaces, layers and bindings are placeholders filled in by later milestones.",
+  "type": "object",
+  "required": ["version", "devices"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "description": "Config format version, used for migrations.", "type": "integer", "minimum": 1 },
+    "devices": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "panels": { "type": "array", "items": { "$ref": "#/$defs/panel" } },
+    "surfaces": { "type": "array", "items": { "type": "object" } },
+    "layers": { "type": "array", "items": { "type": "object" } },
+    "bindings": { "type": "array", "items": { "type": "object" } },
+    "users": { "type": "array", "items": { "$ref": "#/$defs/user" } },
+    "announcements": { "$ref": "#/$defs/announcements" },
+    "safety": { "$ref": "#/$defs/safety" }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "device": {
+      "type": "object",
+      "required": ["id", "driver", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "driver": { "type": "string", "enum": ["x32", "mock"] },
+        "name": { "type": "string", "minLength": 1 },
+        "host": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "max_messages_per_second": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "panel": {
+      "type": "object",
+      "required": ["id", "name", "pages"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "name": { "type": "string" },
+        "pages": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "user": {
+      "type": "object",
+      "required": ["client_id", "role"],
+      "properties": {
+        "client_id": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "enum": ["admin", "operator", "viewer"] }
+      }
+    },
+    "announcements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verbosity": { "enum": ["low", "medium", "high"], "default": "medium" },
+        "moving_interval_ms": { "type": "integer", "minimum": 0, "default": 300 },
+        "settle_ms": { "type": "integer", "minimum": 0, "default": 250 },
+        "short_form": { "type": "boolean", "default": false }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "confirm_window_ms": { "type": "integer", "minimum": 500, "default": 3000 },
+        "overrides": {
+          "description": "Parameter ID to safety mode, overriding the driver default.",
+          "type": "object",
+          "additionalProperties": { "enum": ["none", "confirm", "lockable"] }
+        }
+      }
+    }
+  }
+}

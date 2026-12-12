@@ -1,0 +1,6 @@
+{
+  "type": "nudge",
+  "param": "x32-main:ch/01/fader",
+  "steps": -2,
+  "size": "fine"
+}

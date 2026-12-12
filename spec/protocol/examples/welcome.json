@@ -1,0 +1,7 @@
+{
+  "type": "welcome",
+  "server_id": "pi-rack",
+  "protocol": "1.0",
+  "role": "operator",
+  "config_rev": 12
+}

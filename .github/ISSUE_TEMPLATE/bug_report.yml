@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Switchboard version
+      description: For example 0.1.0, or a commit.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Device and operating system
+      description: For example iPad Air, iPadOS 18.2, or Raspberry Pi 5, Raspberry Pi OS 64-bit.
+    validations:
+      required: true
+  - type: input
+    id: screen-reader
+    attributes:
+      label: Screen reader or other assistive technology, and its version
+      description: For example VoiceOver on iPadOS 18.2, or none.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Controlled device and firmware
+      description: For example Behringer X32, firmware 4.13.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or command-line output
+      render: text

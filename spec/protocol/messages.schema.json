@@ -1,0 +1,620 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jonathan-s01/Mix-Control-for-All/spec/protocol/messages.schema.json",
+  "title": "Switchboard sync protocol message",
+  "description": "Spec section 14.3. JSON text frames over WebSocket. Every message has a type field; each type has its own definition below.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/hello"
+    },
+    {
+      "$ref": "#/$defs/subscribe"
+    },
+    {
+      "$ref": "#/$defs/set"
+    },
+    {
+      "$ref": "#/$defs/nudge"
+    },
+    {
+      "$ref": "#/$defs/trigger"
+    },
+    {
+      "$ref": "#/$defs/preview"
+    },
+    {
+      "$ref": "#/$defs/where_am_i"
+    },
+    {
+      "$ref": "#/$defs/config_get"
+    },
+    {
+      "$ref": "#/$defs/config_apply"
+    },
+    {
+      "$ref": "#/$defs/undo"
+    },
+    {
+      "$ref": "#/$defs/redo"
+    },
+    {
+      "$ref": "#/$defs/caps_update"
+    },
+    {
+      "$ref": "#/$defs/welcome"
+    },
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/delta"
+    },
+    {
+      "$ref": "#/$defs/meters"
+    },
+    {
+      "$ref": "#/$defs/announce"
+    },
+    {
+      "$ref": "#/$defs/confirm_required"
+    },
+    {
+      "$ref": "#/$defs/config_changed"
+    },
+    {
+      "$ref": "#/$defs/health"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "param_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+:[^/]+(/[^/]+)*$"
+    },
+    "value": {
+      "description": "A parameter value: number in display units (null means off for levels), boolean, enum key or text.",
+      "type": [
+        "number",
+        "boolean",
+        "string",
+        "null"
+      ]
+    },
+    "caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "screen_reader_active": {
+          "type": "boolean"
+        },
+        "tts_available": {
+          "type": "boolean"
+        },
+        "platform": {
+          "type": "string"
+        }
+      }
+    },
+    "announcement": {
+      "type": "object",
+      "required": [
+        "text",
+        "priority",
+        "category"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "critical",
+            "high",
+            "normal",
+            "low"
+          ]
+        },
+        "category": {
+          "enum": [
+            "safety",
+            "connection",
+            "action",
+            "preview",
+            "value",
+            "meter",
+            "layer",
+            "info"
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "coalesce_key": {
+          "type": "string"
+        },
+        "ttl_ms": {
+          "type": "integer"
+        }
+      }
+    },
+    "hello": {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol",
+        "client_id",
+        "device_name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "hello"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        },
+        "device_name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        }
+      }
+    },
+    "subscribe": {
+      "type": "object",
+      "required": [
+        "type",
+        "scopes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "set": {
+      "type": "object",
+      "required": [
+        "type",
+        "param",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "set"
+        },
+        "param": {
+          "$ref": "#/$defs/param_id"
+        },
+        "value": {
+          "$ref": "#/$defs/value"
+        },
+        "txn": {
+          "type": "string"
+        }
+      }
+    },
+    "nudge": {
+      "type": "object",
+      "required": [
+        "type",
+        "param",
+        "steps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "nudge"
+        },
+        "param": {
+          "$ref": "#/$defs/param_id"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "size": {
+          "enum": [
+            "fine",
+            "coarse"
+          ]
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "trigger"
+        },
+        "param": {
+          "$ref": "#/$defs/param_id"
+        },
+        "action": {
+          "type": "string"
+        },
+        "confirm_token": {
+          "type": "string"
+        }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "required": [
+        "type",
+        "param"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "preview"
+        },
+        "param": {
+          "$ref": "#/$defs/param_id"
+        }
+      }
+    },
+    "where_am_i": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "where_am_i"
+        },
+        "surface": {
+          "type": "string"
+        },
+        "panel": {
+          "type": "string"
+        }
+      }
+    },
+    "config_get": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "config_get"
+        }
+      }
+    },
+    "config_apply": {
+      "type": "object",
+      "required": [
+        "type",
+        "ops",
+        "base_rev"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "config_apply"
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "base_rev": {
+          "type": "integer"
+        }
+      }
+    },
+    "undo": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "undo"
+        }
+      }
+    },
+    "redo": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "redo"
+        }
+      }
+    },
+    "caps_update": {
+      "type": "object",
+      "required": [
+        "type",
+        "caps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "caps_update"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        }
+      }
+    },
+    "welcome": {
+      "type": "object",
+      "required": [
+        "type",
+        "server_id",
+        "protocol",
+        "role",
+        "config_rev"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "welcome"
+        },
+        "server_id": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "admin",
+            "operator",
+            "viewer"
+          ]
+        },
+        "config_rev": {
+          "type": "integer"
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": [
+        "type",
+        "devices",
+        "trees",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "snapshot"
+        },
+        "devices": {
+          "type": "array"
+        },
+        "trees": {
+          "type": "object"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "config": {
+          "type": "object"
+        }
+      }
+    },
+    "delta": {
+      "type": "object",
+      "required": [
+        "type",
+        "changes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "delta"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "param",
+              "value",
+              "source",
+              "ts"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "param": {
+                "$ref": "#/$defs/param_id"
+              },
+              "value": {
+                "$ref": "#/$defs/value"
+              },
+              "source": {
+                "enum": [
+                  "local",
+                  "device",
+                  "client"
+                ]
+              },
+              "ts": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "meters": {
+      "type": "object",
+      "required": [
+        "type",
+        "frames"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "meters"
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "param",
+              "db"
+            ],
+            "properties": {
+              "param": {
+                "$ref": "#/$defs/param_id"
+              },
+              "db": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "announce": {
+      "type": "object",
+      "required": [
+        "type",
+        "announcement"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "announce"
+        },
+        "announcement": {
+          "$ref": "#/$defs/announcement"
+        }
+      }
+    },
+    "confirm_required": {
+      "type": "object",
+      "required": [
+        "type",
+        "action",
+        "confirm_token",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "confirm_required"
+        },
+        "action": {
+          "type": "string"
+        },
+        "confirm_token": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "config_changed": {
+      "type": "object",
+      "required": [
+        "type",
+        "rev",
+        "ops"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "config_changed"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ops": {
+          "type": "array"
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "required": [
+        "type",
+        "device",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "health"
+        },
+        "device": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "connected",
+            "degraded",
+            "lost"
+          ]
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "type",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "description": "Speakable message.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

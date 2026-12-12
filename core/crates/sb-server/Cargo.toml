@@ -1,0 +1,18 @@
+[package]
+name = "sb-server"
+description = "Switchboard headless server (planned, milestone M2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+
+
+[[bin]]
+name = "sb-server"
+path = "src/main.rs"

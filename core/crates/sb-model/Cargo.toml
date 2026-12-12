@@ -1,0 +1,15 @@
+[package]
+name = "sb-model"
+description = "Switchboard parameter model, values, units, spoken formatting and value entry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
