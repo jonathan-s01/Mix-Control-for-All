@@ -13,6 +13,9 @@ enum Palette {
             : UIColor(red: 0.0, green: 0.28, blue: 0.70, alpha: 1)
     })
 
+    /// Background of a selected row, under white text in both modes.
+    static let selection = Color(red: 0.0, green: 0.28, blue: 0.70)
+
     /// Fill of a switch that is on: dark red for mute, yellow for solo.
     static func onFill(solo: Bool) -> Color {
         solo ? Color(red: 1.0, green: 0.84, blue: 0.0) : Color(red: 0.70, green: 0.0, blue: 0.0)

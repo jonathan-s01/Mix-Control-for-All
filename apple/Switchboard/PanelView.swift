@@ -18,26 +18,29 @@ struct PanelView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
-                // Headings are ordinary rows here: the sidebar's own section headers fail the
-                // contrast audit against its translucent background whatever colour they use.
+                // Headings are ordinary rows, and every row has an opaque background: over the
+                // translucent sidebar, the contrast audit fails whatever colour the text is.
                 Section {
-                    SidebarHeading("Pages")
+                    SidebarHeading("Pages").sidebarRow(selected: false)
                     ForEach(model.pages, id: \.id) { page in
                         NavigationLink(value: Destination.page(page.id)) {
                             Text(page.title)
                         }
+                        .sidebarRow(selected: selection == .page(page.id))
                     }
                 }
                 Section {
                     NavigationLink(value: Destination.scenes) {
                         Label("Scenes", systemImage: "list.number")
                     }
+                    .sidebarRow(selected: selection == .scenes)
                     NavigationLink(value: Destination.settings) {
                         Label("Settings", systemImage: "gear")
                     }
+                    .sidebarRow(selected: selection == .settings)
                 }
                 Section {
-                    SidebarHeading("Server")
+                    SidebarHeading("Server").sidebarRow(selected: false)
                     if model.devices.count > 1 {
                         Picker("Device", selection: Binding(
                             get: { model.deviceId ?? "" },
@@ -47,15 +50,20 @@ struct PanelView: View {
                                 Text(d.name).tag(d.id)
                             }
                         }
+                        .sidebarRow(selected: false)
                     }
                     ForEach(model.devices, id: \.id) { d in
                         Label("\(d.name), \(d.status)", systemImage: d.connected ? "checkmark.circle" : "exclamationmark.triangle")
                             .accessibilityIdentifier("deviceStatus")
+                            .sidebarRow(selected: false)
                     }
                     Button("Disconnect", role: .destructive) { model.disconnect() }
+                        .sidebarRow(selected: false)
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Switchboard")
         } detail: {
             NavigationStack {
@@ -450,5 +458,15 @@ struct SidebarHeading: View {
             .foregroundStyle(Color(uiColor: .label))
             .accessibilityAddTraits(.isHeader)
             .selectionDisabled()
+    }
+}
+
+extension View {
+    /// An opaque sidebar row: label colour on the system background, or white on the accent
+    /// when selected.
+    func sidebarRow(selected: Bool) -> some View {
+        self
+            .foregroundStyle(selected ? Color.white : Color(uiColor: .label))
+            .listRowBackground(selected ? Palette.selection : Color(uiColor: .secondarySystemGroupedBackground))
     }
 }

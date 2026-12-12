@@ -41,7 +41,8 @@ struct ConnectView: View {
                 }
 
                 Section {
-                    TextField("Server address", text: $address, prompt: Text("For example 192.168.1.20"))
+                    // Vertical so long addresses wrap at large text sizes instead of being clipped.
+                    TextField("Server address", text: $address, prompt: Text("For example 192.168.1.20"), axis: .vertical)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -49,16 +50,22 @@ struct ConnectView: View {
                         .focused($addressFocused)
                         .submitLabel(.go)
                         .onSubmit { Task { await model.connect(address: address) } }
+                        .onChange(of: address) { _, new in
+                            // A vertical field takes Return as a new line: treat it as Go.
+                            guard new.contains("\n") else { return }
+                            address = new.replacingOccurrences(of: "\n", with: "")
+                            Task { await model.connect(address: address) }
+                        }
                         .accessibilityIdentifier("address")
                     Button("Connect") {
                         Task { await model.connect(address: address) }
                     }
                     .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("connect")
+                    // A row, not a footer: footers did not scale fully with Dynamic Type.
+                    SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
                 } header: {
                     SectionHeader("Address")
-                } footer: {
-                    SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
                 }
 
                 if busy || model.error != nil {
