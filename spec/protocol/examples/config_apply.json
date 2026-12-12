@@ -1,0 +1,12 @@
+{
+  "type": "config_apply",
+  "base_rev": 0,
+  "ops": [
+    {
+      "op": "rename_control",
+      "panel": "band",
+      "control": "vocal-1",
+      "label": "Lead vocal"
+    }
+  ]
+}

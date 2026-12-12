@@ -1,0 +1,30 @@
+{
+  "id": "monitor-mix",
+  "name": "Monitor mix for one musician",
+  "description": "One bus's sends from every input, plus the bus master. Give it to a musician to set their own monitor.",
+  "args": [
+    { "name": "bus", "category": "bus", "prompt": "Which bus is this musician's monitor?" }
+  ],
+  "panel_name": "${bus.name} monitor mix",
+  "pages": [
+    {
+      "title": "${bus.name}",
+      "sections": [
+        {
+          "title": "Master",
+          "controls": [
+            { "kind": "strip", "target": "${bus}" }
+          ]
+        },
+        {
+          "title": "Sends",
+          "foreach": ["ch", "auxin", "fxrtn"],
+          "controls": [
+            { "kind": "fader", "label": "${item.name}", "target": "${item}/send/${bus.n}/level" },
+            { "kind": "toggle", "label": "${item.name} send", "target": "${item}/send/${bus.n}/on" }
+          ]
+        }
+      ]
+    }
+  ]
+}

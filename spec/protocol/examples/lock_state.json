@@ -1,0 +1,7 @@
+{
+  "type": "lock_state",
+  "locked": true,
+  "allow": [
+    "panel:meeting-room"
+  ]
+}

@@ -11,7 +11,7 @@ use sb_driver_x32::{X32Driver, X32Options};
 use sb_engine::Engine;
 use sb_server::{ClientStore, Server};
 use sb_sync::client::{ClientError, ClientEvent, ClientOptions, Handshake, Ready, Reply, SyncClient};
-use sb_sync::{Caps, ChangeSource, HealthState, Role};
+use sb_sync::{Caps, ChangeSource, HealthState, Message, Role};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -317,4 +317,185 @@ async fn connection_loss_is_announced_to_clients() {
     };
     assert!(saw_health);
     assert_eq!(text, "Lost contact with Main X32. Retrying.");
+}
+
+/// Waits for an event that `want` picks.
+async fn next_event(ev: &mut UnboundedReceiver<ClientEvent>, want: impl Fn(&ClientEvent) -> bool) -> ClientEvent {
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(3), ev.recv())
+            .await
+            .expect("event in time")
+            .unwrap();
+        if want(&e) {
+            return e;
+        }
+    }
+}
+
+fn said(e: &ClientEvent) -> bool {
+    matches!(e, ClientEvent::Announce(_) | ClientEvent::Error(_))
+}
+
+fn text(e: ClientEvent) -> String {
+    match e {
+        ClientEvent::Announce(a) => a.text,
+        ClientEvent::Error(t) => t,
+        other => format!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn panels_are_edited_with_undo_and_seen_by_everyone() {
+    let rig = rig().await;
+    let mut admin = paired(&rig, "admin").await;
+    let mut op = paired(&rig, "operator").await;
+    let panel = json!({"id": "band", "name": "Band", "pages": [
+        {"id": "main", "title": "Main", "sections": [{"id": "vocals", "title": "Vocals", "controls": []}]}
+    ]});
+    admin
+        .client
+        .send(Message::ConfigApply {
+            ops: vec![json!({"op": "add_panel", "panel": panel})],
+            base_rev: 0,
+        })
+        .unwrap();
+    assert_eq!(text(next_event(&mut admin.events, said).await), "Added panel Band.");
+    let ClientEvent::ConfigChanged { rev, .. } =
+        next_event(&mut op.events, |e| matches!(e, ClientEvent::ConfigChanged { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(rev, 1);
+    // A stale edit is refused.
+    admin
+        .client
+        .send(Message::ConfigApply {
+            ops: vec![json!({"op": "rename_panel", "panel": "band", "name": "X"})],
+            base_rev: 0,
+        })
+        .unwrap();
+    assert_eq!(
+        text(next_event(&mut admin.events, said).await),
+        "The panels were changed on another device. Fetch them again and retry."
+    );
+    // Operators use panels but cannot edit them.
+    op.client.send(Message::Undo).unwrap();
+    assert_eq!(
+        text(next_event(&mut op.events, said).await),
+        "Only an admin can edit panels. Ask an admin to change this device's role."
+    );
+    admin
+        .client
+        .send(Message::ConfigApply {
+            ops: vec![json!({"op": "add_control", "panel": "band", "section": "vocals",
+                "control": {"id": "lead", "label": "Lead vocal", "kind": "fader",
+                    "binding": {"targets": ["x32-main:ch/01/fader"]}}})],
+            base_rev: 1,
+        })
+        .unwrap();
+    assert_eq!(
+        text(next_event(&mut admin.events, said).await),
+        "Added Lead vocal to Vocals, position 1 of 1."
+    );
+    admin.client.send(Message::Undo).unwrap();
+    assert_eq!(
+        text(next_event(&mut admin.events, said).await),
+        "Undone. Removed Lead vocal from Vocals."
+    );
+    admin.client.send(Message::Redo).unwrap();
+    assert_eq!(
+        text(next_event(&mut admin.events, said).await),
+        "Redone. Added Lead vocal to Vocals, position 1 of 1."
+    );
+    admin.client.send(Message::ConfigGet).unwrap();
+    let ClientEvent::Config { config, rev } =
+        next_event(&mut admin.events, |e| matches!(e, ClientEvent::Config { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(rev, 4);
+    assert_eq!(
+        config["panels"][0]["pages"][0]["sections"][0]["controls"][0]["id"],
+        "lead"
+    );
+}
+
+#[tokio::test]
+async fn performance_lock_allows_only_the_allow_list() {
+    let rig = rig().await;
+    let mut admin = paired(&rig, "admin").await;
+    let mut op = paired(&rig, "operator").await;
+    op.client
+        .send(Message::Lock {
+            pin: "12".into(),
+            allow: vec![],
+        })
+        .unwrap();
+    assert_eq!(
+        text(next_event(&mut op.events, said).await),
+        "Choose a PIN of at least 4 characters."
+    );
+    op.client
+        .send(Message::Lock {
+            pin: "4821".into(),
+            allow: vec!["x32-main:ch/01".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        text(next_event(&mut op.events, said).await),
+        "Locked. Only the allowed controls work until it is unlocked."
+    );
+    let e = next_event(&mut admin.events, |e| matches!(e, ClientEvent::LockState { .. })).await;
+    assert_eq!(
+        e,
+        ClientEvent::LockState {
+            locked: true,
+            allow: vec!["x32-main:ch/01".into()]
+        }
+    );
+    // Allowed: anything in channel 1.
+    let r = op.client.set("x32-main:ch/01/fader", json!(-6.0), None).await.unwrap();
+    assert!(matches!(r, Reply::Applied(_)));
+    // Blocked: everything else, for every client.
+    let e = admin
+        .client
+        .set("x32-main:ch/02/fader", json!(-6.0), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "The controls are locked, so Vocal 2 fader cannot be changed. Unlock to change it."
+    );
+    op.client.send(Message::Unlock { pin: "0000".into() }).unwrap();
+    assert_eq!(text(next_event(&mut op.events, said).await), "That PIN is not right.");
+    op.client.send(Message::Unlock { pin: "4821".into() }).unwrap();
+    assert_eq!(text(next_event(&mut op.events, said).await), "Unlocked.");
+    assert!(matches!(
+        admin
+            .client
+            .set("x32-main:ch/02/fader", json!(-6.0), None)
+            .await
+            .unwrap(),
+        Reply::Applied(_)
+    ));
+}
+
+#[tokio::test]
+async fn learn_reports_the_next_console_move() {
+    let rig = rig().await;
+    let mut a = paired(&rig, "a").await;
+    a.client.send(Message::Learn { on: true }).unwrap();
+    assert_eq!(
+        text(next_event(&mut a.events, said).await),
+        "Learn mode. Move a control on the device."
+    );
+    rig.mock
+        .surface_set("/ch/07/mix/fader", vec![sb_driver_mock::x32::OscArg::Float(0.5)])
+        .await;
+    let e = next_event(&mut a.events, |e| matches!(e, ClientEvent::Learned { .. })).await;
+    let ClientEvent::Learned { param, name } = e else {
+        unreachable!()
+    };
+    assert_eq!(param, "x32-main:ch/07/fader");
+    assert!(name.ends_with("fader"), "{name}");
 }

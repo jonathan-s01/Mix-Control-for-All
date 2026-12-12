@@ -140,3 +140,18 @@ Reason: spec 14.3 lists meters on or off under subscribe, but a subscribe also r
 ## 2026-12-12: Direct mode runs a private server inside the app
 In direct mode (M4) the app starts the engine, the X32 driver and a server bound to 127.0.0.1 on a free port, pairs itself in advance as admin, and connects to it like any other server. A built-in demo console (the mock X32) can stand in for a real one.
 Reason: one code path in the app for both modes, so the UI and its accessibility behave the same. The cost, a loopback WebSocket, is small.
+
+## 2026-12-12: Panels live in the config; edits are operations with inverses
+sb-panel holds the panel model (panels, pages, sections, controls with bindings and step overrides) and 17 list operations (add, remove, rename and move for each level, set binding, set step). Each operation returns its inverse and a spoken description, such as "Added Lead vocal to Vocals, position 1 of 3." config_apply applies a batch all or nothing, against the current revision only. History is unlimited in a session and the last 200 operations are saved in edit-history.json beside the config.
+Reason: spec 9.2. Speaking every edit lets a screen reader user confirm it without re-reading the panel.
+
+## 2026-12-12: Templates are JSON with placeholders and foreach
+Templates live in templates/ (CC BY-SA 4.0). They name groups by category, never fixed addresses: ${bus}, ${bus.name}, ${bus.n}, and foreach over categories with an optional limit. Controls whose target the device lacks are left out. Shipped: monitor mix for one musician, front of house basics, meeting room.
+Reason: spec 9.5. Tags are not in the parameter model yet, so categories stand in for them.
+
+## 2026-12-12: The performance lock is server-wide and survives restarts
+lock takes a PIN (at least 4 characters) and an allow list of parameter IDs, group IDs or panel:ID. While locked, every client's changes outside the list are refused with a spoken reason, and parameters marked lockable are always refused. The PIN is stored as a SHA-256 hash in lock.json, so a kiosk that reboots stays locked. An admin can unlock without the PIN.
+Reason: spec 12. A lock that a power cut clears would not protect a service.
+
+## 2026-12-12: Learn mode reports the next change from the device itself
+learn on makes the server send learned with the next parameter that changes at the console, then turns off. Changes from other apps do not count.

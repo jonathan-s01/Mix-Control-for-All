@@ -20,7 +20,7 @@ use sb_model::{
     speak_value, step_value,
 };
 use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Reply, SyncClient};
-use sb_sync::{Caps, ChangeSource, DEFAULT_PORT, HealthState, value_from_json, value_to_json};
+use sb_sync::{Caps, ChangeSource, DEFAULT_PORT, HealthState, Message, value_from_json, value_to_json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 
@@ -140,6 +140,12 @@ const HELP: &[&str] = &[
     "scenes: list scenes with names. recall NUMBER: recall a scene.",
     "meter ID: speak a strip's peak level over the last second, for example meter ch/01.",
     "short on, short off: short spoken form, for example minus 12 instead of minus 12.5 dB.",
+    "Panels, with a server: panels lists custom panels. panel ID reads one out, in order.",
+    "templates lists templates. template ID [GROUP] makes a panel from one, for example template monitor-mix bus/03.",
+    "copy NAME copies the device's automatic pages into a new custom panel called NAME.",
+    "edit JSON applies one edit operation written as JSON. undo and redo step through edits.",
+    "learn: the next control moved on the console is reported. Stop with learn off.",
+    "lock PIN [ALLOW...]: performance lock. Only ALLOW (IDs, or panel:ID) keeps working. unlock PIN ends it.",
     "quit: leave.",
 ];
 
@@ -404,7 +410,14 @@ impl Session {
                 ClientEvent::Announce(a) => vec![a.text.clone()],
                 ClientEvent::Error(m) => vec![m.clone()],
                 ClientEvent::Disconnected => vec!["The connection to the server closed.".into()],
-                ClientEvent::Health { .. } | ClientEvent::TreeChanged(_) | ClientEvent::Meters(_) => vec![],
+                ClientEvent::LockState { locked: true, .. } => vec!["The controls are locked.".into()],
+                ClientEvent::LockState { locked: false, .. } => vec!["The controls are unlocked.".into()],
+                ClientEvent::Learned { param, name } => vec![format!("Learned {name}: {param}")],
+                ClientEvent::Health { .. }
+                | ClientEvent::TreeChanged(_)
+                | ClientEvent::Meters(_)
+                | ClientEvent::Config { .. }
+                | ClientEvent::ConfigChanged { .. } => vec![],
             },
         }
     }
@@ -612,6 +625,51 @@ impl Session {
                 vec!["Stopped watching.".into()]
             }
             ("meter", [id]) => self.meter(id).await,
+            ("panels", _) => self.panels(None).await,
+            ("panel", [id]) => self.panels(Some(id)).await,
+            ("templates", _) => sb_panel::builtin()
+                .iter()
+                .map(|t| {
+                    let args: Vec<String> = t.args.iter().map(|a| format!(" Needs a {}.", a.category)).collect();
+                    format!("{}: {}. {}{}", t.id, t.name, t.description, args.join(""))
+                })
+                .collect(),
+            ("template", [id, rest @ ..]) => self.template(id, rest).await,
+            ("copy", name) if !name.is_empty() => {
+                let name = name.join(" ");
+                match self.tree() {
+                    Some(t) => {
+                        let p = sb_panel::auto_panel(&t, &self.device_id, &name);
+                        self.edit(vec![sb_panel::Op::AddPanel { panel: p, index: None }]).await
+                    }
+                    None => vec![Self::not_connected()],
+                }
+            }
+            ("edit", json) if !json.is_empty() => match serde_json::from_str::<sb_panel::Op>(&json.join(" ")) {
+                Ok(op) => self.edit(vec![op]).await,
+                Err(e) => vec![format!("That edit is not understood. {e}")],
+            },
+            ("undo", _) => self.remote_send(Message::Undo),
+            ("redo", _) => self.remote_send(Message::Redo),
+            ("learn", [off]) if off.eq_ignore_ascii_case("off") => self.remote_send(Message::Learn { on: false }),
+            ("learn", _) => self.remote_send(Message::Learn { on: true }),
+            ("lock", [pin, allow @ ..]) => {
+                let allow = allow
+                    .iter()
+                    .map(|a| {
+                        if a.starts_with("panel:") || a.contains(':') {
+                            a.to_string()
+                        } else {
+                            format!("{}:{a}", self.device_id)
+                        }
+                    })
+                    .collect();
+                self.remote_send(Message::Lock {
+                    pin: pin.to_string(),
+                    allow,
+                })
+            }
+            ("unlock", pin) => self.remote_send(Message::Unlock { pin: pin.join("") }),
             ("meter", _) => vec!["Say which strip, for example meter ch/01.".into()],
             ("scenes", _) => self.scenes().await,
             ("recall", [n]) => match n.parse::<u32>() {
@@ -624,6 +682,127 @@ impl Session {
             _ => vec![format!("I don't know the command {line}. Type help for the list.")],
         };
         (Flow::Continue, out)
+    }
+
+    fn remote_send(&self, m: Message) -> Vec<String> {
+        match &self.backend {
+            Backend::Remote { client, .. } => match client.send(m) {
+                Ok(()) => vec![],
+                Err(e) => vec![e.to_string()],
+            },
+            _ => vec!["Panels, learn mode and the lock need a server. Use connect server HOST.".into()],
+        }
+    }
+
+    /// Waits up to 3 seconds for an event that `want` picks, keeping others for later.
+    async fn wait_for(&mut self, want: impl Fn(&ClientEvent) -> bool) -> Option<ClientEvent> {
+        let Backend::Remote { events, .. } = &mut self.backend else {
+            return None;
+        };
+        let end = tokio::time::Instant::now() + Duration::from_secs(3);
+        while let Ok(Some(e)) = tokio::time::timeout_at(end, events.recv()).await {
+            if want(&e) {
+                return Some(e);
+            }
+            self.backlog.push_back(SessionEvent::Remote(e));
+        }
+        None
+    }
+
+    async fn config(&mut self) -> Result<(serde_json::Value, u64), String> {
+        if let Some(v) = self.remote_send(Message::ConfigGet).pop() {
+            return Err(v);
+        }
+        match self.wait_for(|e| matches!(e, ClientEvent::Config { .. })).await {
+            Some(ClientEvent::Config { config, rev }) => Ok((config, rev)),
+            _ => Err("The server did not send its config.".into()),
+        }
+    }
+
+    /// Applies edits and waits for the server's spoken result.
+    async fn edit(&mut self, ops: Vec<sb_panel::Op>) -> Vec<String> {
+        let rev = match self.config().await {
+            Ok((_, rev)) => rev,
+            Err(e) => return vec![e],
+        };
+        let ops = ops.iter().filter_map(|o| serde_json::to_value(o).ok()).collect();
+        if let Some(e) = self.remote_send(Message::ConfigApply { ops, base_rev: rev }).pop() {
+            return vec![e];
+        }
+        match self
+            .wait_for(|e| matches!(e, ClientEvent::Announce(_) | ClientEvent::Error(_)))
+            .await
+        {
+            Some(ClientEvent::Announce(a)) => vec![a.text],
+            Some(ClientEvent::Error(e)) => vec![e],
+            _ => vec!["The server did not answer.".into()],
+        }
+    }
+
+    async fn panels(&mut self, which: Option<&str>) -> Vec<String> {
+        let config = match self.config().await {
+            Ok((c, _)) => c,
+            Err(e) => return vec![e],
+        };
+        let panels: Vec<sb_panel::Panel> = config
+            .get("panels")
+            .and_then(|p| serde_json::from_value(p.clone()).ok())
+            .unwrap_or_default();
+        match which {
+            None if panels.is_empty() => {
+                vec!["There are no custom panels yet. Use templates, or copy NAME to start one.".into()]
+            }
+            None => panels
+                .iter()
+                .map(|p| {
+                    let controls: usize = p.pages.iter().flat_map(|g| &g.sections).map(|s| s.controls.len()).sum();
+                    format!("{}: {}, {} pages, {} controls", p.id, p.name, p.pages.len(), controls)
+                })
+                .collect(),
+            Some(id) => match panels.iter().find(|p| p.id == id) {
+                None => vec![format!("There is no panel called {id}.")],
+                Some(p) => {
+                    let mut out = vec![p.name.clone()];
+                    for page in &p.pages {
+                        out.push(format!("Page {}, ID {}", page.title, page.id));
+                        for s in &page.sections {
+                            out.push(format!("Section {}, ID {}", s.title, s.id));
+                            for c in &s.controls {
+                                out.push(format!(
+                                    "{}, {:?}, ID {}, controls {}",
+                                    c.title(),
+                                    c.kind,
+                                    c.id,
+                                    c.binding.targets.join(" and ")
+                                ));
+                            }
+                        }
+                    }
+                    out
+                }
+            },
+        }
+    }
+
+    async fn template(&mut self, id: &str, rest: &[&str]) -> Vec<String> {
+        let Some(t) = sb_panel::builtin().into_iter().find(|t| t.id == id) else {
+            return vec![format!(
+                "There is no template called {id}. Type templates for the list."
+            )];
+        };
+        let Some(tree) = self.tree() else {
+            return vec![Self::not_connected()];
+        };
+        let args = t
+            .args
+            .iter()
+            .zip(rest.iter())
+            .map(|(a, v)| (a.name.clone(), v.to_string()))
+            .collect();
+        match sb_panel::instantiate(&t, &tree, &self.device_id, &args) {
+            Ok(p) => self.edit(vec![sb_panel::Op::AddPanel { panel: p, index: None }]).await,
+            Err(e) => vec![e],
+        }
     }
 
     /// Speaks a strip's peak over about one second (spec 7.4).

@@ -1,0 +1,7 @@
+{
+  "type": "lock",
+  "pin": "4821",
+  "allow": [
+    "panel:meeting-room"
+  ]
+}

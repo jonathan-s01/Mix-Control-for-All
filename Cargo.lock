@@ -1058,6 +1058,7 @@ dependencies = [
  "sb-driver-x32",
  "sb-engine",
  "sb-model",
+ "sb-panel",
  "sb-server",
  "sb-sync",
  "serde",
@@ -1153,6 +1154,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-panel"
+version = "0.1.0"
+dependencies = [
+ "sb-driver-x32",
+ "sb-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sb-server"
 version = "0.1.0"
 dependencies = [
@@ -1168,6 +1179,7 @@ dependencies = [
  "sb-driver-x32",
  "sb-engine",
  "sb-model",
+ "sb-panel",
  "sb-sync",
  "serde",
  "serde_json",

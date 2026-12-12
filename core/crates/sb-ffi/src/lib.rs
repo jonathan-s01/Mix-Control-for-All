@@ -89,6 +89,12 @@ pub trait EventListener: Send + Sync {
     fn on_error(&self, text: String);
     /// The connection to the server closed.
     fn on_disconnected(&self);
+    /// Custom panels changed: reload them.
+    fn on_panels_changed(&self);
+    /// The performance lock turned on or off.
+    fn on_lock_state(&self, locked: bool);
+    /// Learn mode caught a parameter.
+    fn on_learned(&self, device: String, path: String, name: String);
 }
 
 /// Connection settings.
@@ -699,6 +705,17 @@ impl SwitchboardClient {
                     }
                     ClientEvent::Error(t) => listener.on_error(t),
                     ClientEvent::Meters(_) => {}
+                    ClientEvent::Config { .. } => listener.on_panels_changed(),
+                    ClientEvent::ConfigChanged { .. } => {
+                        // Fetch the new config; on_panels_changed fires when it arrives.
+                        let _ = inner.send(sb_sync::Message::ConfigGet);
+                    }
+                    ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
+                    ClientEvent::Learned { param, name } => {
+                        if let Some((d, p)) = param.split_once(':') {
+                            listener.on_learned(d.into(), p.into(), name);
+                        }
+                    }
                     ClientEvent::Disconnected => {
                         listener.on_disconnected();
                         break;

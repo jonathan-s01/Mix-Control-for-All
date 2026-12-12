@@ -19,6 +19,7 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 - core/crates holds the Rust core. Each crate has one job; the spec, section 4.3, lists them.
 - apple holds the SwiftUI app for iPad. apple/README.md says how to build it.
 - tools holds build scripts.
+- templates holds panel templates.
 
 ## Building
 
@@ -69,6 +70,8 @@ cargo run -p sb-cli -- --server 192.168.1.20
 The first time, the server prints a 6-digit pairing code and sb asks for it. Type the code and press Return. sb remembers the pairing, so later connections need no code. The first device ever paired becomes the admin; later ones are operators.
 
 In sb, discover lists servers on the network, and meter ch/01 speaks a strip's peak level over the last second.
+
+With a server, sb can also build custom panels: templates lists the built-in templates, template monitor-mix bus/03 makes a panel from one, copy NAME copies the automatic pages, and undo and redo step through edits. lock PIN panel:ID locks everything except that panel until unlock PIN. learn reports the next control moved on the console. Type help for the full list.
 
 To manage paired devices on the server, run one of these:
 

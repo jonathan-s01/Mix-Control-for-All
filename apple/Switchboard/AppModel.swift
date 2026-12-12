@@ -32,6 +32,12 @@ final class AppModel {
     /// Bumped whenever values change, so strips re-read their state.
     var revision = 0
     var confirmation: Confirmation?
+    /// The performance lock is on.
+    var locked = false
+    /// Bumped when custom panels change.
+    var panelsRevision = 0
+    /// The last parameter caught by learn mode.
+    var learned: (path: String, name: String)?
     var layout: StripLayout = Settings.layout ?? (UIAccessibility.isVoiceOverRunning ? .compact : .expanded)
 
     let announcer = Announcer()
@@ -336,6 +342,18 @@ final class AppModel {
         bump()
     }
 
+    func onLockState(_ locked: Bool) {
+        self.locked = locked
+    }
+
+    func onPanelsChanged() {
+        panelsRevision += 1
+    }
+
+    func onLearned(path: String, name: String) {
+        learned = (path, name)
+    }
+
     func onDisconnected() {
         guard client != nil else { return }
         client = nil
@@ -377,5 +395,17 @@ final class Listener: EventListener, @unchecked Sendable {
 
     func onDisconnected() {
         Task { @MainActor [weak model] in model?.onDisconnected() }
+    }
+
+    func onPanelsChanged() {
+        Task { @MainActor [weak model] in model?.onPanelsChanged() }
+    }
+
+    func onLockState(locked: Bool) {
+        Task { @MainActor [weak model] in model?.onLockState(locked) }
+    }
+
+    func onLearned(device: String, path: String, name: String) {
+        Task { @MainActor [weak model] in model?.onLearned(path: path, name: name) }
     }
 }

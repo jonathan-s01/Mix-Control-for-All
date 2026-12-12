@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "x32-main",
+      "driver": "x32",
+      "name": "Main X32",
+      "host": "192.168.1.50"
+    }
+  ],
+  "panels": [
+    {
+      "id": "sunday",
+      "name": "Sunday service",
+      "pages": [
+        {
+          "id": "service",
+          "title": "Service",
+          "sections": [
+            {
+              "id": "speech",
+              "title": "Speech",
+              "controls": [
+                {
+                  "id": "pulpit",
+                  "label": "Pulpit microphone",
+                  "kind": "fader",
+                  "binding": { "targets": ["x32-main:ch/01/fader"], "min": -30, "max": 0 },
+                  "step": { "fine": 1, "coarse": 6 }
+                },
+                {
+                  "id": "all-mics-mute",
+                  "label": "All microphones",
+                  "kind": "toggle",
+                  "binding": { "targets": ["x32-main:ch/01/mute", "x32-main:ch/02/mute"] }
+                }
+              ]
+            },
+            {
+              "id": "moments",
+              "title": "Moments",
+              "controls": [
+                {
+                  "id": "start-service",
+                  "label": "Start of service",
+                  "kind": "button",
+                  "binding": {
+                    "actions": [
+                      { "param": "x32-main:ch/01/mute", "value": false },
+                      { "param": "x32-main:main/st/fader", "value": -10 }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

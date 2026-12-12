@@ -19,6 +19,7 @@ sb-engine.workspace = true
 sb-announce.workspace = true
 sb-sync.workspace = true
 sb-config.workspace = true
+sb-panel.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

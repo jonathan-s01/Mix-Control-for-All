@@ -4,71 +4,325 @@
   "title": "Switchboard configuration",
   "description": "Spec section 16. Draft for M0: devices, announcements and safety are detailed; panels, surfaces, layers and bindings are placeholders filled in by later milestones.",
   "type": "object",
-  "required": ["version", "devices"],
+  "required": [
+    "version",
+    "devices"
+  ],
   "additionalProperties": false,
   "properties": {
-    "version": { "description": "Config format version, used for migrations.", "type": "integer", "minimum": 1 },
-    "devices": { "type": "array", "items": { "$ref": "#/$defs/device" } },
-    "panels": { "type": "array", "items": { "$ref": "#/$defs/panel" } },
-    "surfaces": { "type": "array", "items": { "type": "object" } },
-    "layers": { "type": "array", "items": { "type": "object" } },
-    "bindings": { "type": "array", "items": { "type": "object" } },
-    "users": { "type": "array", "items": { "$ref": "#/$defs/user" } },
-    "announcements": { "$ref": "#/$defs/announcements" },
-    "safety": { "$ref": "#/$defs/safety" }
+    "version": {
+      "description": "Config format version, used for migrations.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "panels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/panel"
+      }
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "users": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/user"
+      }
+    },
+    "announcements": {
+      "$ref": "#/$defs/announcements"
+    },
+    "safety": {
+      "$ref": "#/$defs/safety"
+    }
   },
   "$defs": {
-    "slug": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
     "device": {
       "type": "object",
-      "required": ["id", "driver", "name"],
+      "required": [
+        "id",
+        "driver",
+        "name"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/slug" },
-        "driver": { "type": "string", "enum": ["x32", "mock"] },
-        "name": { "type": "string", "minLength": 1 },
-        "host": { "type": "string" },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "max_messages_per_second": { "type": "integer", "minimum": 1 }
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "driver": {
+          "type": "string",
+          "enum": [
+            "x32",
+            "mock"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "max_messages_per_second": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "panel": {
+      "description": "A custom panel (spec 9.1). Order is reading order. IDs of pages, sections and controls are unique within the panel.",
       "type": "object",
-      "required": ["id", "name", "pages"],
+      "required": [
+        "id",
+        "name",
+        "pages"
+      ],
+      "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/slug" },
-        "name": { "type": "string" },
-        "pages": { "type": "array", "items": { "type": "object" } }
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/page"
+          }
+        }
       }
     },
     "user": {
       "type": "object",
-      "required": ["client_id", "role"],
+      "required": [
+        "client_id",
+        "role"
+      ],
       "properties": {
-        "client_id": { "type": "string" },
-        "name": { "type": "string" },
-        "role": { "enum": ["admin", "operator", "viewer"] }
+        "client_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "admin",
+            "operator",
+            "viewer"
+          ]
+        }
       }
     },
     "announcements": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "verbosity": { "enum": ["low", "medium", "high"], "default": "medium" },
-        "moving_interval_ms": { "type": "integer", "minimum": 0, "default": 300 },
-        "settle_ms": { "type": "integer", "minimum": 0, "default": 250 },
-        "short_form": { "type": "boolean", "default": false }
+        "verbosity": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        },
+        "moving_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 300
+        },
+        "settle_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 250
+        },
+        "short_form": {
+          "type": "boolean",
+          "default": false
+        }
       }
     },
     "safety": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "confirm_window_ms": { "type": "integer", "minimum": 500, "default": 3000 },
+        "confirm_window_ms": {
+          "type": "integer",
+          "minimum": 500,
+          "default": 3000
+        },
         "overrides": {
           "description": "Parameter ID to safety mode, overriding the driver default.",
           "type": "object",
-          "additionalProperties": { "enum": ["none", "confirm", "lockable"] }
+          "additionalProperties": {
+            "enum": [
+              "none",
+              "confirm",
+              "lockable"
+            ]
+          }
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          }
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "title": {
+          "type": "string"
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/control"
+          }
+        }
+      }
+    },
+    "control": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fader",
+            "knob",
+            "toggle",
+            "button",
+            "selector",
+            "meter",
+            "label",
+            "scene_list",
+            "strip"
+          ]
+        },
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "step": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fine": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "coarse": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      }
+    },
+    "binding": {
+      "description": "What a control changes (spec 8.5).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "description": "Parameter or group IDs, for example x32-main:ch/01/fader.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "actions": {
+          "description": "Macro steps for a button, in order. A step without a value is a trigger.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "param"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "param": {
+                "type": "string"
+              },
+              "value": {}
+            }
+          }
         }
       }
     }

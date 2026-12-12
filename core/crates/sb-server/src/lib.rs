@@ -4,6 +4,7 @@
 //! pairing, snapshots and coalesced deltas.
 
 pub mod clients;
+pub mod editor;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 
 pub use clients::ClientStore;
+pub use editor::{Editor, Files};
 
 /// Deltas are sent at most this often per client (spec 14.4: up to 30 updates per second).
 pub const DELTA_INTERVAL: Duration = Duration::from_millis(33);
@@ -50,6 +52,10 @@ pub struct Server {
     pub config: Arc<Mutex<serde_json::Value>>,
     pairing_display: PairingDisplay,
     fixed_code: Mutex<Option<String>>,
+    /// Panel editing and the performance lock.
+    pub editor: Mutex<Editor>,
+    /// Messages for every connected client: config changes and lock state.
+    notices: tokio::sync::broadcast::Sender<Message>,
 }
 
 impl Server {
@@ -67,7 +73,19 @@ impl Server {
             config: Arc::new(Mutex::new(serde_json::json!({}))),
             pairing_display: display,
             fixed_code: Mutex::new(None),
+            editor: Mutex::new(Editor::default()),
+            notices: tokio::sync::broadcast::channel(256).0,
         })
+    }
+
+    /// Saves panels, edit history and lock state to these files, loading any saved history
+    /// and lock first. Without this, editing state lives in memory only.
+    pub fn set_files(&self, files: Files) {
+        *self.editor.lock().unwrap() = Editor::open(files);
+    }
+
+    fn notify(&self, m: Message) {
+        let _ = self.notices.send(m);
     }
 
     /// Uses the same pairing code every time. For automated tests only: never on a real
@@ -181,7 +199,7 @@ impl Server {
             server_id: self.server_id(),
             protocol: PROTOCOL_VERSION.into(),
             role,
-            config_rev: 0,
+            config_rev: self.editor.lock().unwrap().rev,
         });
         tracing::info!("{device_name} connected as {role:?}");
         ClientSession {
@@ -194,6 +212,7 @@ impl Server {
             watcher: NEXT_WATCHER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             meters: None,
             meter_peaks: BTreeMap::new(),
+            learning: false,
         }
         .run()
         .await;
@@ -305,6 +324,8 @@ struct ClientSession {
     meters: Option<(String, Vec<String>)>,
     /// Peak per meter since the last frame sent.
     meter_peaks: BTreeMap<String, Option<f64>>,
+    /// Learn mode: report the next parameter moved on a device.
+    learning: bool,
 }
 
 impl ClientSession {
@@ -325,6 +346,7 @@ impl ClientSession {
 
     async fn serve(&mut self) {
         let mut events = self.server.engine.subscribe();
+        let mut notices = self.server.notices.subscribe();
         let mut tick = tokio::time::interval(DELTA_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut meter_tick = tokio::time::interval(METER_INTERVAL);
@@ -353,6 +375,11 @@ impl ClientSession {
                         self.send(Message::Delta { changes });
                     }
                 }
+                n = notices.recv() => {
+                    if let Ok(n) = n && self.scope.is_some() {
+                        self.send(n);
+                    }
+                }
                 _ = meter_tick.tick() => {
                     if !self.meter_peaks.is_empty() {
                         let frames = std::mem::take(&mut self.meter_peaks)
@@ -374,6 +401,21 @@ impl ClientSession {
             EngineEvent::Value { id, value, source } => {
                 if !self.in_scope(&id.device) {
                     return;
+                }
+                if self.learning && source == Source::Device {
+                    self.learning = false;
+                    let name = self
+                        .server
+                        .engine
+                        .tree(&id.device)
+                        .ok()
+                        .and_then(|t| t.param(&id.path).map(|p| p.name.clone()))
+                        .unwrap_or_else(|| id.to_string());
+                    self.send(Message::Learned {
+                        param: id.to_string(),
+                        name: name.clone(),
+                    });
+                    self.say(format!("Learned {name}."));
                 }
                 let key = id.to_string();
                 let json = value_to_json(&value);
@@ -476,6 +518,61 @@ impl ClientSession {
         }
     }
 
+    fn say(&self, text: impl Into<String>) {
+        let a = Announcement::new(text, Priority::Normal, Category::Action);
+        self.send(Message::Announce {
+            announcement: WireAnnouncement::from(&a),
+        });
+    }
+
+    /// Refuses a change while the performance lock blocks it.
+    fn lock_allows(&self, id: &ParamId, txn: &Option<String>) -> bool {
+        let def = self
+            .server
+            .engine
+            .tree(&id.device)
+            .ok()
+            .and_then(|t| t.param(&id.path).cloned());
+        let lockable = def.as_ref().is_some_and(|d| d.dangerous == sb_model::Danger::Lockable);
+        if self.server.editor.lock().unwrap().allows(&id.to_string(), lockable) {
+            return true;
+        }
+        let name = def.map(|d| d.name).unwrap_or_else(|| id.to_string());
+        self.send(Message::error(
+            "locked",
+            format!("The controls are locked, so {name} cannot be changed. Unlock to change it."),
+            txn.clone(),
+        ));
+        false
+    }
+
+    fn is_admin(&self, what: &str) -> bool {
+        if self.role != Role::Admin {
+            self.send(Message::error(
+                "forbidden",
+                format!("Only an admin can {what}. Ask an admin to change this device's role."),
+                None,
+            ));
+            return false;
+        }
+        true
+    }
+
+    fn edited(&self, r: Result<(u64, Vec<serde_json::Value>, String), (&'static str, String)>) {
+        match r {
+            Ok((rev, ops, spoken)) => {
+                self.server.notify(Message::ConfigChanged { rev, ops });
+                self.say(spoken);
+            }
+            Err((code, text)) => self.send(Message::error(code, text, None)),
+        }
+    }
+
+    fn notify_lock(&self) {
+        let (locked, allow) = self.server.editor.lock().unwrap().lock_state();
+        self.server.notify(Message::LockState { locked, allow });
+    }
+
     fn can_control(&self, txn: &Option<String>) -> bool {
         if self.role == Role::Viewer {
             self.send(Message::error(
@@ -550,6 +647,10 @@ impl ClientSession {
                 let s: HashSet<String> = scopes.into_iter().filter(|s| s != "*").collect();
                 self.send(self.server.snapshot(&s));
                 self.scope = Some(s);
+                let (locked, allow) = self.server.editor.lock().unwrap().lock_state();
+                if locked {
+                    self.send(Message::LockState { locked, allow });
+                }
             }
             Message::Set {
                 param,
@@ -561,6 +662,9 @@ impl ClientSession {
                     return;
                 }
                 let Some(id) = self.parse_id(&param, &txn) else { return };
+                if !self.lock_allows(&id, &txn) {
+                    return;
+                }
                 let def = engine.tree(&id.device).ok().and_then(|t| t.param(&id.path).cloned());
                 let Some(def) = def else {
                     self.send(Message::error(
@@ -591,6 +695,9 @@ impl ClientSession {
                     return;
                 }
                 let Some(id) = self.parse_id(&param, &txn) else { return };
+                if !self.lock_allows(&id, &txn) {
+                    return;
+                }
                 let size = match size {
                     Some(NudgeSize::Coarse) => StepSize::Coarse,
                     _ => StepSize::Fine,
@@ -612,6 +719,9 @@ impl ClientSession {
                     return;
                 };
                 let Some(id) = self.parse_id(&p, &txn) else { return };
+                if !self.lock_allows(&id, &txn) {
+                    return;
+                }
                 let r = engine.trigger(&id, confirm_token.as_deref()).await;
                 self.reply(&id, r, txn);
             }
@@ -640,14 +750,66 @@ impl ClientSession {
             }
             Message::ConfigGet => {
                 let config = self.server.config.lock().unwrap().clone();
-                self.send(Message::Config { config, rev: 0 });
+                let rev = self.server.editor.lock().unwrap().rev;
+                self.send(Message::Config { config, rev });
             }
-            Message::ConfigApply { .. } | Message::Undo | Message::Redo => {
-                self.send(Message::error(
-                    "not_supported",
-                    "Editing from clients arrives with the panel editor in a later milestone.",
-                    None,
-                ));
+            Message::ConfigApply { ops, base_rev } => {
+                if self.is_admin("edit panels") {
+                    let r = {
+                        let mut cfg = self.server.config.lock().unwrap();
+                        self.server.editor.lock().unwrap().apply(&mut cfg, ops, base_rev)
+                    };
+                    self.edited(r);
+                }
+            }
+            Message::Undo | Message::Redo => {
+                if self.is_admin("edit panels") {
+                    let redo = matches!(m, Message::Redo);
+                    let r = {
+                        let mut cfg = self.server.config.lock().unwrap();
+                        self.server.editor.lock().unwrap().undo_redo(&mut cfg, redo)
+                    };
+                    self.edited(r);
+                }
+            }
+            Message::Lock { pin, allow } => {
+                if !self.can_control(&None) {
+                    return;
+                }
+                let r = {
+                    let cfg = self.server.config.lock().unwrap();
+                    self.server.editor.lock().unwrap().lock(&cfg, &pin, allow)
+                };
+                match r {
+                    Ok(text) => {
+                        self.notify_lock();
+                        self.say(text);
+                    }
+                    Err(e) => self.send(Message::error("bad_request", e, None)),
+                }
+            }
+            Message::Unlock { pin } => {
+                let r = self
+                    .server
+                    .editor
+                    .lock()
+                    .unwrap()
+                    .unlock(&pin, self.role == Role::Admin);
+                match r {
+                    Ok(text) => {
+                        self.notify_lock();
+                        self.say(text);
+                    }
+                    Err(e) => self.send(Message::error("bad_pin", e, None)),
+                }
+            }
+            Message::Learn { on } => {
+                self.learning = on;
+                self.say(if on {
+                    "Learn mode. Move a control on the device."
+                } else {
+                    "Learn mode off."
+                });
             }
             Message::CapsUpdate { .. } => {}
             Message::MeterWatch { params } => self.watch_meters(params).await,

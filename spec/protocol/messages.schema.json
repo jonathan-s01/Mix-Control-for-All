@@ -47,6 +47,15 @@
       "$ref": "#/$defs/meter_watch"
     },
     {
+      "$ref": "#/$defs/lock"
+    },
+    {
+      "$ref": "#/$defs/unlock"
+    },
+    {
+      "$ref": "#/$defs/learn"
+    },
+    {
       "$ref": "#/$defs/welcome"
     },
     {
@@ -75,6 +84,12 @@
     },
     {
       "$ref": "#/$defs/config_changed"
+    },
+    {
+      "$ref": "#/$defs/lock_state"
+    },
+    {
+      "$ref": "#/$defs/learned"
     },
     {
       "$ref": "#/$defs/health"
@@ -435,6 +450,63 @@
         }
       }
     },
+    "lock": {
+      "description": "Client to server: performance lock. Only the allow list (parameter IDs, group IDs, or panel:ID for every control on a panel) keeps working until unlocked with the PIN.",
+      "type": "object",
+      "required": [
+        "type",
+        "pin"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "lock"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 4
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "unlock": {
+      "description": "Client to server: unlock with the PIN. An admin may unlock without it.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "unlock"
+        },
+        "pin": {
+          "type": "string"
+        }
+      }
+    },
+    "learn": {
+      "description": "Client to server: report the next parameter moved on a device (learn mode), or stop.",
+      "type": "object",
+      "required": [
+        "type",
+        "on"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "learn"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      }
+    },
     "welcome": {
       "type": "object",
       "required": [
@@ -735,6 +807,50 @@
         },
         "ops": {
           "type": "array"
+        }
+      }
+    },
+    "lock_state": {
+      "description": "Server to client: whether the performance lock is on, and what still works.",
+      "type": "object",
+      "required": [
+        "type",
+        "locked"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "lock_state"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "learned": {
+      "description": "Server to client: the parameter learn mode caught.",
+      "type": "object",
+      "required": [
+        "type",
+        "param",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "learned"
+        },
+        "param": {
+          "$ref": "#/$defs/param_id"
+        },
+        "name": {
+          "type": "string"
         }
       }
     },

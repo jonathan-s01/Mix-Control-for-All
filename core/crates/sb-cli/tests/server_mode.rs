@@ -150,3 +150,37 @@ async fn two_sb_clients_see_each_others_changes_within_100_ms() {
         assert!(took < Duration::from_millis(100), "{cmd} took {took:?}");
     }
 }
+
+#[tokio::test]
+async fn panels_from_templates_and_copies() {
+    let rig = rig().await;
+    let mut s = paired_session(&rig, StateFile::in_memory()).await;
+    assert_eq!(
+        run(&mut s, "panels").await,
+        vec!["There are no custom panels yet. Use templates, or copy NAME to start one."]
+    );
+    assert_eq!(run(&mut s, "templates").await.len(), 3);
+    assert_eq!(
+        run(&mut s, "template monitor-mix bus/03").await,
+        vec!["Added panel Bus 3 monitor mix."]
+    );
+    assert_eq!(run(&mut s, "copy My desk").await, vec!["Added panel My desk."]);
+    let list = run(&mut s, "panels").await;
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert!(
+        list[0].starts_with("bus-3-monitor-mix: Bus 3 monitor mix, 1 pages, 97 controls"),
+        "{list:?}"
+    );
+    let read = run(&mut s, "panel bus-3-monitor-mix").await;
+    assert_eq!(read[1], "Page Bus 3, ID bus-3");
+    assert_eq!(read[2], "Section Master, ID master-section");
+    assert!(read[4].starts_with("Section Sends"), "{read:?}");
+    assert_eq!(
+        run(
+            &mut s,
+            r#"edit {"op":"rename_panel","panel":"my-desk","name":"Front desk"}"#
+        )
+        .await,
+        vec!["Renamed panel My desk to Front desk."]
+    );
+}

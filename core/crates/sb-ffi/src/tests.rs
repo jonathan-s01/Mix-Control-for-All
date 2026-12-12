@@ -249,6 +249,9 @@ impl EventListener for Collect {
         self.0.lock().unwrap().push(t);
     }
     fn on_disconnected(&self) {}
+    fn on_panels_changed(&self) {}
+    fn on_lock_state(&self, _locked: bool) {}
+    fn on_learned(&self, _device: String, _path: String, _name: String) {}
 }
 
 #[test]

@@ -1,0 +1,30 @@
+{
+  "id": "front-of-house",
+  "name": "Front of house basics",
+  "description": "The main mix, every input, the DCAs and the mute groups, with scenes on their own page.",
+  "args": [],
+  "panel_name": "Front of house",
+  "pages": [
+    {
+      "title": "Mix",
+      "sections": [
+        { "title": "Main", "controls": [ { "kind": "strip", "target": "main/st" }, { "kind": "strip", "target": "main/m" } ] },
+        { "title": "DCAs", "foreach": ["dca"], "controls": [ { "kind": "strip", "target": "${item}" } ] },
+        { "title": "Mute groups", "foreach": ["mutegroup"], "controls": [ { "kind": "toggle", "label": "${item.name}", "target": "${item}/mute" } ] }
+      ]
+    },
+    {
+      "title": "Inputs",
+      "sections": [
+        { "title": "Channels", "foreach": ["ch"], "controls": [ { "kind": "strip", "target": "${item}" } ] },
+        { "title": "Aux and FX", "foreach": ["auxin", "fxrtn"], "controls": [ { "kind": "strip", "target": "${item}" } ] }
+      ]
+    },
+    {
+      "title": "Scenes",
+      "sections": [
+        { "title": "Scenes", "controls": [ { "kind": "scene_list", "target": "scene" } ] }
+      ]
+    }
+  ]
+}

@@ -78,6 +78,34 @@ pub enum ClientEvent {
     Announce(WireAnnouncement),
     /// Meter levels arrived (only while watching meters).
     Meters(Vec<MeterFrame>),
+    /// The config, in reply to `config_get`.
+    Config {
+        /// Config document.
+        config: Json,
+        /// Revision.
+        rev: u64,
+    },
+    /// Panels were edited (by anyone). Fetch the config to see them.
+    ConfigChanged {
+        /// New revision.
+        rev: u64,
+        /// The operations applied.
+        ops: Vec<Json>,
+    },
+    /// The performance lock changed.
+    LockState {
+        /// Locked.
+        locked: bool,
+        /// What still works.
+        allow: Vec<String>,
+    },
+    /// Learn mode caught a parameter.
+    Learned {
+        /// Parameter ID.
+        param: String,
+        /// Its name.
+        name: String,
+    },
     /// An error not tied to a request.
     Error(String),
     /// The connection closed.
@@ -245,6 +273,12 @@ impl SyncClient {
     /// reply, or a later change, replaces it.
     pub fn set_local(&self, param: &str, value: Json) {
         self.state.lock().unwrap().values.insert(param.to_string(), value);
+    }
+
+    /// Sends any client message, for requests without a direct reply (config, lock, learn).
+    /// Results arrive as events.
+    pub fn send(&self, m: Message) -> Result<(), ClientError> {
+        self.tx.send(m).map_err(|_| ClientError::Closed)
     }
 
     /// Streams meters for these strips (for example `x32-main:ch/01`), or stops with an
@@ -446,6 +480,30 @@ async fn background(
                 if !route(&announcement.coalesce_key, &m) {
                     let _ = events.send(ClientEvent::Announce(announcement.clone()));
                 }
+            }
+            Message::Config { config, rev } => {
+                let _ = events.send(ClientEvent::Config {
+                    config: config.clone(),
+                    rev: *rev,
+                });
+            }
+            Message::ConfigChanged { rev, ops } => {
+                let _ = events.send(ClientEvent::ConfigChanged {
+                    rev: *rev,
+                    ops: ops.clone(),
+                });
+            }
+            Message::LockState { locked, allow } => {
+                let _ = events.send(ClientEvent::LockState {
+                    locked: *locked,
+                    allow: allow.clone(),
+                });
+            }
+            Message::Learned { param, name } => {
+                let _ = events.send(ClientEvent::Learned {
+                    param: param.clone(),
+                    name: name.clone(),
+                });
             }
             Message::Meters { frames } => {
                 {

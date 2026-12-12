@@ -243,6 +243,7 @@ async fn main() -> anyhow::Result<()> {
         }),
     );
     *server.config.lock().unwrap() = serde_json::to_value(&config)?;
+    server.set_files(sb_server::Files::beside(config_path.clone()));
     if let Some(code) = &args.test_pairing_code {
         if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
             bail!("The test pairing code must be 6 digits.");

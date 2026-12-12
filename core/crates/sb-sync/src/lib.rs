@@ -204,6 +204,21 @@ pub enum Message {
     MeterWatch {
         params: Vec<String>,
     },
+    /// Performance lock (spec 12): only `allow` (parameter, group or `panel:ID` entries)
+    /// keeps working until unlocked with the PIN.
+    Lock {
+        pin: String,
+        #[serde(default)]
+        allow: Vec<String>,
+    },
+    Unlock {
+        #[serde(default)]
+        pin: String,
+    },
+    /// Learn mode (spec 9.2): report the next parameter moved on the device.
+    Learn {
+        on: bool,
+    },
     // Server to client.
     Welcome {
         server_id: String,
@@ -248,6 +263,15 @@ pub enum Message {
     ConfigChanged {
         rev: u64,
         ops: Vec<Json>,
+    },
+    LockState {
+        locked: bool,
+        #[serde(default)]
+        allow: Vec<String>,
+    },
+    Learned {
+        param: String,
+        name: String,
     },
     Health {
         device: String,

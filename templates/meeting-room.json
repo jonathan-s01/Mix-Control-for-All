@@ -1,0 +1,22 @@
+{
+  "id": "meeting-room",
+  "name": "Meeting room",
+  "description": "A simple panel for volunteers: the main level and the first eight microphones, with levels limited so nothing can be pushed too loud.",
+  "args": [],
+  "panel_name": "Meeting room",
+  "pages": [
+    {
+      "title": "Meeting room",
+      "sections": [
+        { "title": "Room", "controls": [
+          { "kind": "fader", "label": "Room volume", "target": "main/st/fader", "min": -40, "max": 0 },
+          { "kind": "toggle", "label": "Room mute", "target": "main/st/mute" }
+        ] },
+        { "title": "Microphones", "foreach": ["ch"], "limit": 8, "controls": [
+          { "kind": "fader", "label": "${item.name}", "target": "${item}/fader", "min": -30, "max": 0 },
+          { "kind": "toggle", "label": "${item.name} mute", "target": "${item}/mute" }
+        ] }
+      ]
+    }
+  ]
+}
