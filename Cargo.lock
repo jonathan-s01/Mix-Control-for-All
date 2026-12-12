@@ -1098,7 +1098,6 @@ dependencies = [
  "clap",
  "rosc",
  "tokio",
- "tracing",
 ]
 
 [[package]]

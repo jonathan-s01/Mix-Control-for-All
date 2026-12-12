@@ -48,10 +48,12 @@ pub fn decode_meter_blob(blob: &[u8]) -> Vec<Option<f64>> {
     }
     let n = i32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]).max(0) as usize;
     blob[4..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .take(n)
         .map(|c| {
-            let lin = f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+            let lin = f64::from(f32::from_le_bytes(*c));
             (lin > 1e-6).then(|| 20.0 * lin.log10())
         })
         .collect()
