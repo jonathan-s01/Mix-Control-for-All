@@ -507,8 +507,8 @@ impl SwitchboardClient {
     }
 
     /// Uses the short spoken form, for example "minus 12" instead of "minus 12.5 dB".
-    pub fn set_short_form(&self, short: bool) {
-        self.fmt.lock().unwrap().short_form = short;
+    pub fn set_short_form(&self, enabled: bool) {
+        self.fmt.lock().unwrap().short_form = enabled;
     }
 
     /// Sets a value from typed text, for example "-6", "off", "centre", "L30".

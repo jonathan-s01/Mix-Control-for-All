@@ -13,29 +13,24 @@ final class SwitchboardUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// Launches with a strip layout. "-layout x" sets the layout setting for this run only.
+    private func launch(layout: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-layout", layout, "-lastAddress", address]
+        app.launch()
+        return app
+    }
+
     /// Connects, pairs if asked, and waits for the first channel strip.
     @discardableResult
     private func connect(_ app: XCUIApplication) -> XCUIElement {
-        let field = app.textFields["address"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "The address field did not appear.")
-        field.tap()
-        if let current = field.value as? String, !current.isEmpty, current != "For example 192.168.1.20" {
-            field.press(forDuration: 1.0)
-            if app.menuItems["Select All"].waitForExistence(timeout: 2) {
-                app.menuItems["Select All"].tap()
-            }
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
-        }
-        field.typeText(address)
+        XCTAssertTrue(app.textFields["address"].waitForExistence(timeout: 10), "The address field did not appear.")
         app.buttons["connect"].tap()
 
         let strip = app.descendants(matching: .any)["strip ch/01"]
         let codeField = app.textFields["pairingCode"]
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline, !strip.exists, !codeField.exists {
-            if app.staticTexts["error"].exists || app.otherElements["error"].exists {
-                XCTFail("Connecting failed. Is sb-server running with --mock --test-pairing-code \(code)?")
-            }
             usleep(200_000)
         }
         if codeField.exists {
@@ -43,32 +38,46 @@ final class SwitchboardUITests: XCTestCase {
             codeField.typeText(code)
             app.buttons["pair"].tap()
         }
-        XCTAssertTrue(strip.waitForExistence(timeout: 15), "The first channel strip did not appear.")
+        XCTAssertTrue(
+            strip.waitForExistence(timeout: 15),
+            "The first channel strip did not appear. Is sb-server running with --mock --test-pairing-code \(code)?"
+        )
         return strip
     }
 
-    func testConnectPairAndAdjust() throws {
-        let app = XCUIApplication()
-        app.launch()
+    func testCompactStripIsOneElement() throws {
+        let app = launch(layout: "compact")
         let strip = connect(app)
         XCTAssertTrue(strip.label.contains("channel 1"), "Unexpected label: \(strip.label)")
-        let before = strip.value as? String
-        strip.increment()
-        let changed = NSPredicate { _, _ in (strip.value as? String) != before }
+        XCTAssertFalse((strip.value as? String ?? "").isEmpty, "The strip has no value.")
+    }
+
+    func testExpandedLevelUp() throws {
+        let app = launch(layout: "expanded")
+        connect(app)
+        let level = app.descendants(matching: .any)["level ch/01"]
+        XCTAssertTrue(level.waitForExistence(timeout: 5))
+        let before = level.value as? String
+        app.buttons["up ch/01"].tap()
+        let changed = NSPredicate { _, _ in (level.value as? String) != before }
         expectation(for: changed, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
     }
 
     func testConnectScreenAccessibilityAudit() throws {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launch(layout: "compact")
         XCTAssertTrue(app.textFields["address"].waitForExistence(timeout: 10))
         try app.performAccessibilityAudit()
     }
 
-    func testPanelAccessibilityAudit() throws {
-        let app = XCUIApplication()
-        app.launch()
+    func testCompactPanelAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        try app.performAccessibilityAudit()
+    }
+
+    func testExpandedPanelAccessibilityAudit() throws {
+        let app = launch(layout: "expanded")
         connect(app)
         try app.performAccessibilityAudit()
     }

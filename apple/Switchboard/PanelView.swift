@@ -25,7 +25,7 @@ struct PanelView: View {
                         }
                     }
                 } header: {
-                    Text("Pages")
+                    SectionHeader("Pages")
                 }
                 Section {
                     NavigationLink(value: Destination.scenes) {
@@ -52,7 +52,7 @@ struct PanelView: View {
                     }
                     Button("Disconnect", role: .destructive) { model.disconnect() }
                 } header: {
-                    Text("Server")
+                    SectionHeader("Server")
                 }
             }
             .navigationTitle("Switchboard")
@@ -156,7 +156,7 @@ struct CompactStripRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(strip.name).font(.headline)
-                Text(strip.numberLabel).font(.subheadline).foregroundStyle(.secondary)
+                Text(strip.numberLabel).font(.subheadline)
             }
             Spacer(minLength: 8)
             LevelBar(position: s?.levelPosition)
@@ -254,22 +254,27 @@ struct ExpandedStripRow: View {
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 12) {
                 if let fader = strip.fader {
-                    FaderControl(path: fader, name: "Level", position: s?.levelPosition, entry: $entry)
+                    FaderControl(path: fader, name: "Level", position: s?.levelPosition, entry: $entry, testId: strip.id)
                 }
                 if let t = strip.toggle {
-                    ToggleButton(path: t, title: strip.switchKind == .mute ? "Mute" : "Send on", on: strip.switchKind == .mute ? s?.attention == true : s?.attention == false)
+                    if strip.switchKind == .mute {
+                        ToggleButton(path: t, title: "Mute", on: s?.attention == true, onText: "muted", offText: "unmuted")
+                    } else {
+                        ToggleButton(path: t, title: "Send", on: s?.attention == false, onText: "on", offText: "off")
+                    }
                 }
                 if let solo = strip.solo {
-                    ToggleButton(path: solo, title: "Solo", on: s?.soloed == true)
+                    ToggleButton(path: solo, title: "Solo", on: s?.soloed == true, onText: "soloed", offText: "not soloed")
                 }
             }
             if let pan = strip.pan {
-                KnobControl(path: pan, name: "Pan")
+                KnobControl(path: pan, name: "Pan", down: "Pan left", up: "Pan right")
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s?.label ?? strip.name)
+        .accessibilityIdentifier("strip \(strip.id)")
         .sheet(item: $entry) { EntrySheet(target: $0) }
     }
 }
@@ -281,10 +286,12 @@ struct FaderControl: View {
     let name: String
     let position: Double?
     @Binding var entry: EntryTarget?
+    var testId = ""
 
     var body: some View {
         HStack(spacing: 6) {
-            StepButton(systemImage: "minus") { model.adjust(path, steps: -1) }
+            StepButton(systemImage: "minus", label: "\(name) down") { model.adjust(path, steps: -1) }
+                .accessibilityIdentifier("down \(testId)")
             VStack(spacing: 2) {
                 LevelBar(position: position).frame(minWidth: 80, maxWidth: 200).frame(height: 10)
                 Text(model.valueText(path)).font(.callout.monospacedDigit())
@@ -301,7 +308,9 @@ struct FaderControl: View {
             .accessibilityAction(named: "Coarse step down") { model.adjust(path, steps: -1, coarse: true) }
             .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
             .accessibilityAction(named: "Reset to 0 dB") { Task { _ = await model.setText(path, "0") } }
-            StepButton(systemImage: "plus") { model.adjust(path, steps: 1) }
+            .accessibilityIdentifier("level \(testId)")
+            StepButton(systemImage: "plus", label: "\(name) up") { model.adjust(path, steps: 1) }
+                .accessibilityIdentifier("up \(testId)")
         }
     }
 }
@@ -311,33 +320,39 @@ struct KnobControl: View {
     @Environment(AppModel.self) private var model
     let path: String
     let name: String
+    let down: String
+    let up: String
     @State private var entry: EntryTarget?
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(name)
-            StepButton(systemImage: "chevron.left") { model.nudge(path, steps: -1, coarse: false) }
-            Text(model.valueText(path))
-                .font(.callout.monospacedDigit())
-                .frame(minWidth: 80)
-                .contentShape(Rectangle())
-                .onTapGesture { entry = EntryTarget(path: path) }
-            StepButton(systemImage: "chevron.right") { model.nudge(path, steps: 1, coarse: false) }
+            StepButton(systemImage: "chevron.left", label: down) { model.nudge(path, steps: -1, coarse: false) }
+            HStack(spacing: 6) {
+                Text(name)
+                Text(model.valueText(path))
+                    .font(.callout.monospacedDigit())
+                    .frame(minWidth: 80)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { entry = EntryTarget(path: path) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+            .accessibilityValue(model.valueText(path))
+            .accessibilityAdjustableAction { d in
+                model.nudge(path, steps: d == .increment ? 1 : -1, coarse: false)
+            }
+            .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
+            StepButton(systemImage: "chevron.right", label: up) { model.nudge(path, steps: 1, coarse: false) }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityValue(model.valueText(path))
-        .accessibilityAdjustableAction { d in
-            model.nudge(path, steps: d == .increment ? 1 : -1, coarse: false)
-        }
-        .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
         .sheet(item: $entry) { EntrySheet(target: $0) }
     }
 }
 
-/// A plus or minus button. Hidden from VoiceOver, which uses swipe up and down instead.
+/// A step button for touch and keyboard. VoiceOver users can also swipe up or down on the
+/// control beside it, which the compact layout relies on instead.
 struct StepButton: View {
     let systemImage: String
+    let label: String
     let action: () -> Void
 
     var body: some View {
@@ -346,7 +361,7 @@ struct StepButton: View {
                 .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.bordered)
-        .accessibilityHidden(true)
+        .accessibilityLabel(label)
     }
 }
 
@@ -356,6 +371,9 @@ struct ToggleButton: View {
     let path: String
     let title: String
     let on: Bool
+    /// Spoken state words, for example "muted" and "unmuted" (spec 5.4).
+    let onText: String
+    let offText: String
 
     var body: some View {
         Button {
@@ -366,8 +384,7 @@ struct ToggleButton: View {
         }
         .buttonStyle(.bordered)
         .tint(on ? (title == "Solo" ? .yellow : .red) : .gray)
-        .accessibilityValue(on ? "on" : "off")
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityValue(on ? onText : offText)
     }
 }
 

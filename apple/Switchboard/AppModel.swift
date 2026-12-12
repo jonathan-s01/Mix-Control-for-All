@@ -110,7 +110,7 @@ final class AppModel {
     }
 
     private func attach(_ client: SwitchboardClient) {
-        client.setShortForm(short: Settings.shortForm)
+        client.setShortForm(enabled: Settings.shortForm)
         let l = Listener(model: self)
         client.setListener(listener: l)
         self.listener = l

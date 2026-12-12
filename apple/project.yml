@@ -23,7 +23,7 @@ targets:
       - path: Switchboard
       - path: Generated/sb_ffi.swift
     info:
-      path: Generated/Info.plist
+      path: Support/Info.plist
       properties:
         CFBundleDisplayName: Switchboard
         CFBundleShortVersionString: $(MARKETING_VERSION)

@@ -33,7 +33,7 @@ struct EntrySheet: View {
                         .onSubmit(apply)
                         .accessibilityIdentifier("entry")
                 } footer: {
-                    Text(model.entryHint(target.path))
+                    SectionNote(model.entryHint(target.path))
                 }
                 if let error {
                     Section {
@@ -74,7 +74,7 @@ struct ScenesView: View {
         let scenes = model.scenes()
         List {
             if scenes.isEmpty {
-                Text("No named scenes on this device.").foregroundStyle(.secondary)
+                Text("No named scenes on this device.")
             }
             ForEach(scenes, id: \.number) { scene in
                 Button {
@@ -108,9 +108,9 @@ struct SettingsView: View {
                 }
                 .onChange(of: model.layout) { _, new in Settings.layout = new }
             } header: {
-                Text("Layout")
+                SectionHeader("Layout")
             } footer: {
-                Text("Compact makes each strip one item: swipe up or down to change the level, and use the actions rotor for mute, solo, pan and more.")
+                SectionNote("Compact makes each strip one item: swipe up or down to change the level, and use the actions rotor for mute, solo, pan and more.")
             }
 
             Section {
@@ -121,7 +121,7 @@ struct SettingsView: View {
                 Toggle("Short values, such as minus 6 instead of minus 6 dB", isOn: $shortForm)
                     .onChange(of: shortForm) { _, new in
                         Settings.shortForm = new
-                        model.client?.setShortForm(short: new)
+                        model.client?.setShortForm(enabled: new)
                         model.bump()
                     }
                 Toggle("Announce changes made elsewhere", isOn: $announceElsewhere)
@@ -134,9 +134,9 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Speech")
+                SectionHeader("Speech")
             } footer: {
-                Text("Automatic speaks through VoiceOver when it is on, and with built-in speech when it is off.")
+                SectionNote("Automatic speaks through VoiceOver when it is on, and with built-in speech when it is off.")
             }
 
             Section {
@@ -154,9 +154,35 @@ struct SettingsView: View {
                     LabeledContent("Role on this server", value: role)
                 }
             } header: {
-                Text("About")
+                SectionHeader("About")
             }
         }
         .navigationTitle("Settings")
+    }
+}
+
+/// A section heading in full-contrast text, marked as a heading for the rotor.
+struct SectionHeader: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A section's explanation in full-contrast text. The default grey is too faint for low vision.
+struct SectionNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.primary)
     }
 }

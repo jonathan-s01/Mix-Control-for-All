@@ -20,7 +20,6 @@ struct ConnectView: View {
                 Section {
                     if discovery.servers.isEmpty {
                         Text(discovery.searching ? "Looking for servers on this network. None found yet." : "Not looking.")
-                            .foregroundStyle(.secondary)
                     }
                     ForEach(discovery.servers) { server in
                         Button {
@@ -38,7 +37,7 @@ struct ConnectView: View {
                         .disabled(busy)
                     }
                 } header: {
-                    Text("Servers on this network")
+                    SectionHeader("Servers on this network")
                 }
 
                 Section {
@@ -57,9 +56,9 @@ struct ConnectView: View {
                     .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("connect")
                 } header: {
-                    Text("Address")
+                    SectionHeader("Address")
                 } footer: {
-                    Text("The address of the computer or Raspberry Pi running the Switchboard server.")
+                    SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
                 }
 
                 if busy || model.error != nil {

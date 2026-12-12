@@ -122,3 +122,10 @@ Reason: UI tests cannot read the server's console.
 
 ## 2026-12-12: In the compact strip, double tap opens details
 Double tap does not toggle mute, so a stray double tap cannot silence a channel. Mute is a custom action.
+
+## 2026-12-12: Step buttons in the expanded layout are visible to assistive technology
+The plus, minus and pan buttons have labels such as "Level up" and "Pan left" and are no longer hidden from VoiceOver.
+Reason: Full Keyboard Access and Switch Control users need to reach them. VoiceOver users who want one item per strip use the compact layout.
+
+## 2026-12-12: Section headings and notes use full-contrast text
+The default grey section headers failed Xcode's contrast audit. Low-vision users are a first audience.
