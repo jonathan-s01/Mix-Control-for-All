@@ -49,6 +49,19 @@ struct Args {
 enum Command {
     /// List MIDI ports, to find the name to put in a surface's "port".
     MidiPorts,
+    /// Print every MIDI message from a port, with its Mackie Control meaning, for checking a
+    /// surface. With --probe, first sends test feedback: fader 1 to the middle, the strip 1
+    /// mute light on, and "Hello" on the display.
+    MidiMonitor {
+        /// Part of the port name.
+        port: String,
+        /// How long to listen.
+        #[arg(long, default_value_t = 120)]
+        seconds: u64,
+        /// Send test feedback first.
+        #[arg(long)]
+        probe: bool,
+    },
     /// Manage paired clients.
     Clients {
         #[command(subcommand)]
@@ -158,6 +171,56 @@ fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
     }
 }
 
+#[cfg(feature = "midi")]
+async fn midi_monitor(port: &str, seconds: u64, probe: bool) -> anyhow::Result<()> {
+    use sb_server::surfaces::MidiBackend;
+    use sb_surface::{Feedback, Out, Profile, ProfileConfig};
+    let mut link = sb_server::midi_port::Midir.open(port).map_err(|e| anyhow::anyhow!(e))?;
+    let mut profile = Profile::new(ProfileConfig::MackieControl {
+        strips: 8,
+        touch: true,
+        master: true,
+    });
+    if probe {
+        for (control, out) in [
+            ("fader1", Out::Position(0.5)),
+            ("mute1", Out::Led(true)),
+            ("fader1", Out::Text("Hello".into())),
+        ] {
+            let f = Feedback {
+                control: control.into(),
+                out,
+            };
+            let bytes: Vec<u8> = profile.encode(&f).iter().flat_map(|m| m.encode()).collect();
+            println!("sent {}", hex(&bytes));
+            let _ = link.to_surface.send(bytes);
+        }
+    }
+    println!("Listening for {seconds} seconds.");
+    let mut parser = sb_surface::midi::Parser::new();
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while let Ok(Some(bytes)) = tokio::time::timeout_at(until, link.from_surface.recv()).await {
+        let msgs = parser.feed(&bytes);
+        let meaning: Vec<String> = profile
+            .decode(&bytes)
+            .iter()
+            .map(|e| format!("{} {:?}", e.control, e.input))
+            .collect();
+        println!("{} | {:?} | {}", hex(&bytes), msgs, meaning.join(", "));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "midi")]
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(not(feature = "midi"))]
+async fn midi_monitor(_port: &str, _seconds: u64, _probe: bool) -> anyhow::Result<()> {
+    bail!("This server was built without MIDI. Build it with --features midi.")
+}
+
 fn list_midi_ports() {
     #[cfg(feature = "midi")]
     {
@@ -190,6 +253,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(Command::MidiPorts) = args.command {
         list_midi_ports();
         return Ok(());
+    }
+    if let Some(Command::MidiMonitor { port, seconds, probe }) = &args.command {
+        return midi_monitor(port, *seconds, *probe).await;
     }
     let mut store = ClientStore::open(&args.data_dir.join("clients.json"))
         .with_context(|| format!("Could not open {}", args.data_dir.display()))?;

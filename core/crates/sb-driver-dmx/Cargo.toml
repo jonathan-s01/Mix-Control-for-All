@@ -1,0 +1,20 @@
+[package]
+name = "sb-driver-dmx"
+description = "Switchboard Art-Net and sACN (E1.31) output: fixtures as simple channel groups"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sb-model.workspace = true
+sb-driver-api.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+getrandom.workspace = true
