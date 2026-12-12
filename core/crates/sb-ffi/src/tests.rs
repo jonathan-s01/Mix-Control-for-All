@@ -391,7 +391,7 @@ fn custom_panels_from_a_template_with_limits_and_test_mode() {
     assert_eq!(c.control_value(room.clone()), "minus 3 dB");
     let mute = p.pages[0].sections[0].controls[1].clone();
     assert_eq!(mute.kind, "toggle");
-    assert_eq!(c.control_value(mute.clone()), "unmuted");
+    wait_until(|| c.control_value(mute.clone()) == "unmuted");
     // Main mute is dangerous: it asks first.
     let r = block(c.control_activate(mute.clone())).unwrap();
     assert!(matches!(r, ActionResult::NeedsConfirmation { .. }), "{r:?}");

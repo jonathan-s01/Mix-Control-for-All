@@ -147,10 +147,13 @@ impl Shared {
 
     fn query_all(&self, prefix: Option<&str>) {
         let tree = self.tree.read().unwrap().clone();
-        let params: Vec<_> = match prefix {
+        let mut params: Vec<_> = match prefix {
             Some(p) => tree.params_under(p).map(|d| d.path.clone()).collect(),
             None => tree.params().iter().map(|d| d.path.clone()).collect(),
         };
+        // A full read takes seconds at the paced rate, so read what people check first (main,
+        // then levels, mutes and names) before the rest. The sort is stable.
+        params.sort_by_key(|p| read_order(p));
         for path in params {
             let Some(b) = self.map.by_path(&path) else { continue };
             if matches!(b.conv, Conv::SceneRecall(_)) {
@@ -299,6 +302,16 @@ impl Default for X32Driver {
     }
 }
 
+/// Where a parameter comes in a full refresh: main first, then levels, mutes and names.
+fn read_order(path: &str) -> u8 {
+    let key = ["/fader", "/mute", "/on", "/name"].iter().any(|s| path.ends_with(s));
+    match (path.starts_with("main/"), key) {
+        (_, false) => 2,
+        (true, true) => 0,
+        (false, true) => 1,
+    }
+}
+
 async fn send(sock: &UdpSocket, msg: OscMessage) {
     if let Ok(buf) = rosc::encoder::encode(&OscPacket::Message(msg)) {
         let _ = sock.send(&buf).await;
@@ -373,7 +386,8 @@ async fn send_loop(sock: Arc<UdpSocket>, shared: Arc<Shared>, mut rx: mpsc::Unbo
             // Pace by deadline so sub-millisecond gaps still reach the configured rate.
             let now = Instant::now();
             next_send = next_send.max(now - gap) + gap;
-            if next_send > now {
+            // Timers tick in milliseconds, so at high rates send a few ahead, then wait.
+            if next_send > now + Duration::from_millis(2) {
                 tokio::time::sleep_until(next_send).await;
             }
         }

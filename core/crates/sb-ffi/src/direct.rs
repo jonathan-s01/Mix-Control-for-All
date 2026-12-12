@@ -86,7 +86,8 @@ async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore),
     let cfg = DeviceConfig {
         device_id: DIRECT_DEVICE.into(),
         address,
-        max_messages_per_second: None,
+        // The demo console runs inside the app, so it needs no pacing for the network.
+        max_messages_per_second: mock.as_ref().map(|_| 5000),
     };
     engine
         .add_device(name, Box::new(X32Driver::default()), cfg)
