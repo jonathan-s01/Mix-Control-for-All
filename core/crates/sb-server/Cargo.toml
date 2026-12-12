@@ -20,6 +20,7 @@ sb-announce.workspace = true
 sb-sync.workspace = true
 sb-config.workspace = true
 sb-panel.workspace = true
+sb-surface.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,6 +32,12 @@ getrandom.workspace = true
 sha2 = "0.11"
 mdns-sd.workspace = true
 hostname = "0.4"
+midir = { version = "0.11", optional = true }
+
+[features]
+# MIDI surfaces through the system's ports. On Linux this needs the ALSA headers
+# (libasound2-dev).
+midi = ["dep:midir"]
 
 [dev-dependencies]
 tempfile = "3"

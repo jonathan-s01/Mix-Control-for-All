@@ -5,12 +5,15 @@
 
 pub mod clients;
 pub mod editor;
+#[cfg(feature = "midi")]
+pub mod midi_port;
+pub mod surfaces;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sb_announce::{Announcement, Category, Priority};
+use sb_announce::{Announcement, Category, Priority, Target};
 use sb_driver_api::{Health, Source};
 use sb_engine::{Engine, EngineError, EngineEvent, Outcome};
 use sb_model::{FormatOptions, ParamId, StepSize, speak_value};
@@ -204,6 +207,7 @@ impl Server {
         tracing::info!("{device_name} connected as {role:?}");
         ClientSession {
             server: self.clone(),
+            client_id: client_id.clone(),
             conn,
             role,
             scope: None,
@@ -311,6 +315,8 @@ fn error_code(e: &EngineError) -> &'static str {
 
 struct ClientSession {
     server: Arc<Server>,
+    /// The client's ID, for announcements aimed at one device.
+    client_id: String,
     conn: Connection,
     role: Role,
     /// Device IDs this client subscribed to. `None` before subscribe; empty set means all.
@@ -476,7 +482,14 @@ impl ClientSession {
                 }
             }
             EngineEvent::Announce(a) => {
-                if self.scope.is_some() {
+                // Surfaces speak through their announcer only (spec 10.4). Users are not yet
+                // tied to clients, so a user target reaches everyone.
+                let mine = match &a.target {
+                    Target::All | Target::User(_) => true,
+                    Target::Client(c) => *c == self.client_id,
+                    Target::ServerAudio => false,
+                };
+                if mine && self.scope.is_some() {
                     self.send(Message::Announce {
                         announcement: WireAnnouncement::from(&a),
                     });

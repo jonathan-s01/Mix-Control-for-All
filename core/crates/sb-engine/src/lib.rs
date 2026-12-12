@@ -151,6 +151,11 @@ impl Engine {
         }
     }
 
+    /// Sends an announcement to every listener; each decides from its target whether to speak.
+    pub fn announce(&self, a: Announcement) {
+        let _ = self.events.send(EngineEvent::Announce(a));
+    }
+
     /// Listens for events. Slow listeners miss old events rather than block the engine.
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
         self.events.subscribe()

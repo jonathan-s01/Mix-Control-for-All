@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "x32-main",
+      "driver": "x32",
+      "name": "Main X32",
+      "host": "192.168.1.50",
+      "port": 10023
+    }
+  ],
+  "announcements": {
+    "verbosity": "medium",
+    "moving_interval_ms": 300,
+    "settle_ms": 250,
+    "short_form": false
+  },
+  "safety": {
+    "confirm_window_ms": 3000,
+    "overrides": {
+      "x32-main:main/st/mute": "confirm"
+    }
+  },
+  "surfaces": [
+    {
+      "id": "nano",
+      "name": "Platform Nano",
+      "profile": {
+        "type": "mackie_control",
+        "strips": 1,
+        "touch": true
+      },
+      "port": "Platform Nano",
+      "device": "x32-main",
+      "announcer": {
+        "client": "jonathans-ipad"
+      },
+      "preview_modifier": "shift"
+    },
+    {
+      "id": "pads",
+      "name": "Pad controller",
+      "profile": {
+        "type": "generic",
+        "controls": [
+          {
+            "id": "knob1",
+            "kind": "knob",
+            "msg": {
+              "type": "cc",
+              "ch": 1,
+              "cc": 70
+            }
+          },
+          {
+            "id": "knob2",
+            "kind": "knob",
+            "msg": {
+              "type": "cc",
+              "ch": 1,
+              "cc": 71
+            }
+          },
+          {
+            "id": "pad1",
+            "kind": "button",
+            "position": "Top left pad",
+            "msg": {
+              "type": "note",
+              "ch": 10,
+              "note": 36
+            }
+          },
+          {
+            "id": "pad4",
+            "kind": "button",
+            "position": "Top right pad",
+            "msg": {
+              "type": "note",
+              "ch": 10,
+              "note": 39
+            }
+          }
+        ]
+      },
+      "device": "x32-main",
+      "announcer": "all",
+      "bank": {
+        "count": 8
+      },
+      "layers": [
+        {
+          "id": "base",
+          "name": "Pads",
+          "bindings": [
+            {
+              "control": "knob*",
+              "action": "param",
+              "target": "bus/${nn}/fader"
+            },
+            {
+              "control": "pad1",
+              "action": "param",
+              "target": "ch/01/mute"
+            },
+            {
+              "control": "pad4",
+              "action": "where_am_i"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

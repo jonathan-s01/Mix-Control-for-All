@@ -20,12 +20,14 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 14. mDNS advertising and discovery on a Raspberry Pi and on iPadOS (tested only on one Linux machine so far).
 15. Server performance on a Raspberry Pi: the 100 ms change delivery was measured on one computer over loopback.
 16. Meters (spec 7.4): the driver requests /meters with the string /meters/1, renews every 9 seconds, and reads a blob of a little-endian int32 count followed by little-endian floats, linear with 1.0 = 0 dBFS. It assumes 73 floats in this order: 32 channels, 8 aux ins, 8 FX returns, 16 buses, 6 matrices, main left, main right, main mono. Clipping is taken as -0.5 dBFS or above. Check all of this on a real console; the fake console uses the same assumptions, so the tests cannot catch a mistake here. See sb-driver-x32/src/map.rs (meter_layout).
+17. Mackie Control messages (spec 10.6), all taken from the commonly published Mackie Control Universal layout and not yet checked on any device: faders as pitch bend on channels 1 to 8 (master on 9), full scale 0 to 16383; fader touch as notes 104 to 111 (master 112); V-pots as controllers 16 to 23, bit 6 for direction; V-pot rings as controllers 48 to 55, single-dot values 1 to 11; strip buttons as notes 0 to 7 (record), 8 to 15 (solo), 16 to 23 (mute), 24 to 31 (select), 32 to 39 (V-pot press); bank 46 and 47, channel 48 and 49, flip 50, global view 51, shift 70; jog as controller 60; LEDs as note-on with velocity 127 or 0; LCD text as sysex F0 00 00 66 14 12, offset, ASCII, F7, seven characters per strip. Check each on the iCON Platform Nano with a MIDI monitor, in its Mackie Control mode, especially which buttons it has, whether its one fader is strip 1, and how its LCD maps. See sb-surface/src/profile.rs.
+18. midir on Linux (ALSA), macOS (CoreMIDI) and Windows: port names, and that unplugging a surface ends the connection so it is found again when plugged back in. Tested only in CI builds, never with a device.
 
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).
 - Maillot's X32 emulator availability (spec 7.5).
-- uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs, Mackie Control messages for the iCON Platform Nano, Companion APIs.
+- uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs, Companion APIs.
 
 ## Confirmed
 

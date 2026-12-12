@@ -47,6 +47,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List MIDI ports, to find the name to put in a surface's "port".
+    MidiPorts,
     /// Manage paired clients.
     Clients {
         #[command(subcommand)]
@@ -128,6 +130,50 @@ fn clients_command(store: &mut ClientStore, action: ClientsAction) -> anyhow::Re
     Ok(())
 }
 
+/// Starts every surface in the config on the system's MIDI ports.
+fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
+    let Ok(json) = serde_json::to_value(config) else { return };
+    let (surfaces, errors) = sb_server::surfaces::from_config(&json);
+    for e in errors {
+        println!("{e}");
+    }
+    if surfaces.is_empty() {
+        return;
+    }
+    #[cfg(feature = "midi")]
+    {
+        let backend: Arc<dyn sb_server::surfaces::MidiBackend> = Arc::new(sb_server::midi_port::Midir);
+        for s in surfaces {
+            println!("Looking for surface {} on MIDI.", s.name);
+            tokio::spawn(sb_server::surfaces::keep_running(server.clone(), s, backend.clone()));
+        }
+    }
+    #[cfg(not(feature = "midi"))]
+    {
+        let _ = server;
+        println!(
+            "The config has {} surface(s), but this server was built without MIDI. Build it with --features midi.",
+            surfaces.len()
+        );
+    }
+}
+
+fn list_midi_ports() {
+    #[cfg(feature = "midi")]
+    {
+        use sb_server::surfaces::MidiBackend;
+        let ports = sb_server::midi_port::Midir.ports();
+        if ports.is_empty() {
+            println!("No MIDI ports found.");
+        }
+        for p in ports {
+            println!("{p}");
+        }
+    }
+    #[cfg(not(feature = "midi"))]
+    println!("This server was built without MIDI. Build it with --features midi.");
+}
+
 /// Spaces the digits so screen readers read them one at a time.
 fn spaced(code: &str) -> String {
     code.chars().map(String::from).collect::<Vec<_>>().join(" ")
@@ -141,6 +187,10 @@ async fn main() -> anyhow::Result<()> {
         .without_time()
         .init();
     let args = Args::parse();
+    if let Some(Command::MidiPorts) = args.command {
+        list_midi_ports();
+        return Ok(());
+    }
     let mut store = ClientStore::open(&args.data_dir.join("clients.json"))
         .with_context(|| format!("Could not open {}", args.data_dir.display()))?;
     if let Some(Command::Clients { action }) = args.command {
@@ -251,6 +301,7 @@ async fn main() -> anyhow::Result<()> {
         println!("Warning: using a fixed pairing code for testing. Do not use this on a shared network.");
         server.set_fixed_pairing_code(Some(code.clone()));
     }
+    start_surfaces(&server, &config);
     let listener = sb_sync::transport::listen(&args.listen).await?;
     let port = listener.local_addr()?.port();
     println!("{name} is listening on port {port}.");

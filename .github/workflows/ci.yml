@@ -29,12 +29,15 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers for MIDI
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets --all-features
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --all-features
 
   licenses:
     name: Dependency licenses and advisories

@@ -155,3 +155,15 @@ Reason: spec 12. A lock that a power cut clears would not protect a service.
 
 ## 2026-12-12: Learn mode reports the next change from the device itself
 learn on makes the server send learned with the next parameter that changes at the console, then turns off. Changes from other apps do not count.
+
+## 2026-12-12: Surfaces are a pure runtime plus a thin MIDI layer
+sb-surface holds the MIDI parser, the profiles and a runtime that takes inputs and parameter changes and returns effects (set, trigger, say, feedback). The server opens ports with midir behind the midi cargo feature, because Linux builds need the ALSA headers. Apps will open ports through the platform (CoreMIDI) and feed the same runtime.
+Reason: spec 10 and 4.4. Pure logic can be tested without hardware, and the same code runs on the server and in apps.
+
+## 2026-12-12: Layers and bindings live inside each surface for now
+Each surface in the config has its own layers. A binding names a control, or every numbered control with a trailing *, so fader* binds all faders; ${n} and ${nn} in a target are the strip's channel after banking. The number at the end of a control ID is its strip. With no layers, Mackie Control gets Channels (faders, mutes, solos, pans, select speaks the strip, record and global view speak where-am-I, bank and channel buttons) and a latching Buses layer on Flip. The top-level layers and bindings arrays stay reserved.
+Reason: spec 10.5. One block per surface is easier to read and edit in a list than cross-references.
+
+## 2026-12-12: Surface behaviour details
+A strip whose target does not exist (bus 17 on a 16-bus layer) is silent rather than falling through, so the same fader never jumps between kinds of thing. Encoders speak their new value, since they have no touch. Buttons on confirm-mode parameters need a second press within 3 seconds, counted on the surface. Previews and layer changes interrupt the surface's previous preview and coalesce by surface. Announcements now carry a target, and the server sends surface speech only to the announcer client; a user target reaches every client until users are tied to clients. Surfaces with no touch sensing say so when they connect.
+Reason: spec 10.3 to 10.5 and 12.

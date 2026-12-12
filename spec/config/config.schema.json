@@ -29,18 +29,21 @@
     },
     "surfaces": {
       "type": "array",
+      "description": "Physical control surfaces (spec 10). Layers and bindings live inside each surface.",
       "items": {
-        "type": "object"
+        "$ref": "#/$defs/surface"
       }
     },
     "layers": {
       "type": "array",
+      "description": "Reserved: shared layers and bindings across surfaces. Today each surface holds its own.",
       "items": {
         "type": "object"
       }
     },
     "bindings": {
       "type": "array",
+      "description": "Reserved: shared layers and bindings across surfaces. Today each surface holds its own.",
       "items": {
         "type": "object"
       }
@@ -325,6 +328,335 @@
           }
         }
       }
+    },
+    "surface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "device"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Spoken name, for example Platform Nano."
+        },
+        "profile": {
+          "$ref": "#/$defs/surface_profile"
+        },
+        "port": {
+          "type": "string",
+          "description": "Part of the MIDI port name, matched without regard to case. Defaults to the name. List ports with: sb-server midi-ports."
+        },
+        "device": {
+          "type": "string",
+          "description": "The device the surface controls."
+        },
+        "announcer": {
+          "description": "Who hears previews and layer changes (spec 10.4).",
+          "oneOf": [
+            {
+              "enum": [
+                "all",
+                "server"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "client"
+              ],
+              "properties": {
+                "client": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "user"
+              ],
+              "properties": {
+                "user": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "bank": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Channels to bank across. Default 32."
+            },
+            "noun": {
+              "type": "string",
+              "description": "Spoken word for one channel. Default channel."
+            }
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface_layer"
+          },
+          "description": "Lowest first. Empty or missing means the profile's defaults."
+        },
+        "preview_modifier": {
+          "type": "string",
+          "description": "Hold this button and press another to hear it without acting."
+        }
+      }
+    },
+    "surface_profile": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "mackie_control"
+            },
+            "strips": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "touch": {
+              "type": "boolean"
+            },
+            "master": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "controls"
+          ],
+          "properties": {
+            "type": {
+              "const": "generic"
+            },
+            "controls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/surface_control"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "surface_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "msg"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A number at the end is the strip: fader3 shows the third channel of the bank."
+        },
+        "kind": {
+          "enum": [
+            "fader",
+            "knob",
+            "encoder",
+            "button",
+            "jog"
+          ]
+        },
+        "position": {
+          "type": "string",
+          "description": "Spoken position, for example Fader 1, left section."
+        },
+        "msg": {
+          "type": "object",
+          "required": [
+            "type",
+            "ch"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "cc",
+                "cc14",
+                "note",
+                "pitch_bend",
+                "nrpn",
+                "program"
+              ]
+            },
+            "ch": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "description": "MIDI channel, 1 to 16."
+            },
+            "cc": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "note": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "param": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16383
+            }
+          }
+        },
+        "relative": {
+          "enum": [
+            "sign_magnitude",
+            "twos_complement",
+            "offset64"
+          ]
+        },
+        "touch_note": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ch",
+            "note"
+          ],
+          "properties": {
+            "ch": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "description": "MIDI channel, 1 to 16."
+            },
+            "note": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            }
+          }
+        }
+      }
+    },
+    "surface_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Spoken, for example Aux sends."
+        },
+        "mode": {
+          "enum": [
+            "base",
+            "momentary",
+            "latching"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "description": "For momentary and latching layers: the button that switches it."
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface_binding"
+          }
+        }
+      }
+    },
+    "surface_binding": {
+      "type": "object",
+      "required": [
+        "control",
+        "action"
+      ],
+      "properties": {
+        "control": {
+          "type": "string",
+          "description": "A control ID, or a prefix ending in * for every numbered control, like fader*."
+        },
+        "action": {
+          "enum": [
+            "param",
+            "speak",
+            "bank",
+            "where_am_i"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "description": "For param and speak: a path, where ${n} is the strip's channel and ${nn} the same with two digits."
+        },
+        "by": {
+          "type": "integer",
+          "description": "For bank: channels to move."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "param",
+                  "speak"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "target"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "bank"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "by"
+            ]
+          }
+        }
+      ]
     }
   }
 }
