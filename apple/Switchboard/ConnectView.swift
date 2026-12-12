@@ -62,10 +62,13 @@ struct ConnectView: View {
                     }
                     .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("connect")
-                    // A row, not a footer: footers did not scale fully with Dynamic Type.
-                    SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
                 } header: {
                     SectionHeader("Address")
+                }
+                // Its own section: as a footer, or in the section with the address field, the
+                // Dynamic Type audit said the note could not change size.
+                Section {
+                    SectionNote("The address of the computer or Raspberry Pi running the Switchboard server.")
                 }
 
                 if busy || model.error != nil {
