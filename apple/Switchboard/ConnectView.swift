@@ -61,7 +61,7 @@ struct ConnectView: View {
                     Button("Connect") {
                         Task { await model.connect(address: address) }
                     }
-                    .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(busy)
                     .accessibilityIdentifier("connect")
                 } header: {
                     SectionHeader("Address")
@@ -86,7 +86,9 @@ struct ConnectView: View {
                     Button("Connect to console") {
                         Task { await model.connectDirect(address: console, demo: false) }
                     }
-                    .disabled(busy || console.trimmingCharacters(in: .whitespaces).isEmpty)
+                    // Not dimmed when empty: a dimmed button says nothing, and fails the contrast
+                    // audit. Selecting it with no address explains what is missing.
+                    .disabled(busy)
                     .accessibilityIdentifier("connectConsole")
                     Button("Try the demo console") {
                         Task { await model.connectDirect(address: "", demo: true) }
@@ -148,7 +150,7 @@ struct PairingView: View {
                         .onSubmit(send)
                         .accessibilityIdentifier("pairingCode")
                     Button("Pair", action: send)
-                        .disabled(sending || code.filter(\.isNumber).count != 6)
+                        .disabled(sending)
                         .accessibilityIdentifier("pair")
                     if let e = model.error {
                         Label(e, systemImage: "exclamationmark.triangle")
@@ -165,7 +167,11 @@ struct PairingView: View {
     }
 
     private func send() {
-        guard code.filter(\.isNumber).count == 6 else { return }
+        guard code.filter(\.isNumber).count == 6 else {
+            model.error = "Enter all 6 digits of the code."
+            model.announcer.say(model.error ?? "", priority: .high)
+            return
+        }
         sending = true
         Task {
             await model.pair(code: code)

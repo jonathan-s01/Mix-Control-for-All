@@ -1110,7 +1110,6 @@ dependencies = [
  "sb-driver-mock",
  "sb-model",
  "tokio",
- "tracing",
 ]
 
 [[package]]

@@ -47,7 +47,7 @@ struct EntrySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Set", action: apply).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Set", action: apply)
                 }
             }
             .onAppear { focused = true }

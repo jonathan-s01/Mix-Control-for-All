@@ -16,7 +16,6 @@ sb-driver-api.workspace = true
 async-trait.workspace = true
 rosc.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 sb-driver-mock.workspace = true
