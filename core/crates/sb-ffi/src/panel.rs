@@ -108,7 +108,7 @@ pub fn number_label(group: &str) -> String {
     }
 }
 
-fn strip_for(tree: &ParamTree, group: &str) -> Option<Strip> {
+pub(crate) fn strip_for(tree: &ParamTree, group: &str) -> Option<Strip> {
     let g = tree.group(group)?;
     let role = |r: Role| g.roles.get(&r).cloned();
     Some(Strip {

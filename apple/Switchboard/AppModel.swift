@@ -352,6 +352,63 @@ final class AppModel {
 
     func onLearned(path: String, name: String) {
         learned = (path, name)
+        if let target = learnTarget, let deviceId {
+            learnTarget = nil
+            tryEdit { try $0.addControl(panel: target.panel, section: target.section, device: deviceId, path: path) }
+        }
+    }
+
+    // MARK: Custom panels (M5)
+
+    /// Where a learned parameter goes: a panel and section, while learning.
+    var learnTarget: (panel: String, section: String)?
+    /// Test mode: actions say what they would do instead (spec 9.2).
+    var testMode = false {
+        didSet { client?.setTestMode(on: testMode) }
+    }
+
+    var customPanels: [CustomPanel] {
+        _ = panelsRevision
+        return client?.customPanels() ?? []
+    }
+
+    func controlValue(_ c: CustomControl) -> String {
+        _ = revision
+        return client?.controlValue(control: c) ?? ""
+    }
+
+    func controlAdjust(_ c: CustomControl, steps: Int32, coarse: Bool = false) {
+        guard let client else { return }
+        do {
+            try client.controlAdjust(control: c, steps: steps, coarse: coarse)
+            revision += 1
+        } catch {
+            announcer.say(Self.message(error), priority: .high)
+        }
+    }
+
+    func controlActivate(_ c: CustomControl) {
+        perform(key: "control \(c.id)") { client, _ in try await client.controlActivate(control: c) }
+    }
+
+    /// Runs an edit; the server speaks the result.
+    func tryEdit(_ f: (SwitchboardClient) throws -> Void) {
+        guard let client else { return }
+        do {
+            try f(client)
+        } catch {
+            announcer.say(Self.message(error), priority: .high)
+        }
+    }
+
+    func startLearn(panel: String, section: String) {
+        learnTarget = (panel, section)
+        tryEdit { try $0.learn(on: true) }
+    }
+
+    func stopLearn() {
+        learnTarget = nil
+        tryEdit { try $0.learn(on: false) }
     }
 
     func onDisconnected() {

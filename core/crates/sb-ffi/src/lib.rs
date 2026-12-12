@@ -329,6 +329,8 @@ pub struct SwitchboardClient {
     meter_watch: MeterWatch,
     /// In direct mode, the built-in engine and server.
     local: Mutex<Option<direct::LocalCore>>,
+    /// Test mode: actions say what they would do instead of doing it.
+    test_mode: std::sync::atomic::AtomicBool,
 }
 
 type MeterWatch = Arc<Mutex<Option<(String, Instant, Instant)>>>;
@@ -343,6 +345,8 @@ impl SwitchboardClient {
 
     pub(crate) fn build(r: Ready) -> Self {
         let inner = Arc::new(r.client);
+        // Fetch custom panels once; later changes arrive as events.
+        let _ = inner.send(sb_sync::Message::ConfigGet);
         let sink: Arc<Mutex<Option<Arc<dyn EventListener>>>> = Arc::default();
         // Adjustments are sent one at a time, in order, so fast swipes never arrive reversed.
         let (adjust_tx, mut adjust_rx) = tokio::sync::mpsc::unbounded_channel::<(String, serde_json::Value)>();
@@ -369,6 +373,7 @@ impl SwitchboardClient {
             listener: Mutex::new(None),
             meter_watch: Arc::default(),
             local: Mutex::new(None),
+            test_mode: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -427,6 +432,21 @@ impl SwitchboardClient {
         pending: Pending,
         token: Option<String>,
     ) -> Result<ActionResult, SwitchboardError> {
+        if self.test_mode.load(std::sync::atomic::Ordering::Relaxed) {
+            let def = self.def(device, path)?;
+            let spoken = match &pending {
+                Pending::Set(j) => match value_from_json(&def, j) {
+                    Ok(v) => format!(
+                        "Test mode. Would set {} to {}.",
+                        def.name,
+                        speak_value(&def, &v, self.fmt())
+                    ),
+                    Err(e) => e,
+                },
+                Pending::Trigger => format!("Test mode. Would run {}.", def.name),
+            };
+            return Ok(ActionResult::Done { spoken });
+        }
         let c = self.inner.clone();
         let param = format!("{device}:{path}");
         let p = pending.clone();
@@ -735,7 +755,9 @@ impl Drop for SwitchboardClient {
     }
 }
 
+mod custom;
 mod direct;
+pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
 pub use direct::{DirectOptions, connect_direct};
 
 #[cfg(test)]

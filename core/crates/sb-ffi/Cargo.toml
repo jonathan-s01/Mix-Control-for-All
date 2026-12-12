@@ -37,5 +37,6 @@ sb-driver-mock.workspace = true
 sb-driver-x32.workspace = true
 sb-engine.workspace = true
 sb-server.workspace = true
+sb-panel.workspace = true
 
 [dev-dependencies]

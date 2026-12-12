@@ -346,3 +346,75 @@ fn direct_mode_reports_a_missing_console() {
     };
     assert!(text.starts_with("Could not connect to the console."), "{text}");
 }
+
+#[track_caller]
+fn wait_until(mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn custom_panels_from_a_template_with_limits_and_test_mode() {
+    let c = block(connect_direct(DirectOptions {
+        console_address: String::new(),
+        demo: true,
+        device_name: "Test iPad".into(),
+        screen_reader_active: true,
+    }))
+    .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    c.set_listener(Box::new(Collect(seen.clone())));
+    wait_until(|| {
+        c.pages("x32-main".into())
+            .first()
+            .is_some_and(|p| p.strips[0].name == "Vocal 1")
+    });
+    assert_eq!(c.templates().len(), 3);
+    assert_eq!(c.groups("x32-main".into(), "bus".into()).len(), 16);
+    c.add_from_template("x32-main".into(), "meeting-room".into(), None)
+        .unwrap();
+    wait_until(|| !c.custom_panels().is_empty());
+    assert!(seen.lock().unwrap().iter().any(|t| t == "Added panel Meeting room."));
+    let p = &c.custom_panels()[0];
+    assert_eq!(p.name, "Meeting room");
+    let room = p.pages[0].sections[0].controls[0].clone();
+    assert_eq!(room.title, "Room volume");
+    assert_eq!(room.max, Some(0.0));
+    // Main starts at 0 dB, the limit: stepping up stays at 0.
+    wait_until(|| c.control_value(room.clone()) == "0 dB");
+    c.control_adjust(room.clone(), 1, true).unwrap();
+    assert_eq!(c.control_value(room.clone()), "0 dB");
+    c.control_adjust(room.clone(), -1, true).unwrap();
+    assert_eq!(c.control_value(room.clone()), "minus 3 dB");
+    let mute = p.pages[0].sections[0].controls[1].clone();
+    assert_eq!(mute.kind, "toggle");
+    assert_eq!(c.control_value(mute.clone()), "unmuted");
+    // Main mute is dangerous: it asks first.
+    let r = block(c.control_activate(mute.clone())).unwrap();
+    assert!(matches!(r, ActionResult::NeedsConfirmation { .. }), "{r:?}");
+    c.set_test_mode(true);
+    let r = block(c.set_text("x32-main".into(), "ch/01/fader".into(), "-6".into())).unwrap();
+    assert_eq!(
+        r,
+        ActionResult::Done {
+            spoken: "Test mode. Would set Vocal 1 fader to minus 6 dB.".into()
+        }
+    );
+    c.set_test_mode(false);
+    // Edits: rename, undo.
+    let ch = p.pages[0].sections[1].controls[0].clone();
+    c.rename_control(p.id.clone(), ch.id.clone(), "Pulpit".into()).unwrap();
+    wait_until(|| c.custom_panels()[0].pages[0].sections[1].controls[0].title == "Pulpit");
+    c.undo_edit().unwrap();
+    wait_until(|| c.custom_panels()[0].pages[0].sections[1].controls[0].title == "Vocal 1");
+    c.copy_auto_panel("x32-main".into(), "Desk".into()).unwrap();
+    wait_until(|| c.custom_panels().len() == 2);
+    let desk = &c.custom_panels()[1];
+    let strip = desk.pages[0].sections[0].controls[0].clone();
+    assert_eq!(strip.kind, "strip");
+    assert_eq!(strip.strip.as_ref().unwrap().name, "Vocal 1");
+    assert_eq!(c.control_value(strip), "0 dB");
+}

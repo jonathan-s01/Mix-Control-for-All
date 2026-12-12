@@ -97,4 +97,24 @@ final class SwitchboardUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         try app.performAccessibilityAudit()
     }
+
+    /// M5: make a panel from a template in direct mode, open it, and audit it.
+    func testCustomPanelFromTemplate() throws {
+        let app = launch(layout: "compact")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let manage = app.buttons["Manage panels"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 15))
+        manage.tap()
+        let template = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Meeting room'")).firstMatch
+        XCTAssertTrue(template.waitForExistence(timeout: 5))
+        template.tap()
+        let panel = app.buttons["Meeting room"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), "The new panel did not appear in the sidebar.")
+        panel.tap()
+        let room = app.descendants(matching: .any)["Room volume"].firstMatch
+        XCTAssertTrue(room.waitForExistence(timeout: 5))
+        try app.performAccessibilityAudit()
+    }
 }

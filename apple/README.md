@@ -48,3 +48,9 @@ cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810
 Then run: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' test
 
 The fixed code is for testing only. Never use it on a shared network.
+
+## Custom panels
+
+Under Custom panels in the sidebar, Manage panels makes a panel from a template (monitor mix, front of house, meeting room) or copies the automatic pages. On a panel, an admin device has Edit: each control then has the actions Move up, Move down, Rename and Remove, and each section has "Add a control", where you can pick a strip or move a control on the console to learn it. Undo and Redo are in the toolbar, also Command-Z and Shift-Command-Z.
+
+Lock controls locks every device on the server with a PIN, except the panel you choose. Settings has Test mode, where actions say what they would do without doing it.

@@ -1137,6 +1137,7 @@ dependencies = [
  "sb-driver-x32",
  "sb-engine",
  "sb-model",
+ "sb-panel",
  "sb-server",
  "sb-sync",
  "serde_json",

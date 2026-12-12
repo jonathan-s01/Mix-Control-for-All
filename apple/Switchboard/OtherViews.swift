@@ -140,6 +140,12 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Test mode: say what actions would do, without doing them", isOn: $model.testMode)
+            } header: {
+                SectionHeader("Programming")
+            }
+
+            Section {
                 Toggle("Keep the screen on while connected", isOn: $keepAwake)
                     .onChange(of: keepAwake) { _, new in
                         Settings.keepAwake = new

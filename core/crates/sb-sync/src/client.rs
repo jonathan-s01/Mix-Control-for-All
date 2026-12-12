@@ -134,6 +134,7 @@ struct State {
     trees: BTreeMap<String, Arc<ParamTree>>,
     values: HashMap<String, Json>,
     meters: HashMap<String, MeterHistory>,
+    config: Option<(Json, u64)>,
 }
 
 /// Milliseconds since the first call, on a steady clock.
@@ -273,6 +274,11 @@ impl SyncClient {
     /// reply, or a later change, replaces it.
     pub fn set_local(&self, param: &str, value: Json) {
         self.state.lock().unwrap().values.insert(param.to_string(), value);
+    }
+
+    /// The last config received with its revision, if any. Send `config_get` to refresh.
+    pub fn config(&self) -> Option<(Json, u64)> {
+        self.state.lock().unwrap().config.clone()
     }
 
     /// Sends any client message, for requests without a direct reply (config, lock, learn).
@@ -482,6 +488,7 @@ async fn background(
                 }
             }
             Message::Config { config, rev } => {
+                state.lock().unwrap().config = Some((config.clone(), *rev));
                 let _ = events.send(ClientEvent::Config {
                     config: config.clone(),
                     rev: *rev,

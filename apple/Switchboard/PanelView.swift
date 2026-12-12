@@ -6,6 +6,8 @@ import UIKit
 /// Where the sidebar leads.
 enum Destination: Hashable {
     case page(String)
+    case custom(String)
+    case managePanels
     case scenes
     case settings
 }
@@ -14,6 +16,7 @@ enum Destination: Hashable {
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @State private var selection: Destination?
+    @State private var lockSheet = false
 
     var body: some View {
         NavigationSplitView {
@@ -30,6 +33,25 @@ struct PanelView: View {
                     }
                 }
                 Section {
+                    SidebarHeading("Custom panels").sidebarRow(selected: false)
+                    ForEach(model.customPanels) { p in
+                        NavigationLink(value: Destination.custom(p.id)) {
+                            Text(p.name)
+                        }
+                        .sidebarRow(selected: selection == .custom(p.id))
+                    }
+                    NavigationLink(value: Destination.managePanels) {
+                        Label("Manage panels", systemImage: "square.and.pencil")
+                    }
+                    .sidebarRow(selected: selection == .managePanels)
+                }
+                Section {
+                    Button {
+                        lockSheet = true
+                    } label: {
+                        Label(model.locked ? "Locked. Unlock" : "Lock controls", systemImage: model.locked ? "lock.fill" : "lock.open")
+                    }
+                    .sidebarRow(selected: false)
                     NavigationLink(value: Destination.scenes) {
                         Label("Scenes", systemImage: "list.number")
                     }
@@ -74,6 +96,10 @@ struct PanelView: View {
                     } else {
                         ContentUnavailableView("This page is no longer available", systemImage: "questionmark")
                     }
+                case let .custom(id):
+                    CustomPanelView(panelId: id)
+                case .managePanels:
+                    PanelManagerView()
                 case .scenes:
                     ScenesView()
                 case .settings:
@@ -94,6 +120,10 @@ struct PanelView: View {
             UIApplication.shared.isIdleTimerDisabled = Settings.keepAwake
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .sheet(isPresented: $lockSheet) { LockSheet() }
+        .onChange(of: model.locked) { _, locked in
+            model.announcer.say(locked ? "The controls are locked." : "The controls are unlocked.", priority: .high)
+        }
     }
 }
 
