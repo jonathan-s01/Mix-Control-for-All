@@ -55,6 +55,7 @@ struct PanelView: View {
                     Button("Disconnect", role: .destructive) { model.disconnect() }
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Switchboard")
         } detail: {
             NavigationStack {
@@ -294,7 +295,9 @@ struct FaderControl: View {
                 .accessibilityIdentifier("down \(testId)")
             VStack(spacing: 2) {
                 LevelBar(position: position).frame(minWidth: 80, maxWidth: 200).frame(height: 10)
-                Text(model.valueText(path)).font(.callout.monospacedDigit())
+                Text(model.valueText(path))
+                    .font(.body.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .label))
             }
             .contentShape(Rectangle())
             .onTapGesture { entry = EntryTarget(path: path) }
@@ -330,7 +333,8 @@ struct KnobControl: View {
             HStack(spacing: 6) {
                 Text(name)
                 Text(model.valueText(path))
-                    .font(.callout.monospacedDigit())
+                    .font(.body.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .label))
                     .frame(minWidth: 80)
             }
             .contentShape(Rectangle())
@@ -380,10 +384,17 @@ struct ToggleButton: View {
             model.toggle(path)
         } label: {
             Text(title)
+                .font(.body.weight(.semibold))
                 .frame(minWidth: 44, minHeight: 44)
+                .padding(.horizontal, 10)
+                .foregroundStyle(on ? Palette.onText(solo: title == "Solo") : Color(uiColor: .label))
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(on ? Palette.onFill(solo: title == "Solo") : Color(uiColor: .tertiarySystemFill))
+                )
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(uiColor: .label), lineWidth: on ? 0 : 1))
         }
-        .buttonStyle(.bordered)
-        .tint(on ? (title == "Solo" ? .yellow : .red) : .gray)
+        .buttonStyle(.plain)
         .accessibilityValue(on ? onText : offText)
     }
 }

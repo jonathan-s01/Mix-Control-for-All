@@ -10,6 +10,7 @@ struct SwitchboardApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .tint(Palette.accent)
         }
     }
 }
