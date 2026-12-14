@@ -29,6 +29,7 @@ sb-driver-ha = { path = "core/crates/sb-driver-ha" }
 sb-driver-companion = { path = "core/crates/sb-driver-companion" }
 tokio-tungstenite = "0.30"
 httparse = "1.10"
+data-encoding = "2.11"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 mdns-sd = "0.22"
 getrandom = "0.4"

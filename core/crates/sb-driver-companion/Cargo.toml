@@ -18,3 +18,4 @@ async-trait.workspace = true
 tokio.workspace = true
 serde.workspace = true
 httparse.workspace = true
+data-encoding.workspace = true

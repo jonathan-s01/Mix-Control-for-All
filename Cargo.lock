@@ -1621,6 +1621,7 @@ name = "sb-driver-companion"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "data-encoding",
  "httparse",
  "sb-driver-api",
  "sb-model",

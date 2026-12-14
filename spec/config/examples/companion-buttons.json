@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "companion",
+      "driver": "companion_buttons",
+      "name": "Companion",
+      "host": "127.0.0.1",
+      "pages": [1, 2],
+      "buttons": [
+        {
+          "id": "start-stream",
+          "name": "Start stream",
+          "page": 1,
+          "row": 0,
+          "column": 0,
+          "confirm": true
+        }
+      ]
+    }
+  ]
+}

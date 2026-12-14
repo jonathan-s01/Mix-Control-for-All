@@ -6,8 +6,12 @@
 //! That API cannot list buttons or push changes, so both are named in the options and
 //! variables are polled. A press is never retried: a button that fires twice is worse than
 //! one that reports an error.
+//!
+//! [`satellite`] is a second way in, which follows whole pages and reads out the labels and
+//! colours of their buttons. It needs a setting turned on in Companion.
 
 pub mod http;
+pub mod satellite;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
