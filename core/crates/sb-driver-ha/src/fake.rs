@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value as Json, json};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as Frame;
@@ -33,6 +34,20 @@ impl Drop for FakeHa {
 impl FakeHa {
     /// Starts on a free local port with these states, accepting only `token`.
     pub async fn start(token: &str, states: Vec<Json>) -> std::io::Result<Self> {
+        Self::start_with(token, states, |s| async { Some(s) }).await
+    }
+
+    /// Like `start`, but `wrap` first turns each connection into the stream to use, for example
+    /// an encrypted one. None drops the connection.
+    pub async fn start_with<S, F>(
+        token: &str,
+        states: Vec<Json>,
+        wrap: impl Fn(TcpStream) -> F + Send + Sync + 'static,
+    ) -> std::io::Result<Self>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        F: Future<Output = Option<S>> + Send + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let map: BTreeMap<String, Json> = states
@@ -46,7 +61,9 @@ impl FakeHa {
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let (s, e, c, token) = (s.clone(), e.clone(), c.clone(), token.clone());
+                let stream = wrap(stream);
                 tokio::spawn(async move {
+                    let Some(stream) = stream.await else { return };
                     if let Ok(ws) = accept_async(stream).await {
                         serve(ws, &token, s, e, c).await;
                     }
@@ -121,7 +138,7 @@ fn apply(states: &Mutex<BTreeMap<String, Json>>, events: &broadcast::Sender<Json
 }
 
 async fn serve(
-    mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    mut ws: tokio_tungstenite::WebSocketStream<impl AsyncRead + AsyncWrite + Unpin>,
     token: &str,
     states: Arc<Mutex<BTreeMap<String, Json>>>,
     events: broadcast::Sender<Json>,

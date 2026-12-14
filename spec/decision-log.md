@@ -191,3 +191,8 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: Home Assistant over wss
+A Home Assistant device may set tls, and cert_file for a home-made certificate. This replaces "plain ws only" in the earlier entry. It uses rustls through tokio-tungstenite, the WebSocket library already in use, with aws-lc-rs for the cryptography; rustls has marked its ring option as deprecated. The computer's own trusted certificates are used, rather than a bundled list, whose licence (CDLA-Permissive-2.0) is not on the allowed list. cargo deny passes. The cost is about 30 more packages and some C code to compile, in the server only: the iPad app does not include this driver.
+A certificate in cert_file is accepted if the server sends exactly that one, whatever name it has, and otherwise as an authority. The exact match is needed because certificates made with the usual openssl command are marked as authorities, which rustls refuses from a server. There is no way to turn checking off.
+Reason: spec M7 and 14.4. The token controls the whole house, so it must not cross a network in the open.

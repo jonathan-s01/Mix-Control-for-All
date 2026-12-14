@@ -16,7 +16,13 @@ sb-model.workspace = true
 sb-driver-api.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
-tokio-tungstenite.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
 futures-util.workspace = true
 serde_json.workspace = true
-tracing.workspace = true
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+tempfile = "3"
+tokio-rustls = { version = "0.26", default-features = false }

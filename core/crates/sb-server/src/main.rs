@@ -172,7 +172,15 @@ fn device_driver(
             if token.is_empty() {
                 return Err(format!("the token file {} is empty.", path.display()));
             }
-            let opts = sb_driver_ha::HaOptions::new(token);
+            let mut opts = sb_driver_ha::HaOptions::new(token);
+            if d.tls == Some(true) {
+                opts.tls = Some(sb_driver_ha::tls::Tls {
+                    host: host()?.to_string(),
+                    cert_file: d.cert_file.as_ref().map(|f| data_dir.join(f)),
+                });
+            } else if d.cert_file.is_some() {
+                return Err("it has a cert_file but tls is not on.".into());
+            }
             Ok((
                 Box::new(sb_driver_ha::HaDriver::new(opts)),
                 resolve(host()?, port(sb_driver_ha::DEFAULT_PORT))?,
