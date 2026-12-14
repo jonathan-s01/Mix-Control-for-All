@@ -238,6 +238,27 @@ fn device_driver(
                 resolve(host, port(sb_driver_companion::DEFAULT_PORT))?,
             ))
         }
+        "companion_buttons" => {
+            use sb_driver_companion::satellite::{self, SatelliteDriver, SatelliteOptions};
+            let default = SatelliteOptions::default();
+            let opts = SatelliteOptions {
+                pages: d.pages.clone().unwrap_or(default.pages),
+                rows: d.rows.unwrap_or(default.rows),
+                columns: d.columns.unwrap_or(default.columns),
+                buttons: match &d.buttons {
+                    Some(b) => {
+                        serde_json::from_value(b.clone()).map_err(|e| format!("its buttons are not valid: {e}"))?
+                    }
+                    None => default.buttons,
+                },
+            };
+            satellite::check(&opts)?;
+            let host = d.host.as_deref().unwrap_or("127.0.0.1");
+            Ok((
+                Box::new(SatelliteDriver::new(opts)),
+                resolve(host, port(satellite::DEFAULT_PORT))?,
+            ))
+        }
         other => Err(format!("the {other} driver is not available.")),
     }
 }
@@ -435,6 +456,9 @@ async fn main() -> anyhow::Result<()> {
             buttons: None,
             variables: None,
             poll_ms: None,
+            pages: None,
+            rows: None,
+            columns: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());

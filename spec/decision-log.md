@@ -234,3 +234,12 @@ Reason: spec 8.2 and 13.3.
 ## 2026-12-13: A number with no range is refused with "Enter a number."
 Before this, typing a wrong value for a number with no range named the largest number a computer can hold, which is 309 digits read aloud. Found while making the shared value cases.
 Reason: spec 8.3.
+## 2026-12-13: Companion's button labels and colours are read over its Satellite API
+A second driver, companion_buttons, follows whole Companion pages. Each button with text is a trigger named after its text, with a read-only state beside it: the background colour in words, and "pressed" while it is held. Colour is how Companion shows that something is on, live or wrong, so this is what a sighted operator sees at a glance.
+- It uses Satellite subscriptions, not a pretend button surface. A surface shows whichever page someone last turned to, so a press could land on a different button from the one that was read out. A subscription is tied to a page, row and column.
+- The cost is a setting: Button Subscriptions API, under Satellite in Companion's settings, which is off at first. Companion warns that it lets any Satellite client on the network press any button, without its PIN lock. Without it, the driver says what to turn on. It needs Companion 4.3 or later.
+- A button with no text is left out, since an empty place and one with only a picture look the same without fetching pictures. Giving it a name in the config shows it. The config can also ask for confirmation.
+- Two buttons on a page with the same text also get their row and column. A label that keeps changing, such as a clock, is read as the state and its button is named by its place, so that names stay put.
+- Changes are passed on about three times a second at most. A button that flashes slowly is still announced each time it changes. Saying "flashing red" once instead would be better, and is not done.
+- The companion driver stays as it is. It needs no setup and is the only one that reads variables.
+Reason: spec M8, and Companion's grid means nothing without sight of it.
