@@ -29,9 +29,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: ALSA headers for MIDI
+      - name: ALSA headers for MIDI and udev headers for Stream Decks
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

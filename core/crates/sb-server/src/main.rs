@@ -62,6 +62,9 @@ enum Command {
         #[arg(long)]
         probe: bool,
     },
+    /// List Stream Decks with their serial numbers, to find what to put in a surface's "port"
+    /// when there is more than one.
+    Decks,
     /// Manage paired clients.
     Clients {
         #[command(subcommand)]
@@ -235,22 +238,59 @@ fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
     if surfaces.is_empty() {
         return;
     }
-    #[cfg(feature = "midi")]
-    {
-        let backend: Arc<dyn sb_server::surfaces::MidiBackend> = Arc::new(sb_server::midi_port::Midir);
-        for s in surfaces {
-            println!("Looking for surface {} on MIDI.", s.name);
-            tokio::spawn(sb_server::surfaces::keep_running(server.clone(), s, backend.clone()));
+    for s in surfaces {
+        match s.profile {
+            sb_surface::ProfileConfig::StreamDeck { .. } => start_deck(server, s),
+            _ => start_midi(server, s),
         }
     }
-    #[cfg(not(feature = "midi"))]
-    {
-        let _ = server;
-        println!(
-            "The config has {} surface(s), but this server was built without MIDI. Build it with --features midi.",
-            surfaces.len()
-        );
+}
+
+#[cfg(feature = "midi")]
+fn start_midi(server: &Arc<Server>, s: sb_surface::SurfaceConfig) {
+    println!("Looking for surface {} on MIDI.", s.name);
+    let backend = Arc::new(sb_server::midi_port::Midir);
+    tokio::spawn(sb_server::surfaces::keep_running(server.clone(), s, backend));
+}
+
+#[cfg(not(feature = "midi"))]
+fn start_midi(_: &Arc<Server>, s: sb_surface::SurfaceConfig) {
+    println!(
+        "Surface {} needs MIDI, which this server was built without. Build it with --features midi.",
+        s.name
+    );
+}
+
+#[cfg(feature = "streamdeck")]
+fn list_decks() -> anyhow::Result<()> {
+    let decks = sb_server::deck_port::UsbDecks::list().map_err(anyhow::Error::msg)?;
+    if decks.is_empty() {
+        println!("No Stream Decks were found.");
     }
+    for (model, serial) in decks {
+        println!("{model}, serial number {serial}");
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "streamdeck"))]
+fn list_decks() -> anyhow::Result<()> {
+    bail!("This server was built without Stream Deck support. Build it with --features streamdeck.")
+}
+
+#[cfg(feature = "streamdeck")]
+fn start_deck(server: &Arc<Server>, s: sb_surface::SurfaceConfig) {
+    println!("Looking for surface {}, a Stream Deck.", s.name);
+    let backend = Arc::new(sb_server::deck_port::UsbDecks);
+    tokio::spawn(sb_server::surfaces::keep_running_deck(server.clone(), s, backend));
+}
+
+#[cfg(not(feature = "streamdeck"))]
+fn start_deck(_: &Arc<Server>, s: sb_surface::SurfaceConfig) {
+    println!(
+        "Surface {} is a Stream Deck, which this server was built without. Build it with --features streamdeck.",
+        s.name
+    );
 }
 
 #[cfg(feature = "midi")]
@@ -338,6 +378,9 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(Command::MidiMonitor { port, seconds, probe }) = &args.command {
         return midi_monitor(port, *seconds, *probe).await;
+    }
+    if let Some(Command::Decks) = args.command {
+        return list_decks();
     }
     let mut store = ClientStore::open(&args.data_dir.join("clients.json"))
         .with_context(|| format!("Could not open {}", args.data_dir.display()))?;

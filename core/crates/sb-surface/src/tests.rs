@@ -277,3 +277,96 @@ fn nano_style_strip_stepping_speaks_and_is_remembered() {
     let e = s.handle(&ev("f1", Input::Press), &w, 0);
     assert_eq!(says(&e), vec!["F1 button, not used"]);
 }
+
+fn deck(columns: u8, rows: u8, knobs: u8) -> Surface {
+    Surface::new(SurfaceConfig {
+        profile: ProfileConfig::StreamDeck { columns, rows, knobs },
+        preview_modifier: None,
+        ..surface(8).config().clone()
+    })
+}
+
+#[test]
+fn a_stream_deck_labels_its_keys() {
+    let mut w = world();
+    let mut s = deck(5, 3, 0);
+    let e = s.refresh_all(&w);
+    let key = |e: &[Effect], id: &str| -> (String, bool) {
+        let mut look = (String::new(), false);
+        for o in feedback(e, id) {
+            match o {
+                Out::Text(t) => look.0 = t.clone(),
+                Out::Led(on) => look.1 = *on,
+                Out::Position(_) => {}
+            }
+        }
+        look
+    };
+    assert_eq!(key(&e, "key1"), ("Vocal 1\nmuted".into(), true));
+    assert_eq!(key(&e, "key2"), ("Channel 2\nunmuted".into(), false));
+    assert_eq!(key(&e, "key11"), ("Back\n5".into(), false));
+    assert_eq!(key(&e, "key13"), ("Where\nam I".into(), false));
+    assert_eq!(key(&e, "key14"), ("Buses".into(), false));
+    assert_eq!(key(&e, "key15"), ("Hear\nkey".into(), false));
+    w.values.insert("ch/01/mute".into(), Value::Bool(false));
+    let e = s.param_changed("ch/01/mute", &w);
+    assert_eq!(key(&e, "key1"), ("Vocal 1\nunmuted".into(), false));
+}
+
+#[test]
+fn a_stream_deck_acts_previews_and_banks() {
+    let w = world();
+    let mut s = deck(5, 3, 0);
+    s.refresh_all(&w);
+    let e = s.handle(&ev("key2", Input::Press), &w, 0);
+    assert_eq!(sets(&e), vec![("ch/02/mute", &Value::Bool(true))]);
+    assert_eq!(says(&e), vec!["Channel 2 mute, muted"]);
+    // The second row is solo, for the same channels.
+    let e = s.handle(&ev("key7", Input::Press), &w, 0);
+    assert_eq!(sets(&e)[0].0, "ch/02/solo");
+    // Hold the last key to hear another without using it.
+    assert_eq!(s.preview_key().as_deref(), Some("Row 3, key 5"));
+    let e = s.handle(&ev("key15", Input::Press), &w, 0);
+    assert_eq!(feedback(&e, "key15"), vec![&Out::Led(true)]);
+    let e = s.handle(&ev("key1", Input::Press), &w, 0);
+    assert!(sets(&e).is_empty());
+    assert_eq!(says(&e), vec!["Row 1, key 1, Vocal 1 mute, muted"]);
+    s.handle(&ev("key15", Input::Unpress), &w, 0);
+    let e = s.handle(&ev("key12", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Channels 6 to 10"]);
+    let e = s.handle(&ev("key4", Input::Press), &w, 0);
+    assert_eq!(sets(&e)[0].0, "ch/09/mute");
+}
+
+#[test]
+fn every_stream_deck_size_has_sensible_layers() {
+    let w = world();
+    // Mini, Plus, Neo, standard, XL, Plus XL and Pedal.
+    for (columns, rows, knobs) in [
+        (3, 2, 0),
+        (4, 2, 4),
+        (4, 2, 0),
+        (5, 3, 0),
+        (8, 4, 0),
+        (9, 4, 6),
+        (3, 1, 0),
+    ] {
+        let mut s = deck(columns, rows, knobs);
+        let ids: Vec<String> = s.controls().iter().map(|c| c.id.clone()).collect();
+        for l in s.layers() {
+            let controls = l.bindings.iter().map(|b| &b.control).chain(l.key.iter());
+            for c in controls.filter(|c| !c.ends_with('*')) {
+                assert!(ids.contains(c), "{columns} by {rows} has no {c}");
+            }
+        }
+        let modifier = s.config().preview_modifier.clone();
+        for l in s.layers() {
+            assert!(!l.bindings.iter().any(|b| Some(&b.control) == modifier.as_ref()));
+        }
+        let e = s.handle(&ev("key1", Input::Press), &w, 0);
+        assert_eq!(sets(&e).is_empty(), rows == 1, "a pedal only speaks");
+        assert_eq!(says(&e).len(), 1);
+    }
+    let e = deck(4, 2, 4).handle(&ev("knob3", Input::Turn(2)), &w, 0);
+    assert_eq!(sets(&e), vec![("ch/03/fader", &Value::Number(-5.0))]);
+}

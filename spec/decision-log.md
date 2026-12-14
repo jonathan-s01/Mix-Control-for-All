@@ -191,3 +191,9 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: Stream Decks are control surfaces
+A surface's profile can be stream_deck. It uses the same layers, banks, bindings, announcer and preview modifier as MIDI surfaces, but its input arrives as events rather than MIDI bytes. The elgato-streamdeck library (MPL-2.0) talks to it, behind a cargo feature named streamdeck, and its size is read from the device. Keys are named in reading order and spoken by row and column.
+A deck cannot feel a finger, so the default layout gives its last key to the preview modifier, and the surface says so when it connects. Key pictures are white on black, and black on yellow when on, with the text as large as fits. The font comes from the system, so none is bundled. A bound Speak button now follows its value's changes, so its key stays right.
+A one-row deck such as the Pedal only speaks by default, so a foot cannot mute a channel before someone has chosen that.
+Reason: Jonathan asked for direct input from a Stream Deck with accessibility added. Companion's own support for decks has no speech.

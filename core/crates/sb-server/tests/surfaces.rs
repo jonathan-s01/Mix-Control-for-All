@@ -10,8 +10,9 @@ use sb_driver_api::DeviceConfig;
 use sb_driver_mock::{MockX32, MockX32Options};
 use sb_driver_x32::X32Driver;
 use sb_engine::Engine;
-use sb_server::surfaces::{MidiLink, from_config};
+use sb_server::surfaces::{DeckBackend, DeckLink, MidiLink, from_config, keep_running_deck};
 use sb_server::{ClientStore, Server};
+use sb_surface::{Feedback, Input, InputEvent, Out};
 use sb_sync::Caps;
 use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Ready, SyncClient};
 use serde_json::json;
@@ -186,4 +187,70 @@ fn the_example_config_surfaces_load() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(surfaces.len(), 2);
     assert_eq!(surfaces[1].layers[0].bindings.len(), 3);
+}
+
+type DeckEnds = (std::sync::mpsc::Receiver<Feedback>, mpsc::UnboundedSender<InputEvent>);
+
+/// A fake six-key deck. Each opening hands its other end to the test.
+struct FakeDeck(std::sync::mpsc::Sender<DeckEnds>);
+
+impl DeckBackend for FakeDeck {
+    fn open(&self, serial: Option<&str>) -> Result<DeckLink, String> {
+        assert_eq!(serial, Some("AB12"));
+        let (to_deck, outs) = std::sync::mpsc::channel();
+        let (press, from_deck) = mpsc::unbounded_channel();
+        self.0.send((outs, press)).map_err(|e| e.to_string())?;
+        Ok(DeckLink {
+            size: (3, 2, 0),
+            to_deck,
+            from_deck,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_stream_deck_works_the_console_and_shows_it() {
+    let (mock, server, url, codes) = rig().await;
+    let mut ipad = paired(&url, &codes, "ipad").await;
+    let config = json!({ "surfaces": [{
+        "id": "deck", "name": "Deck", "profile": { "type": "stream_deck" }, "port": "AB12",
+        "device": "x32-main", "announcer": { "client": "ipad" }
+    }]});
+    let (mut surfaces, errors) = from_config(&config);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (opened, ends) = std::sync::mpsc::channel();
+    tokio::spawn(keep_running_deck(
+        server.clone(),
+        surfaces.remove(0),
+        Arc::new(FakeDeck(opened)),
+    ));
+    // The size comes from the deck, not the config's default of 15 keys.
+    said(
+        &mut ipad,
+        "Deck ready. Channels. Channels 1 to 3. Hold Row 2, key 3, and press another button to hear what it does.",
+    )
+    .await;
+    let (outs, press) = ends.recv().unwrap();
+    press
+        .send(InputEvent {
+            control: "key2".into(),
+            input: Input::Press,
+        })
+        .unwrap();
+    said(&mut ipad, "Vocal 2 mute, muted").await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut look = String::new();
+    while look != "Vocal 2\nmuted" {
+        assert!(Instant::now() < deadline, "key 2 shows {look:?}");
+        if let Ok(f) = outs.recv_timeout(Duration::from_millis(20))
+            && f.control == "key2"
+            && let Out::Text(t) = f.out
+        {
+            look = t;
+        }
+        tokio::task::yield_now().await;
+    }
+    drop(mock);
+    drop(press);
+    said(&mut ipad, "Deck disconnected.").await;
 }

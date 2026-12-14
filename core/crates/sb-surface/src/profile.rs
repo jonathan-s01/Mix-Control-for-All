@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use crate::config::{
     Action, ControlKind, GenericControl, LayerConfig, LayerMode, MsgPattern, ProfileConfig, Relative, SurfaceBinding,
 };
+use crate::deck;
 use crate::midi::{Combiner, MidiMsg, Parser, Wide};
 
 /// What a surface control can do.
@@ -173,6 +174,7 @@ impl Profile {
     pub fn new(config: ProfileConfig) -> Self {
         let controls = match &config {
             ProfileConfig::MackieControl { strips, touch, master } => mc_controls(*strips, *touch, *master),
+            ProfileConfig::StreamDeck { columns, rows, knobs } => deck::controls(*columns, *rows, *knobs),
             ProfileConfig::Generic { controls } => controls.iter().map(generic_info).collect(),
         };
         Self {
@@ -195,6 +197,8 @@ impl Profile {
         for m in msgs {
             match &self.config {
                 ProfileConfig::MackieControl { strips, .. } => mc_decode(*strips, &m, &mut out),
+                // Not MIDI: its input arrives as events.
+                ProfileConfig::StreamDeck { .. } => {}
                 ProfileConfig::Generic { controls } => {
                     let wide = match m {
                         MidiMsg::Cc { ch, cc, val } => self.combiner.feed(ch, cc, val),
@@ -211,6 +215,7 @@ impl Profile {
     pub fn encode(&self, f: &Feedback) -> Vec<MidiMsg> {
         match &self.config {
             ProfileConfig::MackieControl { strips, .. } => mc_encode(*strips, f),
+            ProfileConfig::StreamDeck { .. } => Vec::new(),
             ProfileConfig::Generic { controls } => controls
                 .iter()
                 .find(|c| c.id == f.control)
@@ -219,10 +224,32 @@ impl Profile {
         }
     }
 
+    /// How many channels are shown at once, if the faders and knobs do not say.
+    pub fn columns(&self) -> Option<u32> {
+        match self.config {
+            ProfileConfig::StreamDeck { columns, .. } => Some(columns.into()),
+            _ => None,
+        }
+    }
+
+    /// True if each button has a picture of its own, so it needs a label.
+    pub fn labels_buttons(&self) -> bool {
+        matches!(self.config, ProfileConfig::StreamDeck { .. })
+    }
+
+    /// The button that previews others, when the config has neither layers nor a modifier.
+    pub fn default_preview_modifier(&self) -> Option<String> {
+        match self.config {
+            ProfileConfig::StreamDeck { columns, rows, .. } => deck::preview_modifier(columns, rows),
+            _ => None,
+        }
+    }
+
     /// Layers to use when the config lists none: an X32-style mixer layout.
     pub fn default_layers(&self) -> Vec<LayerConfig> {
         match &self.config {
             ProfileConfig::MackieControl { strips, .. } => mc_layers(*strips),
+            ProfileConfig::StreamDeck { columns, rows, knobs } => deck::layers(*columns, *rows, *knobs),
             ProfileConfig::Generic { controls } => {
                 // Bind numbered faders to channels.
                 // The number at the end of a control's ID is its strip, so `fader3` shows the

@@ -52,6 +52,18 @@ pub enum ProfileConfig {
         #[serde(default)]
         master: bool,
     },
+    /// An Elgato Stream Deck, over USB rather than MIDI. Its size is read from the device.
+    StreamDeck {
+        /// Keys in a row.
+        #[serde(default = "five")]
+        columns: u8,
+        /// Rows of keys.
+        #[serde(default = "three")]
+        rows: u8,
+        /// Knobs, on the Stream Deck Plus.
+        #[serde(default)]
+        knobs: u8,
+    },
     /// Generic MIDI: every control is listed with the message it sends.
     Generic {
         /// The controls.
@@ -61,6 +73,14 @@ pub enum ProfileConfig {
 
 fn eight() -> u8 {
     8
+}
+
+fn five() -> u8 {
+    5
+}
+
+fn three() -> u8 {
+    3
 }
 
 fn yes() -> bool {
