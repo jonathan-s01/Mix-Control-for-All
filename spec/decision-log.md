@@ -238,3 +238,8 @@ Reason: spec 8.2 and 13.3.
 ## 2026-12-13: A number with no range is refused with "Enter a number."
 Before this, typing a wrong value for a number with no range named the largest number a computer can hold, which is 309 digits read aloud. Found while making the shared value cases.
 Reason: spec 8.3.
+## 2026-12-13: Stream Decks are control surfaces
+A surface's profile can be stream_deck. It uses the same layers, banks, bindings, announcer and preview modifier as MIDI surfaces, but its input arrives as events rather than MIDI bytes. The elgato-streamdeck library (MPL-2.0) talks to it, behind a cargo feature named streamdeck, and its size is read from the device. Keys are named in reading order and spoken by row and column.
+A deck cannot feel a finger, so the default layout gives its last key to the preview modifier, and the surface says so when it connects. Key pictures are white on black, and black on yellow when on, with the text as large as fits. The font comes from the system, so none is bundled. A bound Speak button now follows its value's changes, so its key stays right.
+A one-row deck such as the Pedal only speaks by default, so a foot cannot mute a channel before someone has chosen that.
+Reason: Jonathan asked for direct input from a Stream Deck with accessibility added. Companion's own support for decks has no speech.

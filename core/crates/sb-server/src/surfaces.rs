@@ -9,13 +9,13 @@ use std::time::Duration;
 use sb_announce::{Announcement, Category, Priority, Target};
 use sb_engine::{EngineEvent, Outcome};
 use sb_model::{ParamId, ParamTree, Value};
-use sb_surface::{Announcer, Effect, SayKind, Surface, SurfaceConfig, World};
+use sb_surface::{Announcer, Effect, Feedback, InputEvent, ProfileConfig, SayKind, Surface, SurfaceConfig, World};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::Server;
 
-/// How long to wait before looking for a missing MIDI port again.
+/// How long to wait before looking for a missing surface again.
 pub const PORT_RETRY: Duration = Duration::from_secs(5);
 
 /// Both directions of one MIDI connection, as raw bytes.
@@ -32,6 +32,68 @@ pub trait MidiBackend: Send + Sync {
     fn ports(&self) -> Vec<String>;
     /// Opens the first input and output whose names contain `hint` (case-insensitive).
     fn open(&self, hint: &str) -> Result<MidiLink, String>;
+}
+
+/// Both directions of one Stream Deck.
+pub struct DeckLink {
+    /// Keys in a row, rows of keys, and knobs.
+    pub size: (u8, u8, u8),
+    /// What to show on keys and beside knobs.
+    pub to_deck: std::sync::mpsc::Sender<Feedback>,
+    /// What was pressed and turned.
+    pub from_deck: mpsc::UnboundedReceiver<InputEvent>,
+}
+
+/// A way to open Stream Decks.
+pub trait DeckBackend: Send + Sync {
+    /// Opens the deck whose serial number contains `serial`, or the first one found.
+    fn open(&self, serial: Option<&str>) -> Result<DeckLink, String>;
+}
+
+/// An open surface of either kind.
+pub enum Link {
+    /// Over MIDI.
+    Midi(MidiLink),
+    /// A Stream Deck.
+    Deck(DeckLink),
+}
+
+impl From<MidiLink> for Link {
+    fn from(l: MidiLink) -> Self {
+        Link::Midi(l)
+    }
+}
+
+impl From<DeckLink> for Link {
+    fn from(l: DeckLink) -> Self {
+        Link::Deck(l)
+    }
+}
+
+enum Incoming {
+    Bytes(Vec<u8>),
+    Event(InputEvent),
+}
+
+impl Link {
+    /// The next input, or None once the surface has gone.
+    async fn recv(&mut self) -> Option<Incoming> {
+        match self {
+            Link::Midi(l) => l.from_surface.recv().await.map(Incoming::Bytes),
+            Link::Deck(l) => l.from_deck.recv().await.map(Incoming::Event),
+        }
+    }
+
+    /// Sends feedback. False if the surface has gone.
+    fn send(&self, surface: &Surface, f: Feedback) -> bool {
+        match self {
+            Link::Midi(l) => {
+                let bytes = surface.midi_for(&f);
+                bytes.is_empty() || l.to_surface.send(bytes).is_ok()
+            }
+            Link::Deck(l) => l.to_deck.send(f).is_ok(),
+        }
+    }
 }
 
 /// Reads surfaces from the config's `surfaces` array. Bad entries are reported and skipped.
@@ -86,12 +148,38 @@ fn now_ms() -> u64 {
 /// until the port closes, then looks for it again. Never returns.
 pub async fn keep_running(server: Arc<Server>, config: SurfaceConfig, backend: Arc<dyn MidiBackend>) {
     let hint = config.port.clone().unwrap_or_else(|| config.name.clone());
+    retry(server, config, |c| Ok((backend.open(&hint)?.into(), c))).await;
+}
+
+/// Like [`keep_running`], for a Stream Deck. Its `port` is part of a serial number, needed
+/// only with more than one deck.
+pub async fn keep_running_deck(server: Arc<Server>, config: SurfaceConfig, backend: Arc<dyn DeckBackend>) {
+    retry(server, config, |c| {
+        let link = backend.open(c.port.as_deref())?;
+        let config = sized(&link, c);
+        Ok((link.into(), config))
+    })
+    .await;
+}
+
+/// The config with the size the deck really has.
+pub fn sized(link: &DeckLink, mut config: SurfaceConfig) -> SurfaceConfig {
+    let (columns, rows, knobs) = link.size;
+    config.profile = ProfileConfig::StreamDeck { columns, rows, knobs };
+    config
+}
+
+async fn retry(
+    server: Arc<Server>,
+    config: SurfaceConfig,
+    open: impl Fn(SurfaceConfig) -> Result<(Link, SurfaceConfig), String>,
+) {
     let mut warned = false;
     loop {
-        match backend.open(&hint) {
-            Ok(link) => {
+        match open(config.clone()) {
+            Ok((link, config)) => {
                 warned = false;
-                tracing::info!("Surface {} connected on a port matching {hint:?}", config.name);
+                tracing::info!("Surface {} connected.", config.name);
                 run(server.clone(), config.clone(), link).await;
                 say(
                     &server,
@@ -115,7 +203,8 @@ pub async fn keep_running(server: Arc<Server>, config: SurfaceConfig, backend: A
 }
 
 /// Runs one surface on an open link until the link closes.
-pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink) {
+pub async fn run(server: Arc<Server>, config: SurfaceConfig, link: impl Into<Link>) {
+    let mut link = link.into();
     let mut surface = Surface::new(config.clone());
     let mut events = server.engine.subscribe();
     let Some(w) = world(&server, &config.device) else {
@@ -132,19 +221,31 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink)
         w.map(|w| surface.where_am_i(&w)).unwrap_or_default()
     });
     if surface.lacks_touch() {
-        intro.push_str(". This surface has no touch sensing: hold the preview button and press a control to hear it.");
+        intro.push_str(&match surface.preview_key() {
+            Some(key) => format!(". Hold {key}, and press another button to hear what it does."),
+            None => {
+                ". This surface has no touch sensing. Set a preview modifier in the config, to hear what buttons do."
+                    .into()
+            }
+        });
     }
     say(&server, &config, intro, SayKind::Layer);
     loop {
         tokio::select! {
-            bytes = link.from_surface.recv() => {
-                let Some(bytes) = bytes else { return };
+            input = link.recv() => {
+                let Some(input) = input else { return };
                 let Some(w) = world(&server, &config.device) else { continue };
-                let effects = surface.feed(&bytes, &w, now_ms());
-                // So a live test can tell a button that did nothing from one that never arrived.
-                if effects.is_empty() && is_press(&bytes) {
-                    tracing::info!("[{}] a button did nothing: {}", config.name, hex(&bytes));
-                }
+                let effects = match input {
+                    Incoming::Bytes(bytes) => {
+                        let effects = surface.feed(&bytes, &w, now_ms());
+                        // So a live test can tell a button that did nothing from one that never arrived.
+                        if effects.is_empty() && is_press(&bytes) {
+                            tracing::info!("[{}] a button did nothing: {}", config.name, hex(&bytes));
+                        }
+                        effects
+                    }
+                    Incoming::Event(e) => surface.handle(&e, &w, now_ms()),
+                };
                 drop(w);
                 if !apply(&server, &mut surface, &link, effects).await {
                     return;
@@ -180,17 +281,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Carries out effects. Returns false if the surface's port has closed.
-async fn apply(server: &Server, surface: &mut Surface, link: &MidiLink, effects: Vec<Effect>) -> bool {
+async fn apply(server: &Server, surface: &mut Surface, link: &Link, effects: Vec<Effect>) -> bool {
     let config = surface.config().clone();
     let mut open = true;
     for e in effects {
         match e {
-            Effect::Feedback(f) => {
-                let bytes = surface.midi_for(&f);
-                if !bytes.is_empty() && link.to_surface.send(bytes).is_err() {
-                    open = false;
-                }
-            }
+            Effect::Feedback(f) => open &= link.send(surface, f),
             Effect::Say { text, kind } => say(server, &config, text, kind),
             Effect::Set { path, value } => {
                 let Ok(id) = ParamId::new(&config.device, &path) else {

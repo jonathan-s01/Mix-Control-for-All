@@ -37,11 +37,16 @@ sha2 = "0.11"
 mdns-sd.workspace = true
 hostname = "0.4"
 midir = { version = "0.11", optional = true }
+elgato-streamdeck = { version = "0.14", optional = true }
+image = { version = "0.25", default-features = false, optional = true }
+ab_glyph = { version = "0.2", optional = true }
 
 [features]
 # MIDI surfaces through the system's ports. On Linux this needs the ALSA headers
 # (libasound2-dev).
 midi = ["dep:midir"]
+# Elgato Stream Decks over USB. On Linux this needs the udev headers (libudev-dev).
+streamdeck = ["dep:elgato-streamdeck", "dep:image", "dep:ab_glyph"]
 
 [dev-dependencies]
 tempfile = "3"

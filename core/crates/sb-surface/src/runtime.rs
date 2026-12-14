@@ -95,10 +95,11 @@ pub struct Surface {
 
 impl Surface {
     /// A surface from its config. Layers default to the profile's.
-    pub fn new(config: SurfaceConfig) -> Self {
+    pub fn new(mut config: SurfaceConfig) -> Self {
         let profile = Profile::new(config.profile.clone());
         let controls = profile.controls().to_vec();
         let layers = if config.layers.is_empty() {
+            config.preview_modifier = config.preview_modifier.or_else(|| profile.default_preview_modifier());
             profile.default_layers()
         } else {
             config.layers.clone()
@@ -112,6 +113,7 @@ impl Surface {
                 .max()
         };
         let strips = widest(&[ControlKind::Fader])
+            .or_else(|| profile.columns())
             .or_else(|| widest(&[ControlKind::Knob, ControlKind::Encoder]))
             .unwrap_or(1);
         Self {
@@ -180,6 +182,11 @@ impl Surface {
         !self.controls.iter().any(|c| c.touch)
     }
 
+    /// The spoken place of the button that previews others, if there is one.
+    pub fn preview_key(&self) -> Option<String> {
+        self.config.preview_modifier.as_deref().map(|id| self.position(id))
+    }
+
     /// The MIDI bytes for a piece of feedback.
     pub fn midi_for(&self, f: &Feedback) -> Vec<u8> {
         self.profile.encode(f).iter().flat_map(|m| m.encode()).collect()
@@ -243,6 +250,9 @@ impl Surface {
                 Input::Press => self.preview_held = true,
                 Input::Unpress => self.preview_held = false,
                 _ => {}
+            }
+            if self.profile.labels_buttons() {
+                out.extend(self.feedback_for(id, world));
             }
             return out;
         }
@@ -519,6 +529,30 @@ impl Surface {
         }
     }
 
+    /// What to print on a button, in lines: "Vocal 1", "muted".
+    fn button_text(&self, r: Option<&Resolved>, world: &dyn World) -> String {
+        match r.map(|r| (&r.action, r.exists)) {
+            Some((Action::Param { target } | Action::Speak { target }, true)) => {
+                let Some(def) = world.tree().param(target) else {
+                    return String::new();
+                };
+                if def.kind == ParamKind::Trigger {
+                    return def.name.clone();
+                }
+                let value = world
+                    .value(target)
+                    .map_or_else(|| "unknown".into(), |v| speak_value(def, &v, self.fmt));
+                format!("{}\n{value}", strip_label(def, world.tree()))
+            }
+            Some((Action::Bank { by }, _)) => {
+                let way = if *by < 0 { "Back" } else { "Next" };
+                format!("{way}\n{}", by.unsigned_abs())
+            }
+            Some((Action::WhereAmI, _)) => "Where\nam I".into(),
+            _ => String::new(),
+        }
+    }
+
     /// "Vocal 1, minus 6 dB, muted".
     fn describe(&self, path: &str, world: &dyn World) -> Option<String> {
         let tree = world.tree();
@@ -555,7 +589,7 @@ impl Surface {
         let mut out = Vec::new();
         for id in ids {
             let Some(Resolved {
-                action: Action::Param { target },
+                action: Action::Param { target } | Action::Speak { target },
                 ..
             }) = self.resolve(&id, world)
             else {
@@ -592,6 +626,12 @@ impl Surface {
             .find(|l| l.mode != LayerMode::Base && l.key.as_deref() == Some(id))
         {
             outs.push(Out::Led(self.layer_active(l)));
+            if self.profile.labels_buttons() {
+                outs.push(Out::Text(l.name.clone()));
+            }
+        } else if self.profile.labels_buttons() && self.config.preview_modifier.as_deref() == Some(id) {
+            outs.push(Out::Led(self.preview_held));
+            outs.push(Out::Text("Hear\nkey".into()));
         } else {
             let r = self.resolve(id, world);
             let target = match &r {
@@ -611,6 +651,9 @@ impl Surface {
                             .unwrap_or(0.0);
                         outs.push(Out::Position(p));
                     }
+                    if info.kind == ControlKind::Encoder && self.profile.labels_buttons() {
+                        outs.push(Out::Text(self.button_text(r.as_ref(), world)));
+                    }
                     if info.kind == ControlKind::Fader {
                         let text = target
                             .as_ref()
@@ -624,6 +667,9 @@ impl Surface {
                         d.kind == ParamKind::Toggle && v.as_ref().and_then(Value::as_bool) == Some(true)
                     });
                     outs.push(Out::Led(on));
+                    if self.profile.labels_buttons() {
+                        outs.push(Out::Text(self.button_text(r.as_ref(), world)));
+                    }
                 }
                 ControlKind::Jog => {}
             }
