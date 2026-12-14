@@ -17,7 +17,7 @@ use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Rep
 use sb_sync::{Caps, ChangeSource, HealthState, Role, value_from_json, value_to_json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub use panel::{Page, Strip, StripState, SwitchKind};
+pub use panel::{ControlPage, ControlSection, ControlStyle, DeviceControl, Page, Strip, StripState, SwitchKind};
 
 uniffi::setup_scaffolding!();
 
@@ -494,6 +494,14 @@ impl SwitchboardClient {
     /// Auto-panel pages for a device.
     pub fn pages(&self, device: String) -> Vec<Page> {
         self.inner.tree(&device).map(|t| panel::pages(&t)).unwrap_or_default()
+    }
+
+    /// Pages for a device's other controls: everything that is not a strip or a scene.
+    pub fn control_pages(&self, device: String) -> Vec<ControlPage> {
+        self.inner
+            .tree(&device)
+            .map(|t| panel::control_pages(&t))
+            .unwrap_or_default()
     }
 
     /// Current label and value of a strip.

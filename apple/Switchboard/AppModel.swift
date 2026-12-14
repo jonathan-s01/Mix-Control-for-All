@@ -29,6 +29,8 @@ final class AppModel {
     var devices: [DeviceSummary] = []
     var deviceId: String?
     var pages: [Page] = []
+    /// Pages of controls that are not strips, for devices such as Home Assistant.
+    var controlPages: [ControlPage] = []
     /// Bumped whenever values change, so strips re-read their state.
     var revision = 0
     var confirmation: Confirmation?
@@ -134,6 +136,7 @@ final class AppModel {
         client = nil
         listener = nil
         pages = []
+        controlPages = []
         devices = []
         deviceId = nil
         phase = .disconnected
@@ -149,7 +152,8 @@ final class AppModel {
         self.client = client
         devices = client.devices()
         if deviceId == nil || !devices.contains(where: { $0.id == deviceId }) {
-            deviceId = devices.first?.id
+            // A mixer first, if there is one: the server lists devices by ID.
+            deviceId = (devices.first { !client.pages(device: $0.id).isEmpty } ?? devices.first)?.id
         }
         reloadPages()
         phase = .connected
@@ -164,9 +168,11 @@ final class AppModel {
     func reloadPages() {
         guard let client, let deviceId else {
             pages = []
+            controlPages = []
             return
         }
         pages = client.pages(device: deviceId)
+        controlPages = client.controlPages(device: deviceId)
         bump()
     }
 
@@ -416,6 +422,7 @@ final class AppModel {
         client = nil
         listener = nil
         pages = []
+        controlPages = []
         phase = .disconnected
         error = "The connection to the server closed."
         announcer.say(error ?? "", priority: .critical, interrupt: true)

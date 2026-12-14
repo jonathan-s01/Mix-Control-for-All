@@ -191,3 +191,7 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: The iPad app shows devices that are not mixers
+Home Assistant, lighting and Companion showed nothing in the iPad app except on a custom panel. The core now gives one page for each top-level group that the strip pages and the scene list do not cover, and the app draws each control as what it is: an adjustable value, a switch, a button, a choice, text or a reading. A control that is alone in its group goes under the page's own title, so a list of plugs is not a list of headings. Groups with several controls get a heading each. With several devices, the app opens on the first one that is a mixer, and switching device opens that device's first page.
+Reason: spec 9.4.

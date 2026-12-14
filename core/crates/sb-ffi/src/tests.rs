@@ -145,6 +145,7 @@ fn pages_and_strips() {
     );
     assert_eq!(titles[7], "Sends to Bus 1");
     assert_eq!(pages.len(), 7 + 16);
+    assert!(c.control_pages("x32-main".into()).is_empty(), "a mixer is all strips");
     let inputs = &pages[0];
     assert_eq!(inputs.strips.len(), 32);
     let s = c.strip_state("x32-main".into(), inputs.strips[0].clone());

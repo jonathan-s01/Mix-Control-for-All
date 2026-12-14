@@ -3,7 +3,7 @@
 //! Auto-panels (spec 9.4), built once in the core from a device's tree so every platform
 //! shows the same pages in the same reading order.
 
-use sb_model::{FormatOptions, ParamKind, ParamTree, Role, Value, speak_value};
+use sb_model::{Danger, FormatOptions, GroupKind, ParamDef, ParamKind, ParamTree, Role, Value, speak_value};
 
 /// What a strip's switch means, so the compact value says the right thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -208,6 +208,126 @@ pub fn pages(tree: &ParamTree) -> Vec<Page> {
     out
 }
 
+/// How to show a control that is not part of a strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ControlStyle {
+    /// A level or number, moved in steps.
+    Slider,
+    /// On or off.
+    Toggle,
+    /// An action.
+    Button,
+    /// One of a list of options.
+    Choice,
+    /// Text that can be changed.
+    Text,
+    /// Something to read only.
+    Reading,
+}
+
+/// One control of a device that is not a mixer, such as a light or a Companion button.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeviceControl {
+    /// Parameter path.
+    pub path: String,
+    /// Spoken name.
+    pub name: String,
+    /// How to show it.
+    pub style: ControlStyle,
+    /// Names of the options, for a choice.
+    pub options: Vec<String>,
+    /// It asks before it acts.
+    pub confirm: bool,
+}
+
+/// Controls under one heading.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ControlSection {
+    /// Stable ID: the group path.
+    pub id: String,
+    /// Heading.
+    pub title: String,
+    /// Controls in reading order.
+    pub controls: Vec<DeviceControl>,
+}
+
+/// A page for one top-level group of a device that is not a mixer, such as "Lights".
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ControlPage {
+    /// Stable ID, for example group-light.
+    pub id: String,
+    /// Title.
+    pub title: String,
+    /// Sections in reading order.
+    pub sections: Vec<ControlSection>,
+}
+
+fn control_for(p: &ParamDef) -> DeviceControl {
+    DeviceControl {
+        path: p.path.clone(),
+        name: p.name.clone(),
+        style: match p.kind {
+            ParamKind::Trigger => ControlStyle::Button,
+            _ if p.readonly => ControlStyle::Reading,
+            ParamKind::Level | ParamKind::Number => ControlStyle::Slider,
+            ParamKind::Toggle => ControlStyle::Toggle,
+            ParamKind::Enum | ParamKind::Color => ControlStyle::Choice,
+            ParamKind::Text => ControlStyle::Text,
+            ParamKind::Meter => ControlStyle::Reading,
+        },
+        options: p.options.iter().map(|o| o.label.clone()).collect(),
+        confirm: p.dangerous != Danger::None,
+    }
+}
+
+/// Pages for whatever the strip pages and the scene list do not cover: one for each top-level
+/// group. Controls that are alone in their group come first, under the page's own title, so
+/// that a list of plugs is not a list of headings. Groups with several controls follow, each
+/// under its own heading.
+pub fn control_pages(tree: &ParamTree) -> Vec<ControlPage> {
+    const STRIPS: [&str; 8] = ["ch", "auxin", "fxrtn", "bus", "mtx", "main", "dca", "mutegroup"];
+    let mut out = Vec::new();
+    for top in tree.children(None) {
+        if STRIPS.contains(&top.path.as_str()) || top.kind == GroupKind::SceneList {
+            continue;
+        }
+        let mut first = ControlSection {
+            id: top.path.clone(),
+            title: top.name.clone(),
+            controls: Vec::new(),
+        };
+        let mut rest = Vec::new();
+        for g in std::iter::once(top).chain(tree.groups_under(&top.path).filter(|g| g.path != top.path)) {
+            let controls: Vec<DeviceControl> = tree
+                .params()
+                .iter()
+                .filter(|p| p.group == g.path)
+                .map(control_for)
+                .collect();
+            if g.path == top.path || controls.len() == 1 {
+                first.controls.extend(controls);
+            } else if !controls.is_empty() {
+                rest.push(ControlSection {
+                    id: g.path.clone(),
+                    title: g.name.clone(),
+                    controls,
+                });
+            }
+        }
+        if !first.controls.is_empty() {
+            rest.insert(0, first);
+        }
+        if !rest.is_empty() {
+            out.push(ControlPage {
+                id: format!("group-{}", top.path),
+                title: top.name.clone(),
+                sections: rest,
+            });
+        }
+    }
+    out
+}
+
 /// One channel's sends to every bus, for "open sends".
 pub fn channel_sends(tree: &ParamTree, channel: &str) -> Option<Page> {
     let g = tree.group(channel)?;
@@ -319,5 +439,72 @@ pub fn position_for_db(db: f64) -> f64 {
         (db + 70.0) / 160.0
     } else {
         (db + 90.0) / 480.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use sb_model::Group;
+
+    use super::*;
+
+    fn group(t: &mut ParamTree, path: &str, name: &str, parent: Option<&str>, kind: GroupKind) {
+        t.add_group(Group {
+            path: path.into(),
+            name: name.into(),
+            kind,
+            parent: parent.map(Into::into),
+            roles: BTreeMap::new(),
+        });
+    }
+
+    fn param(t: &mut ParamTree, path: &str, kind: ParamKind, name: &str) {
+        t.add_param(ParamDef::new(path, kind, name));
+    }
+
+    #[test]
+    fn other_devices_get_a_page_for_each_group() {
+        let mut t = ParamTree::new();
+        group(&mut t, "ch", "Channels", None, GroupKind::Device);
+        param(&mut t, "ch/x", ParamKind::Number, "Not here");
+        group(&mut t, "scene", "Scenes", None, GroupKind::SceneList);
+        param(&mut t, "scene/1", ParamKind::Trigger, "Not here");
+        group(&mut t, "empty", "Empty", None, GroupKind::Device);
+        group(&mut t, "light", "Lights", None, GroupKind::Device);
+        for (g, name) in [("light/a", "Hall"), ("light/b", "Stage")] {
+            group(&mut t, g, name, Some("light"), GroupKind::Device);
+            param(&mut t, &format!("{g}/on"), ParamKind::Toggle, name);
+        }
+        param(&mut t, "light/a/level", ParamKind::Number, "Hall brightness");
+        group(&mut t, "button", "Buttons", None, GroupKind::Device);
+        let mut go = ParamDef::new("button/go", ParamKind::Trigger, "Go live");
+        go.dangerous = Danger::Confirm;
+        t.add_param(go);
+        let mut state = ParamDef::new("button/go-state", ParamKind::Text, "Go live state");
+        state.readonly = true;
+        t.add_param(state);
+
+        let pages = control_pages(&t);
+        let shape: Vec<String> = pages
+            .iter()
+            .flat_map(|p| p.sections.iter().map(move |s| (p, s)))
+            .map(|(p, s)| {
+                let names: Vec<&str> = s.controls.iter().map(|c| c.name.as_str()).collect();
+                format!("{}, {}: {}", p.id, s.title, names.join(", "))
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "group-light, Lights: Stage",
+                "group-light, Hall: Hall, Hall brightness",
+                "group-button, Buttons: Go live, Go live state",
+            ]
+        );
+        let c = &pages[1].sections[0].controls;
+        assert_eq!((c[0].style, c[0].confirm), (ControlStyle::Button, true));
+        assert_eq!((c[1].style, c[1].confirm), (ControlStyle::Reading, false));
     }
 }
