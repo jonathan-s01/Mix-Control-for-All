@@ -41,13 +41,19 @@ Try the demo console starts a fake X32 inside the app, so you can try everything
 
 ## Tests
 
-testDemoConsoleWithoutServer needs no server. The other UI tests connect to a local server and run Xcode's accessibility audit on the connect screen and the panel. Start the server with a fixed pairing code first:
+testDemoConsoleWithoutServer needs no server. The other UI tests connect to a local server and run Xcode's accessibility audit on every main screen. The config adds pretend lights, sent only to this Mac, to test a device that is not a mixer. Start the server with a fixed pairing code first:
 
-cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810
+mkdir -p target/ui-test && cp apple/SwitchboardUITests/server-config.json target/ui-test/config.json
+
+cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810 --data-dir target/ui-test
 
 Then run: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' test
 
 The fixed code is for testing only. Never use it on a shared network.
+
+## Devices that are not mixers
+
+Home Assistant, lighting and Companion get a page for each of their groups, under Pages. Each kind of control is what you would expect: lights are switches, brightness is adjustable, and Companion buttons are buttons. With more than one device, choose between them with Device, under Server in the sidebar.
 
 ## Custom panels
 

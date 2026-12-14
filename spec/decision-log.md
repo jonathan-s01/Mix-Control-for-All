@@ -243,3 +243,6 @@ A second driver, companion_buttons, follows whole Companion pages. Each button w
 - Changes are passed on about three times a second at most. A button that flashes slowly is still announced each time it changes. Saying "flashing red" once instead would be better, and is not done.
 - The companion driver stays as it is. It needs no setup and is the only one that reads variables.
 Reason: spec M8, and Companion's grid means nothing without sight of it.
+## 2026-12-13: The iPad app shows devices that are not mixers
+Home Assistant, lighting and Companion showed nothing in the iPad app except on a custom panel. The core now gives one page for each top-level group that the strip pages and the scene list do not cover, and the app draws each control as what it is: an adjustable value, a switch, a button, a choice, text or a reading. A control that is alone in its group goes under the page's own title, so a list of plugs is not a list of headings. Groups with several controls get a heading each. With several devices, the app opens on the first one that is a mixer, and switching device opens that device's first page.
+Reason: spec 9.4.
