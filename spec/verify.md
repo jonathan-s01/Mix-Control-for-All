@@ -22,14 +22,15 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 16. Meters (spec 7.4): the driver requests /meters with the string /meters/1, renews every 9 seconds, and reads a blob of a little-endian int32 count followed by little-endian floats, linear with 1.0 = 0 dBFS. It assumes 73 floats in this order: 32 channels, 8 aux ins, 8 FX returns, 16 buses, 6 matrices, main left, main right, main mono. Clipping is taken as -0.5 dBFS or above. Check all of this on a real console; the fake console uses the same assumptions, so the tests cannot catch a mistake here. See sb-driver-x32/src/map.rs (meter_layout).
 17. Mackie Control on the iCON Platform Nano (spec 10.6). Checked on 2026-12-12 with Jonathan's Nano (port "PlatformNano V2.10") with a MIDI monitor: everything on channel 1; fader as pitch bend, full 0 to 16383, and the motor follows pitch bend sent to it; fader touch notes 104 and up; mute 16, solo 8, record arm 0, select 24 and up; knobs as controllers 16 to 23 in sign-magnitude; bank 46 and 47; transport 91 to 95; scrub 101; jog controller 60; the multi-buttons send the standard notes 50 to 90 depending on their layer; LEDs follow note-on; the LCD shows sysex text. The Nano behaves as 8 strips with one fader: its channel buttons send no notes of their own but select N plus a touch on fader N (and bank plus select at the edges), its 5-8 button switches the top knobs between strips 1 to 4 and 5 to 8 without sending anything, and its lock button sends nothing. Still to check: which knob the big knob is (it also sent controller 16), the arrow and zoom buttons (96 to 100), and the master button. See sb-surface/src/profile.rs.
 18. midir on Linux (ALSA), macOS (CoreMIDI) and Windows: port names, and that unplugging a surface ends the connection so it is found again when plugged back in. Tested only in CI builds, never with a device.
-
 19. Home Assistant (spec M7): the WebSocket messages (auth, get_states, subscribe_events, call_service and the services used) follow the documented API but were tested only against a fake. Check against a real Home Assistant, including how fast state_changed arrives after a call, and which entities need wss.
 20. Art-Net and sACN packets (spec M7) were checked byte by byte against the published layouts in unit tests, not against a real node or a protocol analyser. Check with sACNView or a real node, including multicast on a Raspberry Pi.
+21. Companion's HTTP remote control API (spec M8). Read from the documentation and source of Companion 5.1.4 (companion/lib/Service/HttpApi.ts), never tried against a running Companion: it is on by default on port 8000; a press answers 200, or 204 when there is no button at that place; 403 means the API is turned off; a variable that does not exist answers 404; versions without /api/connections answer 404 rather than refusing. Also check that HTTP/1.0 requests are accepted. The fake Companion in the tests makes the same assumptions. See sb-driver-companion.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).
 - Maillot's X32 emulator availability (spec 7.5).
-- uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs, Companion APIs.
+- uniffi-bindgen-cs maturity, tvOS Rust target, iPadOS 17 APIs.
 
 ## Confirmed
 

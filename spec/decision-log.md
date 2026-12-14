@@ -179,3 +179,15 @@ Reason: spec M7 and section 12. Several edge cases came from a review on Jonatha
 ## 2026-12-13: Art-Net and sACN written in-house, fixtures as channel groups
 sb-driver-dmx builds ArtDmx and E1.31 data packets itself rather than using a crate, since both are a few dozen bytes of header. Fixtures are a name, universe, start address and channel names; each channel is a percentage, scaled by a master level and cut by a blackout. Frames go out on change, at most 40 a second, and every second regardless. sACN can go to each universe's multicast group. Overlapping fixtures and out-of-range addresses are refused with the fixtures named.
 Reason: spec M7 and 4.4. No fixture library in v1.
+
+## 2026-12-13: Companion is reached over its HTTP remote control API
+sb-driver-companion presses buttons with POST /api/location/PAGE/ROW/COLUMN/press and reads variables with GET /api/variable/CONNECTION/NAME/value, or /api/custom-variable/NAME/value for custom ones. Companion offers four ways in:
+- HTTP remote control: on by default, needs no login, confirms each press, and reads both kinds of variable. Chosen.
+- TCP and UDP commands: the port must be turned on first, and only custom variables can be read.
+- The REST API new in 5.1: off by default, needs a token, and covers connections and surfaces rather than buttons and variables.
+- Satellite: made for button surfaces. It would push button text and colours as they change, so it is worth another look if polling proves too slow or if button state should be spoken.
+Reason: spec M8. It works with no setup in Companion and can tell a press that worked from one that found no button.
+
+## 2026-12-13: Companion buttons and variables are named in the config
+The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
+Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
