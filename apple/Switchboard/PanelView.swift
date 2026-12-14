@@ -6,6 +6,7 @@ import UIKit
 /// Where the sidebar leads.
 enum Destination: Hashable {
     case page(String)
+    case controls(String)
     case custom(String)
     case managePanels
     case scenes
@@ -17,6 +18,10 @@ struct PanelView: View {
     @Environment(AppModel.self) private var model
     @State private var selection: Destination?
     @State private var lockSheet = false
+
+    private var firstPage: Destination? {
+        model.pages.first.map { .page($0.id) } ?? model.controlPages.first.map { .controls($0.id) }
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -60,6 +65,12 @@ struct PanelView: View {
                         }
                         .sidebarRow(selected: selection == .page(page.id))
                     }
+                    ForEach(model.controlPages, id: \.id) { page in
+                        NavigationLink(value: Destination.controls(page.id)) {
+                            Text(page.title)
+                        }
+                        .sidebarRow(selected: selection == .controls(page.id))
+                    }
                 }
                 Section {
                     SidebarHeading("Server").sidebarRow(selected: false)
@@ -98,6 +109,12 @@ struct PanelView: View {
                     } else {
                         ContentUnavailableView("This page is no longer available", systemImage: "questionmark")
                     }
+                case let .controls(id):
+                    if let page = model.controlPages.first(where: { $0.id == id }) {
+                        ControlPageView(page: page)
+                    } else {
+                        ContentUnavailableView("This page is no longer available", systemImage: "questionmark")
+                    }
                 case let .custom(id):
                     CustomPanelView(panelId: id)
                 case .managePanels:
@@ -110,19 +127,24 @@ struct PanelView: View {
                     ContentUnavailableView(
                         "Choose a page",
                         systemImage: "slider.vertical.3",
-                        description: Text(model.pages.isEmpty ? "The server has no pages for this device yet." : "Pick Inputs, Buses or another page from the list.")
+                        description: Text(model.pages.isEmpty && model.controlPages.isEmpty ? "The server has no pages for this device yet." : "Pick Inputs, Buses or another page from the list.")
                     )
                 }
             }
         }
         .onAppear {
-            if selection == nil, let first = model.pages.first {
-                selection = .page(first.id)
-            }
+            if selection == nil { selection = firstPage }
             UIApplication.shared.isIdleTimerDisabled = Settings.keepAwake
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .sheet(isPresented: $lockSheet) { LockSheet() }
+        .onChange(of: model.deviceId) { _, _ in
+            // The old device's page means nothing on the new one.
+            switch selection {
+            case .page, .controls, nil: selection = firstPage
+            default: break
+            }
+        }
         .onChange(of: model.locked) { _, locked in
             model.announcer.say(locked ? "The controls are locked." : "The controls are unlocked.", priority: .high)
         }
@@ -291,7 +313,7 @@ struct ExpandedStripRow: View {
             Text("\(strip.name), \(strip.numberLabel)")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 12) {
+            SideBySideOrStacked {
                 if let fader = strip.fader {
                     FaderControl(path: fader, name: "Level", position: s?.levelPosition, entry: $entry, testId: strip.id)
                 }
@@ -306,7 +328,7 @@ struct ExpandedStripRow: View {
                     ToggleButton(path: solo, title: "Solo", on: s?.soloed == true, onText: "soloed", offText: "not soloed")
                 }
             }
-            HStack(spacing: 12) {
+            SideBySideOrStacked {
                 if let pan = strip.pan {
                     KnobControl(path: pan, name: "Pan", down: "Pan left", up: "Pan right")
                 }
@@ -328,6 +350,18 @@ struct ExpandedStripRow: View {
         .accessibilityLabel(s?.label ?? strip.name)
         .accessibilityIdentifier("strip \(strip.id)")
         .sheet(item: $entry) { EntrySheet(target: $0) }
+    }
+}
+
+/// Puts controls in a row, or one under another when the text is too large for a row.
+struct SideBySideOrStacked<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12, content: content)
+            VStack(alignment: .leading, spacing: 12, content: content)
+        }
     }
 }
 
