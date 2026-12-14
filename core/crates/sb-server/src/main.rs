@@ -206,6 +206,21 @@ fn device_driver(
             sb_driver_dmx::build(&opts)?;
             Ok((Box::new(sb_driver_dmx::DmxDriver::new(opts)), address))
         }
+        "companion" => {
+            let list = |v: &Option<serde_json::Value>| v.clone().unwrap_or_else(|| serde_json::json!([]));
+            let opts: sb_driver_companion::CompanionOptions = serde_json::from_value(serde_json::json!({
+                "buttons": list(&d.buttons),
+                "variables": list(&d.variables),
+                "poll_ms": d.poll_ms.unwrap_or(1000),
+            }))
+            .map_err(|e| format!("its buttons or variables are not valid: {e}"))?;
+            sb_driver_companion::build(&opts)?;
+            let host = d.host.as_deref().unwrap_or("127.0.0.1");
+            Ok((
+                Box::new(sb_driver_companion::CompanionDriver::new(opts)),
+                resolve(host, port(sb_driver_companion::DEFAULT_PORT))?,
+            ))
+        }
         other => Err(format!("the {other} driver is not available.")),
     }
 }
@@ -352,6 +367,9 @@ async fn main() -> anyhow::Result<()> {
             token_file: None,
             fixtures: None,
             multicast: None,
+            buttons: None,
+            variables: None,
+            poll_ms: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());

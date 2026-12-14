@@ -1491,6 +1491,7 @@ dependencies = [
  "sb-announce",
  "sb-config",
  "sb-driver-api",
+ "sb-driver-companion",
  "sb-driver-dmx",
  "sb-driver-ha",
  "sb-driver-mock",

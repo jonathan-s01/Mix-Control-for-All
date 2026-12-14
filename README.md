@@ -75,7 +75,7 @@ With a server, sb can also build custom panels: templates lists the built-in tem
 
 ### Home Assistant and lighting
 
-The server can also control Home Assistant and send Art-Net or sACN to lighting. spec/config/examples/x32-home-assistant-lights.json shows both.
+The server can also control Home Assistant and send Art-Net or sACN to lighting. spec/config/examples/x32-home-assistant-lights-companion.json shows both.
 
 For Home Assistant, make a long-lived access token in your Home Assistant profile, save it in a text file in the data folder, and name that file in token_file. The token never goes in config.json, because apps can read the config. Lights, switches, toggles, fans, blinds, locks, media players, thermostats, numbers, scenes, scripts and sensors appear as parameters, grouped by kind and named by their friendly names. Locks, and garage doors, gates and doors that move, ask for a second press.
 

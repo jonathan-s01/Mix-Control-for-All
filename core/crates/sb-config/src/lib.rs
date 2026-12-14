@@ -79,6 +79,15 @@ pub struct DeviceEntry {
     /// sACN: send to each universe's multicast group instead of the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multicast: Option<bool>,
+    /// Companion: buttons, by page, row and column, with spoken names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Json>,
+    /// Companion: variables to read, as connection:name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variables: Option<Json>,
+    /// Companion: milliseconds between reads of the variables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_ms: Option<u64>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -330,6 +339,9 @@ mod tests {
             token_file: None,
             fixtures: None,
             multicast: None,
+            buttons: None,
+            variables: None,
+            poll_ms: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

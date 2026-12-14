@@ -23,6 +23,7 @@ sb-panel.workspace = true
 sb-surface.workspace = true
 sb-driver-dmx.workspace = true
 sb-driver-ha.workspace = true
+sb-driver-companion.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

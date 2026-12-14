@@ -42,6 +42,36 @@
           ]
         }
       ]
+    },
+    {
+      "id": "companion",
+      "driver": "companion",
+      "name": "Companion",
+      "host": "127.0.0.1",
+      "buttons": [
+        {
+          "id": "start-stream",
+          "name": "Start stream",
+          "page": 1,
+          "row": 0,
+          "column": 0,
+          "confirm": true
+        },
+        {
+          "id": "next-slide",
+          "name": "Next slide",
+          "page": 1,
+          "row": 0,
+          "column": 1
+        }
+      ],
+      "variables": [
+        {
+          "id": "stream-status",
+          "name": "Stream status",
+          "variable": "obs:streaming"
+        }
+      ]
     }
   ]
 }

@@ -85,7 +85,8 @@
             "mock",
             "home_assistant",
             "artnet",
-            "sacn"
+            "sacn",
+            "companion"
           ]
         },
         "name": {
@@ -100,7 +101,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535,
-          "description": "Defaults: X32 10023, Home Assistant 8123, Art-Net 6454, sACN 5568."
+          "description": "Defaults: X32 10023, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000."
         },
         "max_messages_per_second": {
           "type": "integer",
@@ -157,6 +158,77 @@
         "multicast": {
           "type": "boolean",
           "description": "sACN: send to each universe's multicast group."
+        },
+        "buttons": {
+          "type": "array",
+          "description": "Companion: buttons to show as actions.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "page",
+              "row",
+              "column"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "row": {
+                "type": "integer"
+              },
+              "column": {
+                "type": "integer"
+              },
+              "confirm": {
+                "type": "boolean",
+                "description": "Ask for a second press first."
+              }
+            }
+          }
+        },
+        "variables": {
+          "type": "array",
+          "description": "Companion: variables to read aloud.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "variable"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "variable": {
+                "type": "string",
+                "description": "connection:name, for example obs:streaming, or custom:name."
+              }
+            }
+          }
+        },
+        "poll_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "description": "Companion: milliseconds between reads of the variables. Default 1000."
         }
       }
     },
