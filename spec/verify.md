@@ -25,6 +25,7 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 19. Home Assistant (spec M7): the WebSocket messages (auth, get_states, subscribe_events, call_service and the services used) follow the documented API but were tested only against a fake. Check against a real Home Assistant, including how fast state_changed arrives after a call, and which entities need wss.
 20. Art-Net and sACN packets (spec M7) were checked byte by byte against the published layouts in unit tests, not against a real node or a protocol analyser. Check with sACNView or a real node, including multicast on a Raspberry Pi.
 21. Companion's HTTP remote control API (spec M8). Read from the documentation and source of Companion 5.1.4 (companion/lib/Service/HttpApi.ts), never tried against a running Companion: it is on by default on port 8000; a press answers 200, or 204 when there is no button at that place; 403 means the API is turned off; a variable that does not exist answers 404; versions without /api/connections answer 404 rather than refusing. Also check that HTTP/1.0 requests are accepted. The fake Companion in the tests makes the same assumptions. See sb-driver-companion.
+22. Web client (spec M9): tested in Chromium only, by accessible names, keyboard and axe-core. Check with VoiceOver in Safari on a Mac, an iPad and an iPhone, and with NVDA in Firefox or Chrome on Windows. web/README.md has a step by step list.
 
 ## Open, not used by code yet
 

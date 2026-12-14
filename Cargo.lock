@@ -1486,6 +1486,7 @@ dependencies = [
  "clap",
  "getrandom",
  "hostname",
+ "httparse",
  "mdns-sd",
  "midir",
  "sb-announce",

@@ -32,6 +32,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 getrandom.workspace = true
+httparse.workspace = true
 sha2 = "0.11"
 mdns-sd.workspace = true
 hostname = "0.4"
