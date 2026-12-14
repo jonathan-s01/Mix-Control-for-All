@@ -373,6 +373,8 @@ async fn main() -> anyhow::Result<()> {
             port,
             max_messages_per_second: None,
             token_file: None,
+            tls: None,
+            cert_file: None,
             fixtures: None,
             multicast: None,
             buttons: None,
