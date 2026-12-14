@@ -18,6 +18,7 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 - spec/protocol holds the JSON Schema for the sync protocol between server and clients, with examples.
 - core/crates holds the Rust core. Each crate has one job; the spec, section 4.3, lists them.
 - apple holds the SwiftUI app for iPad. apple/README.md says how to build it.
+- web holds the client for web browsers. web/README.md says how to use and test it.
 - tools holds build scripts.
 - templates holds panel templates.
 
@@ -97,6 +98,9 @@ With no layers in the config, a 15-key deck is set up like this:
 Hold hear, the last key, and press another to find out what it does without using it. Each key shows its channel and state in large text, yellow when on. Smaller decks have fewer rows, and on the Stream Deck Plus the knobs are faders. A one-row deck, such as the Pedal, only speaks until you give it layers.
 
 Keys are named key1, key2 and so on in reading order, for your own layers. With more than one deck, sb-server decks lists serial numbers; put one in port.
+### In a web browser
+
+The server also serves a web client. Open the address it prints, or http://localhost:8650 on the same computer, and type the pairing code. web/README.md says what it can do.
 
 ### Home Assistant and lighting
 

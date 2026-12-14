@@ -11,6 +11,7 @@ pub mod editor;
 pub mod midi_port;
 pub mod speak;
 pub mod surfaces;
+pub mod web;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -108,6 +109,7 @@ impl Server {
             };
             let me = self.clone();
             tokio::spawn(async move {
+                let Some(stream) = web::route(stream).await else { return };
                 match transport::accept(stream).await {
                     Ok(conn) => me.handle(conn).await,
                     Err(e) => tracing::warn!("WebSocket handshake with {peer} failed: {e}"),

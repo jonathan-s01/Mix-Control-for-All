@@ -124,6 +124,9 @@ fn parse_number(def: &ParamDef, s: &str) -> Result<Value, EntryError> {
     let (min, max) = range_of(def);
     let opts = FormatOptions::default();
     let err = || {
+        if def.range.is_none() {
+            return EntryError("Enter a number.".into());
+        }
         EntryError(format!(
             "Enter a value from {} to {}.",
             speak_value(def, &Value::Number(min), opts),
@@ -248,5 +251,12 @@ mod tests {
         d.max_len = Some(12);
         assert_eq!(parse_entry(&d, " Vocal 1 "), Ok(Value::Text("Vocal 1".into())));
         assert!(parse_entry(&d, "a very long channel name").is_err());
+    }
+
+    #[test]
+    fn a_number_without_a_range_is_not_explained_with_huge_limits() {
+        let d = ParamDef::new("x/y", ParamKind::Number, "Y");
+        assert_eq!(parse_entry(&d, "loud").unwrap_err().0, "Enter a number.");
+        assert_eq!(parse_entry(&d, "-250").unwrap(), Value::Number(-250.0));
     }
 }
