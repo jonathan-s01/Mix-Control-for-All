@@ -171,3 +171,15 @@ Reason: spec 10.3 to 10.5 and 12.
 ## 2026-12-12: The Platform Nano is an 8-strip Mackie Control surface
 Testing the Nano showed it keeps a current strip among 8, moves its one fader to it, and reports moves as select N plus a touch on fader N. So it is configured with 8 strips: banks move by 8, and the channel buttons are handled by the Nano itself. Knobs and strip buttons are read for all 8 strips whatever the number of faders. The surface remembers the strip last selected or touched and where-am-I names it. A press on a button with no binding says its name and "not used", so a blind user knows the press arrived. A binding may set strip to act on another strip's channel.
 Reason: spec 10.6, from hardware testing.
+
+## 2026-12-13: Companion is reached over its HTTP remote control API
+sb-driver-companion presses buttons with POST /api/location/PAGE/ROW/COLUMN/press and reads variables with GET /api/variable/CONNECTION/NAME/value, or /api/custom-variable/NAME/value for custom ones. Companion offers four ways in:
+- HTTP remote control: on by default, needs no login, confirms each press, and reads both kinds of variable. Chosen.
+- TCP and UDP commands: the port must be turned on first, and only custom variables can be read.
+- The REST API new in 5.1: off by default, needs a token, and covers connections and surfaces rather than buttons and variables.
+- Satellite: made for button surfaces. It would push button text and colours as they change, so it is worth another look if polling proves too slow or if button state should be spoken.
+Reason: spec M8. It works with no setup in Companion and can tell a press that worked from one that found no button.
+
+## 2026-12-13: Companion buttons and variables are named in the config
+The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
+Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
