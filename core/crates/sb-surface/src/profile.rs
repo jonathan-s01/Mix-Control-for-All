@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use crate::config::{
-    Action, ControlKind, GenericControl, LayerConfig, LayerMode, MsgPattern, ProfileConfig, Relative, SurfaceBinding,
+    Action, BankConfig, ControlKind, GenericControl, LayerConfig, LayerMode, MsgPattern, ProfileConfig, Relative,
+    SurfaceBinding,
 };
 use crate::midi::{Combiner, MidiMsg, Parser, Wide};
 
@@ -237,6 +238,7 @@ impl Profile {
                     name: "Channels".into(),
                     mode: LayerMode::Base,
                     key: None,
+                    bank: None,
                     bindings: b,
                 }]
             }
@@ -264,6 +266,7 @@ fn mc_layers(strips: u8) -> Vec<LayerConfig> {
             name: "Channels".into(),
             mode: LayerMode::Base,
             key: None,
+            bank: None,
             bindings: vec![
                 bind("fader*", param("ch/${nn}/fader")),
                 bind("mute*", param("ch/${nn}/mute")),
@@ -289,6 +292,10 @@ fn mc_layers(strips: u8) -> Vec<LayerConfig> {
             name: "Buses".into(),
             mode: LayerMode::Latching,
             key: Some("flip".into()),
+            bank: Some(BankConfig {
+                count: 16,
+                noun: "bus".into(),
+            }),
             bindings: vec![
                 bind("fader*", param("bus/${nn}/fader")),
                 bind("mute*", param("bus/${nn}/mute")),

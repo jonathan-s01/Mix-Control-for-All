@@ -191,3 +191,15 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: A surface layer can bank across its own things
+A layer may have a bank of its own, with a count and a noun. It then keeps its own place, says its own noun ("Buses 9 to 16"), and stops at its own last one. A layer without one uses the bank of the layer below. The built-in Buses layer has 16 buses. A control that falls through to a lower layer uses that layer's bank. Before this, the last live test could reach "Buses, over Channels. Channels 17 to 24", where no strip had anything on it.
+Reason: spec 10.5, from hardware testing.
+
+## 2026-12-13: No mute or solo was announced in the last Nano test
+The log of the live test has no mute or solo line. The likely cause is that no mute or solo press reached the server:
+- Every mute or solo press that arrives is announced and logged, whatever the layer, bank or value. A test now feeds all 16 buttons as the raw messages the Nano sent in the earlier capture.
+- A press on a button with no use is logged as "not used", and there is no such line for an unknown button.
+- Jonathan said the Nano's Lock may have been on during that test.
+This is a conclusion from the log and the code, not a repeat of the test. So the next test can settle it, the server now logs any press that does nothing, with its raw bytes.
+Reason: spec 10.6. Still to check on the Nano with Lock off: VERIFY item 17.

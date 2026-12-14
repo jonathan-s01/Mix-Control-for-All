@@ -266,6 +266,10 @@ pub struct LayerConfig {
     /// For overlays: the button that switches it.
     #[serde(default)]
     pub key: Option<String>,
+    /// What the strips bank across on this layer, if not the surface's own channels, for example
+    /// 16 buses. The layer then keeps its own place, and is named by its own noun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<BankConfig>,
     /// Bindings. A control unbound here falls through to the layer below.
     #[serde(default)]
     pub bindings: Vec<SurfaceBinding>,

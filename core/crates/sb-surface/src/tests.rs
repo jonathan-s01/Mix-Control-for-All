@@ -178,26 +178,65 @@ fn layers_overlay_fall_through_and_where_am_i() {
     let w = world();
     let mut s = surface(8);
     let e = s.handle(&ev("flip", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Buses, over Channels. Channels 1 to 8"]);
+    assert_eq!(says(&e), vec!["Buses, over Channels. Buses 1 to 8"]);
     assert_eq!(feedback(&e, "flip"), vec![&Out::Led(true)]);
     let e = s.handle(&ev("fader2", Input::Touch), &w, 0);
     assert_eq!(
         says(&e)[0].split(", ").take(2).collect::<Vec<_>>(),
         vec!["Fader 2", "Bus 2"]
     );
-    // Bank buttons are not bound on the bus layer: they fall through to channels.
+    // The bus layer banks across its own 16 buses, so every strip always has one.
     let e = s.handle(&ev("bank_right", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Channels 9 to 16"]);
+    assert_eq!(says(&e), vec!["Buses 9 to 16"]);
     let e = s.handle(&ev("rec1", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Buses, over Channels. Channels 9 to 16. On Bus 10"]);
-    // Bus 17 does not exist: that strip is silent rather than falling through.
+    assert_eq!(says(&e), vec!["Buses, over Channels. Buses 9 to 16. On Bus 10"]);
     let e = s.handle(&ev("fader8", Input::Touch), &w, 0);
     assert_eq!(says(&e), vec!["Fader 8, Bus 16, unknown"]);
+    let e = s.handle(&ev("bank_right", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Already at the last bus. Buses 9 to 16"]);
+    // Channels stay where they were, and so do the buses.
+    let e = s.handle(&ev("flip", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Buses off. Channels. Channels 1 to 8. On Channel 8"]);
     s.handle(&ev("bank_right", Input::Press), &w, 0);
+    s.handle(&ev("bank_right", Input::Press), &w, 0);
+    let e = s.handle(&ev("flip", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Buses, over Channels. Buses 9 to 16. On Bus 16"]);
+}
+
+#[test]
+fn a_layer_with_no_bank_of_its_own_follows_the_one_below() {
+    let w = world();
+    let base = surface(8);
+    let mut layers = base.layers().to_vec();
+    layers[1].bank = None;
+    let mut s = Surface::new(SurfaceConfig {
+        layers,
+        ..base.config().clone()
+    });
+    for _ in 0..2 {
+        s.handle(&ev("bank_right", Input::Press), &w, 0);
+    }
+    let e = s.handle(&ev("flip", Input::Press), &w, 0);
+    assert_eq!(says(&e), vec!["Buses, over Channels. Channels 17 to 24"]);
+    // Bus 18 does not exist: that strip is silent rather than falling through.
     let e = s.handle(&ev("fader2", Input::Touch), &w, 0);
     assert_eq!(says(&e), vec!["Fader 2, nothing assigned"]);
-    let e = s.handle(&ev("flip", Input::Press), &w, 0);
-    assert_eq!(says(&e), vec!["Buses off. Channels. Channels 17 to 24. On Channel 18"]);
+}
+
+#[test]
+fn every_mute_and_solo_button_speaks_from_raw_midi() {
+    // The Platform Nano sends mute as notes 16 to 23 and solo as notes 8 to 15.
+    let w = world();
+    for strip in 0..8u8 {
+        for (note, what) in [(16, "mute"), (8, "solo")] {
+            let mut s = surface(8);
+            let e = s.feed(&[0x90, note + strip, 127, 0x90, note + strip, 0], &w, 0);
+            let path = format!("ch/{:02}/{what}", strip + 1);
+            assert_eq!(sets(&e).len(), 1, "{path}");
+            assert_eq!(sets(&e)[0].0, path);
+            assert!(says(&e)[0].contains(what), "{path}: {:?}", says(&e));
+        }
+    }
 }
 
 #[test]
@@ -222,6 +261,7 @@ fn buttons_toggle_preview_modifier_and_confirm() {
             name: "Main".into(),
             mode: LayerMode::Base,
             key: None,
+            bank: None,
             bindings: vec![SurfaceBinding {
                 control: "mute1".into(),
                 strip: None,

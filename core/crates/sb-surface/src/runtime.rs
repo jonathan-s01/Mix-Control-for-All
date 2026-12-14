@@ -11,7 +11,7 @@ use sb_model::{
     value_at,
 };
 
-use crate::config::{Action, ControlKind, LayerConfig, LayerMode, SurfaceConfig};
+use crate::config::{Action, BankConfig, ControlKind, LayerConfig, LayerMode, SurfaceConfig};
 use crate::profile::{ControlInfo, Feedback, Input, InputEvent, Out, Profile};
 
 /// Second activation window for confirm-mode parameters (spec 12).
@@ -78,7 +78,8 @@ pub struct Surface {
     controls: Vec<ControlInfo>,
     layers: Vec<LayerConfig>,
     strips: u32,
-    bank: u32,
+    /// Where each bank is: the surface's own under None, and one for each layer that has its own.
+    banks: HashMap<Option<String>, u32>,
     latched: HashSet<String>,
     held: HashSet<String>,
     touched: HashSet<String>,
@@ -119,7 +120,7 @@ impl Surface {
             controls,
             layers,
             strips,
-            bank: 0,
+            banks: HashMap::new(),
             latched: HashSet::new(),
             held: HashSet::new(),
             touched: HashSet::new(),
@@ -149,7 +150,29 @@ impl Surface {
 
     /// The first channel the strips show, counting from 1.
     pub fn bank_start(&self) -> u32 {
-        self.bank + 1
+        self.offset(self.top()) + 1
+    }
+
+    /// The highest active layer.
+    fn top(&self) -> usize {
+        self.layers.iter().rposition(|l| self.layer_active(l)).unwrap_or(0)
+    }
+
+    /// The bank a layer uses: its own, or that of the nearest active layer below it that has
+    /// one, or the surface's.
+    fn bank_of(&self, layer: usize) -> (Option<String>, &BankConfig) {
+        self.layers
+            .iter()
+            .take(layer + 1)
+            .rev()
+            .filter(|l| self.layer_active(l))
+            .find_map(|l| l.bank.as_ref().map(|b| (Some(l.id.clone()), b)))
+            .unwrap_or((None, &self.config.bank))
+    }
+
+    /// How many channels a layer's strips are past the first.
+    fn offset(&self, layer: usize) -> u32 {
+        self.banks.get(&self.bank_of(layer).0).copied().unwrap_or(0)
     }
 
     /// True if the surface cannot preview on touch, so previews need the modifier.
@@ -358,31 +381,31 @@ impl Surface {
     }
 
     fn move_bank(&mut self, by: i32, world: &dyn World, out: &mut Vec<Effect>) {
-        let last = self.config.bank.count.saturating_sub(self.strips);
-        let next = (i64::from(self.bank) + i64::from(by)).clamp(0, i64::from(last));
+        let top = self.top();
+        let (key, bank) = self.bank_of(top);
+        let now = self.offset(top);
+        let last = bank.count.saturating_sub(self.strips);
+        let next = (i64::from(now) + i64::from(by)).clamp(0, i64::from(last));
         let next = u32::try_from(next).unwrap_or(0);
-        if next == self.bank {
+        if next == now {
             let edge = if by < 0 { "first" } else { "last" };
             say(
                 out,
-                format!(
-                    "Already at the {edge} {}. {}",
-                    self.config.bank.noun,
-                    self.bank_text(world)
-                ),
+                format!("Already at the {edge} {}. {}", bank.noun, self.bank_text(world)),
                 SayKind::Layer,
             );
             return;
         }
-        self.bank = next;
+        self.banks.insert(key, next);
         say(out, self.bank_text(world), SayKind::Layer);
         out.extend(self.refresh(world));
     }
 
     /// "Channels 9 to 16", or for one strip "Channel 9, Vocal 1".
     fn bank_text(&self, world: &dyn World) -> String {
-        let noun = &self.config.bank.noun;
-        let first = self.bank + 1;
+        let (_, bank) = self.bank_of(self.top());
+        let noun = &bank.noun;
+        let first = self.bank_start();
         if self.strips == 1 {
             let name = self
                 .controls
@@ -402,8 +425,8 @@ impl Surface {
                 _ => plain,
             }
         } else {
-            let last = (self.bank + self.strips).min(self.config.bank.count);
-            format!("{}s {first} to {last}", capital(noun))
+            let last = (first + self.strips - 1).min(bank.count);
+            format!("{} {first} to {last}", capital(&plural(noun)))
         }
     }
 
@@ -445,17 +468,24 @@ impl Surface {
 
     /// The binding for a control on the highest active layer that binds it.
     fn resolve(&self, control: &str, world: &dyn World) -> Option<Resolved> {
-        for l in self.layers.iter().rev().filter(|l| self.layer_active(l)) {
+        for (i, l) in self
+            .layers
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, l)| self.layer_active(l))
+        {
             let Some(b) = l.bindings.iter().find(|b| matches_control(&b.control, control)) else {
                 continue;
             };
             let strip = b.strip.or_else(|| strip_number(control)).unwrap_or(1);
-            let n = self.bank + strip;
+            let n = self.offset(i) + strip;
+            let count = self.bank_of(i).1.count;
             let render = |t: &str| t.replace("${nn}", &format!("{n:02}")).replace("${n}", &n.to_string());
             let (action, exists) = match &b.action {
                 Action::Param { target } => {
                     let t = render(target);
-                    let exists = n <= self.config.bank.count || !target.contains("${");
+                    let exists = n <= count || !target.contains("${");
                     let exists = exists && world.tree().param(&t).is_some();
                     (Action::Param { target: t }, exists)
                 }
@@ -479,7 +509,7 @@ impl Surface {
         let pos = self.position(id);
         let what = match r.map(|r| (&r.action, r.exists)) {
             Some((Action::Param { target } | Action::Speak { target }, true)) => self.describe(target, world),
-            Some((Action::Bank { by }, _)) => Some(format!("moves {} by {by}", self.config.bank.noun)),
+            Some((Action::Bank { by }, _)) => Some(format!("moves {} by {by}", self.bank_of(self.top()).1.noun)),
             Some((Action::WhereAmI, _)) => Some("where am I".into()),
             _ => None,
         };
@@ -654,6 +684,15 @@ fn label(def: &ParamDef, tree: &ParamTree) -> String {
 fn strip_label(def: &ParamDef, tree: &ParamTree) -> String {
     tree.group(&def.group)
         .map_or_else(|| def.name.clone(), |g| g.name.clone())
+}
+
+/// "channels", "buses", "matrices".
+fn plural(noun: &str) -> String {
+    if let Some(stem) = noun.strip_suffix("ix") {
+        return format!("{stem}ices");
+    }
+    let es = ["s", "x", "ch", "sh"].iter().any(|e| noun.ends_with(e));
+    format!("{noun}{}", if es { "es" } else { "s" })
 }
 
 fn capital(s: &str) -> String {

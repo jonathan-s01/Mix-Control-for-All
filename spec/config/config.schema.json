@@ -522,19 +522,7 @@
           ]
         },
         "bank": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "count": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Channels to bank across. Default 32."
-            },
-            "noun": {
-              "type": "string",
-              "description": "Spoken word for one channel. Default channel."
-            }
-          }
+          "$ref": "#/$defs/surface_bank"
         },
         "layers": {
           "type": "array",
@@ -691,6 +679,21 @@
         }
       }
     },
+    "surface_bank": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Channels to bank across. Default 32."
+        },
+        "noun": {
+          "type": "string",
+          "description": "Spoken word for one channel. Default channel."
+        }
+      }
+    },
     "surface_layer": {
       "type": "object",
       "additionalProperties": false,
@@ -716,6 +719,10 @@
         "key": {
           "type": "string",
           "description": "For momentary and latching layers: the button that switches it."
+        },
+        "bank": {
+          "$ref": "#/$defs/surface_bank",
+          "description": "What this layer banks across, if not the surface's channels. It keeps its own place."
         },
         "bindings": {
           "type": "array",

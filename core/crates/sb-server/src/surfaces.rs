@@ -141,6 +141,10 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink)
                 let Some(bytes) = bytes else { return };
                 let Some(w) = world(&server, &config.device) else { continue };
                 let effects = surface.feed(&bytes, &w, now_ms());
+                // So a live test can tell a button that did nothing from one that never arrived.
+                if effects.is_empty() && is_press(&bytes) {
+                    tracing::info!("[{}] a button did nothing: {}", config.name, hex(&bytes));
+                }
                 drop(w);
                 if !apply(&server, &mut surface, &link, effects).await {
                     return;
@@ -164,6 +168,15 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink)
             }
         }
     }
+}
+
+/// True for a note-on with a velocity, which is how most surfaces report a press.
+fn is_press(bytes: &[u8]) -> bool {
+    matches!(bytes, [status, _, velocity, ..] if status & 0xF0 == 0x90 && *velocity > 0)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
 }
 
 /// Carries out effects. Returns false if the surface's port has closed.
