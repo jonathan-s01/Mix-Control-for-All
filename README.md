@@ -78,6 +78,25 @@ With a server, sb can also build custom panels: templates lists the built-in tem
 The server can speak through its own computer's loudspeaker, with no app open. On a Mac, add --speak-command say. On Linux, install espeak-ng and add --speak-command "espeak-ng --stdin". To use another voice or speed: --speak-command "say -v Samantha -r 250".
 
 It speaks pairing codes, and everything from a control surface whose announcer is set to server in the config. The text goes to the command's standard input, or in place of {} if the command has it, as in --speak-command "spd-say --wait {}".
+### Stream Deck
+
+An Elgato Stream Deck can control the console directly, with no Companion and no Elgato app. This has not been tried on a real one yet. Build the server with --features streamdeck, and on Linux install libudev-dev first. Quit the Elgato app, since only one program can use the deck. On Linux, let your user open it by putting this line in /etc/udev/rules.d/40-streamdeck.rules, then plug the deck in again:
+
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+
+Add this to surfaces in the config, with your own device's ID:
+
+{ "id": "deck", "name": "Stream Deck", "profile": { "type": "stream_deck" }, "device": "x32-main" }
+
+With no layers in the config, a 15-key deck is set up like this:
+
+- Row 1: mute, for five channels.
+- Row 2: solo, for the same channels.
+- Row 3: back five channels, next five, where am I, buses, and hear.
+
+Hold hear, the last key, and press another to find out what it does without using it. Each key shows its channel and state in large text, yellow when on. Smaller decks have fewer rows, and on the Stream Deck Plus the knobs are faders. A one-row deck, such as the Pedal, only speaks until you give it layers.
+
+Keys are named key1, key2 and so on in reading order, for your own layers. With more than one deck, sb-server decks lists serial numbers; put one in port.
 
 ### Home Assistant and lighting
 

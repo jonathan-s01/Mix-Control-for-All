@@ -4,6 +4,8 @@
 //! pairing, snapshots and coalesced deltas.
 
 pub mod clients;
+#[cfg(feature = "streamdeck")]
+pub mod deck_port;
 pub mod editor;
 #[cfg(feature = "midi")]
 pub mod midi_port;

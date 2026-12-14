@@ -5,6 +5,7 @@
 //! LED feedback, echo suppression and where-am-I.
 
 pub mod config;
+mod deck;
 pub mod midi;
 pub mod profile;
 mod runtime;
