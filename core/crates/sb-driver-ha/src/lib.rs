@@ -6,8 +6,10 @@
 
 pub mod fake;
 pub mod map;
+pub mod tls;
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -22,7 +24,9 @@ use serde_json::{Value as Json, json};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as Frame;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
+
+use crate::tls::Tls;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Reply = oneshot::Sender<std::result::Result<Json, String>>;
@@ -39,6 +43,8 @@ pub struct HaOptions {
     pub token: String,
     /// WebSocket path.
     pub path: String,
+    /// Set to use an encrypted connection (wss).
+    pub tls: Option<Tls>,
     /// How long to wait for connecting, signing in and each reply.
     pub timeout: Duration,
     /// Reconnect backoff steps; the last one repeats.
@@ -51,6 +57,7 @@ impl HaOptions {
         Self {
             token: token.into(),
             path: "/api/websocket".into(),
+            tls: None,
             timeout: Duration::from_secs(5),
             backoff: [1, 2, 5, 10, 30].map(Duration::from_secs).to_vec(),
         }
@@ -179,12 +186,32 @@ async fn send_json(ws: &mut Ws, v: &Json) -> std::result::Result<(), String> {
     ws.send(Frame::text(v.to_string())).await.map_err(|e| e.to_string())
 }
 
-/// Connects, signs in and reads every state. Errors are speakable.
-async fn open(url: &str, opts: &HaOptions) -> std::result::Result<(Ws, Vec<Json>), String> {
-    let (mut ws, _) = tokio::time::timeout(opts.timeout, connect_async(url))
+/// Opens the WebSocket. Errors are speakable.
+async fn dial(address: SocketAddr, opts: &HaOptions) -> std::result::Result<Ws, String> {
+    let (url, connector) = match &opts.tls {
+        None => (format!("ws://{address}{}", opts.path), Connector::Plain),
+        Some(t) => (
+            format!("wss://{}:{}{}", t.host, address.port(), opts.path),
+            Connector::Rustls(tls::client_config(t.cert_file.as_deref())?),
+        ),
+    };
+    let stream = TcpStream::connect(address)
         .await
-        .map_err(|_| "Home Assistant did not answer in time.".to_string())?
         .map_err(|e| format!("Could not reach Home Assistant: {e}"))?;
+    match client_async_tls_with_config(url, stream, None, Some(connector)).await {
+        Ok((ws, _)) => Ok(ws),
+        Err(e) if e.to_string().contains("certificate") => Err(format!(
+            "Home Assistant's certificate is not trusted: {e}. If it is a home-made one, name it in cert_file."
+        )),
+        Err(e) => Err(format!("Could not reach Home Assistant: {e}")),
+    }
+}
+
+/// Connects, signs in and reads every state. Errors are speakable.
+async fn open(address: SocketAddr, opts: &HaOptions) -> std::result::Result<(Ws, Vec<Json>), String> {
+    let mut ws = tokio::time::timeout(opts.timeout, dial(address, opts))
+        .await
+        .map_err(|_| "Home Assistant did not answer in time.".to_string())??;
     let hello = recv_json(&mut ws, opts.timeout).await?;
     if hello["type"] != "auth_required" {
         return Err("That does not look like Home Assistant.".into());
@@ -269,7 +296,7 @@ async fn run(mut ws: Ws, shared: &Shared, cmds: &mut mpsc::UnboundedReceiver<(Js
 }
 
 async fn supervise(
-    url: String,
+    address: SocketAddr,
     opts: HaOptions,
     shared: Arc<Shared>,
     ws: Ws,
@@ -297,7 +324,7 @@ async fn supervise(
         while let Ok(Some((_, reply))) = tokio::time::timeout_at(deadline, cmds.recv()).await {
             let _ = reply.send(Err("not connected".into()));
         }
-        match open(&url, &opts).await {
+        match open(address, &opts).await {
             Ok((conn, states)) => {
                 shared.load(states);
                 let _ = shared.sink.send(DriverEvent::Health(Health::Connected));
@@ -330,8 +357,7 @@ impl Driver for HaDriver {
     }
 
     async fn connect(&mut self, cfg: &DeviceConfig, sink: EventSink) -> Result<()> {
-        let url = format!("ws://{}{}", cfg.address, self.opts.path);
-        let (ws, states) = open(&url, &self.opts).await.map_err(DriverError::BadValue)?;
+        let (ws, states) = open(cfg.address, &self.opts).await.map_err(DriverError::BadValue)?;
         let shared = Arc::new(Shared {
             tree: RwLock::new(Arc::new(ParamTree::new())),
             values: Mutex::new(BTreeMap::new()),
@@ -340,7 +366,13 @@ impl Driver for HaDriver {
         });
         shared.load(states);
         let (tx, rx) = mpsc::unbounded_channel();
-        self.task = Some(tokio::spawn(supervise(url, self.opts.clone(), shared.clone(), ws, rx)));
+        self.task = Some(tokio::spawn(supervise(
+            cfg.address,
+            self.opts.clone(),
+            shared.clone(),
+            ws,
+            rx,
+        )));
         let _ = shared.sink.send(DriverEvent::Health(Health::Connected));
         self.cmds = Some(tx);
         self.shared = Some(shared);

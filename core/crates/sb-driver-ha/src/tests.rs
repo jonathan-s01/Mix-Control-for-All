@@ -120,3 +120,97 @@ async fn read_only_and_failed_calls_are_refused_with_reasons() {
     ));
     assert!(d.set("switch/projector/on", Value::Number(1.0)).await.is_err());
 }
+
+/// A fake Home Assistant with a home-made certificate for "ha.test", and that certificate's
+/// file. `authority` marks it as an authority, as the usual openssl command does.
+async fn encrypted(dir: &std::path::Path, authority: bool) -> (FakeHa, std::path::PathBuf) {
+    use rustls::pki_types::PrivateKeyDer;
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["ha.test".into()]).unwrap();
+    if authority {
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    }
+    let cert = params.self_signed(&key).unwrap();
+    let file = dir.join("cert.pem");
+    std::fs::write(&file, cert.pem()).unwrap();
+    let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+        )
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+    let ha = FakeHa::start_with("secret", states(), move |s| {
+        let a = acceptor.clone();
+        async move { a.accept(s).await.ok() }
+    })
+    .await
+    .unwrap();
+    (ha, file)
+}
+
+async fn try_tls(
+    ha: &FakeHa,
+    host: &str,
+    cert_file: Option<&std::path::Path>,
+) -> std::result::Result<HaDriver, String> {
+    let mut opts = HaOptions::new("secret");
+    opts.tls = Some(Tls {
+        host: host.into(),
+        cert_file: cert_file.map(Into::into),
+    });
+    let mut d = HaDriver::new(opts);
+    let cfg = DeviceConfig {
+        device_id: "home".into(),
+        address: ha.addr(),
+        max_messages_per_second: None,
+    };
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    d.connect(&cfg, tx).await.map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+#[tokio::test]
+async fn an_encrypted_connection_works_with_a_home_made_certificate() {
+    for authority in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (ha, file) = encrypted(dir.path(), authority).await;
+        let d = try_tls(&ha, "ha.test", Some(&file)).await.unwrap();
+        d.set("switch/projector/on", Value::Bool(false)).await.unwrap();
+        assert_eq!(ha.calls().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_that_is_not_trusted_is_refused_before_the_token_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ha, _) = encrypted(dir.path(), true).await;
+    let e = try_tls(&ha, "ha.test", None).await.err().unwrap();
+    assert!(
+        e.contains("certificate is not trusted") && e.contains("cert_file"),
+        "{e}"
+    );
+    // Someone else's certificate for the same name is no better.
+    let other = tempfile::tempdir().unwrap();
+    let (_other_ha, other_file) = encrypted(other.path(), true).await;
+    let e = try_tls(&ha, "ha.test", Some(&other_file)).await.err().unwrap();
+    assert!(e.contains("certificate is not trusted"), "{e}");
+}
+
+#[tokio::test]
+async fn certificate_file_mistakes_are_explained() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ha, _) = encrypted(dir.path(), true).await;
+    let e = try_tls(&ha, "ha.test", Some(&dir.path().join("none.pem")))
+        .await
+        .err()
+        .unwrap();
+    assert!(e.contains("Could not read the certificate file"), "{e}");
+    let empty = dir.path().join("empty.pem");
+    std::fs::write(&empty, "hello").unwrap();
+    let e = try_tls(&ha, "ha.test", Some(&empty)).await.err().unwrap();
+    assert!(e.contains("no usable certificate"), "{e}");
+}
