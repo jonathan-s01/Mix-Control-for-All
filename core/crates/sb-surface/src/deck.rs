@@ -5,7 +5,7 @@
 //! Keys are `key1`, `key2` and so on, in reading order. A key has no number of its own on the
 //! device, so it is spoken by place: "Row 2, key 3".
 
-use crate::config::{Action, ControlKind, LayerConfig, LayerMode, SurfaceBinding};
+use crate::config::{Action, BankConfig, ControlKind, LayerConfig, LayerMode, SurfaceBinding};
 use crate::profile::ControlInfo;
 
 pub(crate) fn controls(columns: u8, rows: u8, knobs: u8) -> Vec<ControlInfo> {
@@ -109,6 +109,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
         name: "Channels".into(),
         mode: LayerMode::Base,
         key: None,
+        bank: None,
         bindings: base,
     }];
     if rows > 1 && columns >= 5 {
@@ -117,6 +118,10 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
             name: "Buses".into(),
             mode: LayerMode::Latching,
             key: Some(key(columns, rows - 1, 4)),
+            bank: Some(BankConfig {
+                count: 16,
+                noun: "bus".into(),
+            }),
             bindings: strips("bus"),
         });
     }
