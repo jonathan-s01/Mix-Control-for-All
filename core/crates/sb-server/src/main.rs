@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
+use sb_announce::{Announcement, Category, Priority, Target};
 use sb_config::{Config, DeviceEntry};
 use sb_driver_api::{DeviceConfig, RefreshScope};
 use sb_driver_mock::{MockX32, MockX32Options};
@@ -38,6 +39,11 @@ struct Args {
     /// Use this fixed 6-digit pairing code. Only for automated tests on your own computer.
     #[arg(long, hide = true)]
     test_pairing_code: Option<String>,
+    /// Speak surfaces whose announcer is "server" aloud on this computer with this command, for
+    /// example "say" on a Mac or "espeak-ng --stdin" on Linux. The text goes to the command's
+    /// standard input, or in place of {} if the command has it, as in "spd-say --wait {}".
+    #[arg(long, value_name = "COMMAND")]
+    speak_command: Option<String>,
     /// Do not advertise the server on the network with mDNS.
     #[arg(long)]
     no_mdns: bool,
@@ -324,6 +330,12 @@ fn spaced(code: &str) -> String {
     code.chars().map(String::from).collect::<Vec<_>>().join(" ")
 }
 
+/// The code as separate digits, twice, so there is time to type it.
+fn spoken_code(device: &str, code: &str) -> String {
+    let digits = code.chars().map(String::from).collect::<Vec<_>>().join(", ");
+    format!("Pairing code for {device}: {digits}. Again: {digits}.")
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -424,17 +436,25 @@ async fn main() -> anyhow::Result<()> {
         println!("No devices are connected. Start with --x32 ADDRESS, or --mock to try a fake console.");
     }
 
-    let display_name = name.clone();
+    // The server does not exist until after this, so the code is spoken once it does.
+    let (codes, mut to_speak) = tokio::sync::mpsc::unbounded_channel();
     let server = Server::new(
         engine,
         store,
         name.clone(),
         Arc::new(move |device: &str, code: &str| {
-            // VERIFY: speaking the code through the server's own audio (spec 14.2) is not built yet.
             println!("Pairing code for {device}: {}", spaced(code));
-            let _ = &display_name;
+            let _ = codes.send(spoken_code(device, code));
         }),
     );
+    let speaker = server.clone();
+    tokio::spawn(async move {
+        while let Some(text) = to_speak.recv().await {
+            let mut a = Announcement::new(text, Priority::High, Category::Action);
+            a.target = Target::ServerAudio;
+            speaker.engine.announce(a);
+        }
+    });
     *server.config.lock().unwrap() = serde_json::to_value(&config)?;
     server.set_files(sb_server::Files::beside(config_path.clone()));
     if let Some(code) = &args.test_pairing_code {
@@ -443,6 +463,11 @@ async fn main() -> anyhow::Result<()> {
         }
         println!("Warning: using a fixed pairing code for testing. Do not use this on a shared network.");
         server.set_fixed_pairing_code(Some(code.clone()));
+    }
+    if let Some(line) = &args.speak_command {
+        let speaker = sb_server::speak::Speaker::parse(line).map_err(anyhow::Error::msg)?;
+        tokio::spawn(sb_server::speak::run(speaker, server.engine.subscribe()));
+        println!("Speaking aloud with: {line}");
     }
     start_surfaces(&server, &config);
     let listener = sb_sync::transport::listen(&args.listen).await?;
@@ -481,5 +506,18 @@ fn advertise(name: &str, host: &str, port: u16, server_id: &str) -> Option<mdns_
             println!("Not advertising on the network: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_codes_are_spoken_digit_by_digit() {
+        assert_eq!(
+            spoken_code("iPad", "012345"),
+            "Pairing code for iPad: 0, 1, 2, 3, 4, 5. Again: 0, 1, 2, 3, 4, 5."
+        );
     }
 }
