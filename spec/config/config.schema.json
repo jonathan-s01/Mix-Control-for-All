@@ -86,7 +86,8 @@
             "home_assistant",
             "artnet",
             "sacn",
-            "companion"
+            "companion",
+            "companion_buttons"
           ]
         },
         "name": {
@@ -101,7 +102,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535,
-          "description": "Defaults: X32 10023, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000."
+          "description": "Defaults: X32 10023, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000, Companion buttons 16622."
         },
         "max_messages_per_second": {
           "type": "integer",
@@ -161,7 +162,7 @@
         },
         "buttons": {
           "type": "array",
-          "description": "Companion: buttons to show as actions.",
+          "description": "Companion: buttons to show as actions. Companion buttons: a name for a button that has only a picture, or a confirmation.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -224,6 +225,24 @@
               }
             }
           }
+        },
+        "pages": {
+          "type": "array",
+          "description": "Companion buttons: pages to follow. Page 1 if left out.",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Companion buttons: rows on a page, 4 if left out."
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Companion buttons: columns on a page, 8 if left out."
         },
         "poll_ms": {
           "type": "integer",

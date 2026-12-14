@@ -191,3 +191,13 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: Companion's button labels and colours are read over its Satellite API
+A second driver, companion_buttons, follows whole Companion pages. Each button with text is a trigger named after its text, with a read-only state beside it: the background colour in words, and "pressed" while it is held. Colour is how Companion shows that something is on, live or wrong, so this is what a sighted operator sees at a glance.
+- It uses Satellite subscriptions, not a pretend button surface. A surface shows whichever page someone last turned to, so a press could land on a different button from the one that was read out. A subscription is tied to a page, row and column.
+- The cost is a setting: Button Subscriptions API, under Satellite in Companion's settings, which is off at first. Companion warns that it lets any Satellite client on the network press any button, without its PIN lock. Without it, the driver says what to turn on. It needs Companion 4.3 or later.
+- A button with no text is left out, since an empty place and one with only a picture look the same without fetching pictures. Giving it a name in the config shows it. The config can also ask for confirmation.
+- Two buttons on a page with the same text also get their row and column. A label that keeps changing, such as a clock, is read as the state and its button is named by its place, so that names stay put.
+- Changes are passed on about three times a second at most. A button that flashes slowly is still announced each time it changes. Saying "flashing red" once instead would be better, and is not done.
+- The companion driver stays as it is. It needs no setup and is the only one that reads variables.
+Reason: spec M8, and Companion's grid means nothing without sight of it.

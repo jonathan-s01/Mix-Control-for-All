@@ -88,6 +88,15 @@ pub struct DeviceEntry {
     /// Companion: milliseconds between reads of the variables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll_ms: Option<u64>,
+    /// Companion buttons: pages to follow. Page 1 if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<u32>>,
+    /// Companion buttons: rows on a page. 4 if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u32>,
+    /// Companion buttons: columns on a page. 8 if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -342,6 +351,9 @@ mod tests {
             buttons: None,
             variables: None,
             poll_ms: None,
+            pages: None,
+            rows: None,
+            columns: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

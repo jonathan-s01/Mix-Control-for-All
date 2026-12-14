@@ -77,6 +77,8 @@ With a server, sb can also build custom panels: templates lists the built-in tem
 
 The server can also control Home Assistant and send Art-Net or sACN to lighting. spec/config/examples/x32-home-assistant-lights-companion.json shows both.
 
+It can also read out the buttons of Bitfocus Companion, with their own labels and colours, and press them. In Companion 4.3 or later, open Settings, then Satellite, and turn on Button Subscriptions API. This also lets anything else on the network press any Companion button, so only do it on a network you trust. Then see spec/config/examples/companion-buttons.json.
+
 For Home Assistant, make a long-lived access token in your Home Assistant profile, save it in a text file in the data folder, and name that file in token_file. The token never goes in config.json, because apps can read the config. Lights, switches, toggles, fans, blinds, locks, media players, thermostats, numbers, scenes, scripts and sensors appear as parameters, grouped by kind and named by their friendly names. Locks, and garage doors, gates and doors that move, ask for a second press.
 
 For lighting, list fixtures as simple channel groups: a name, a universe, a start address and channel names such as Dimmer, Red, Green, Blue. Each channel is a percentage. A master level and a blackout cover the whole device. There is no fixture library.
