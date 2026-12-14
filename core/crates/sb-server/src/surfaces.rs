@@ -233,7 +233,8 @@ fn locked(server: &Server, id: &ParamId) -> Option<String> {
     Some(format!("Locked. {name} cannot be changed."))
 }
 
-fn say(server: &Server, config: &SurfaceConfig, text: String, kind: SayKind) {
+/// Speaks a line through a surface's announcer.
+pub fn say(server: &Server, config: &SurfaceConfig, text: String, kind: SayKind) {
     let (category, priority, coalesce) = match kind {
         SayKind::Preview => (Category::Preview, Priority::Normal, true),
         SayKind::Layer => (Category::Layer, Priority::Normal, true),

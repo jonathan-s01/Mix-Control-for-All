@@ -757,8 +757,10 @@ impl Drop for SwitchboardClient {
 
 mod custom;
 mod direct;
+mod surface;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
 pub use direct::{DirectOptions, connect_direct};
+pub use surface::{SurfaceHandle, SurfaceSink, surface_config_json};
 
 #[cfg(test)]
 mod tests;

@@ -41,6 +41,9 @@ final class AppModel {
     var layout: StripLayout = Settings.layout ?? (UIAccessibility.isVoiceOverRunning ? .compact : .expanded)
 
     let announcer = Announcer()
+    /// MIDI control surfaces, used in direct mode only.
+    private let surfaces = SurfaceManager()
+    private var direct = false
     private var listener: Listener?
     private var revisionPending = false
 
@@ -100,7 +103,9 @@ final class AppModel {
             screenReaderActive: UIAccessibility.isVoiceOverRunning
         )
         do {
-            attach(try await Switchboard.connectDirect(options: options))
+            let client = try await Switchboard.connectDirect(options: options)
+            direct = true
+            attach(client)
         } catch {
             fail(error)
         }
@@ -131,6 +136,8 @@ final class AppModel {
     }
 
     func disconnect() {
+        surfaces.stop()
+        direct = false
         client = nil
         listener = nil
         pages = []
@@ -153,6 +160,7 @@ final class AppModel {
         }
         reloadPages()
         phase = .connected
+        if direct { surfaces.start(client: client) }
         if let d = devices.first(where: { $0.id == deviceId }) {
             status = "Connected. \(d.name), \(d.status)."
         } else {
@@ -413,6 +421,8 @@ final class AppModel {
 
     func onDisconnected() {
         guard client != nil else { return }
+        surfaces.stop()
+        direct = false
         client = nil
         listener = nil
         pages = []

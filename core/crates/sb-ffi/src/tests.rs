@@ -418,3 +418,60 @@ fn custom_panels_from_a_template_with_limits_and_test_mode() {
     assert_eq!(strip.strip.as_ref().unwrap().name, "Vocal 1");
     assert_eq!(c.control_value(strip), "0 dB");
 }
+
+struct Bytes(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl SurfaceSink for Bytes {
+    fn send(&self, bytes: Vec<u8>) {
+        self.0.lock().unwrap().push(bytes);
+    }
+}
+
+#[test]
+fn a_midi_surface_in_direct_mode_lights_up_speaks_and_says_goodbye() {
+    let c = block(connect_direct(DirectOptions {
+        console_address: String::new(),
+        demo: true,
+        device_name: "Test iPad".into(),
+        screen_reader_active: true,
+    }))
+    .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    c.set_listener(Box::new(Collect(seen.clone())));
+    wait_until(|| !c.pages("x32-main".into()).is_empty());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let cfg = surface_config_json("nano".into(), "Platform Nano".into());
+    let h = c.attach_surface(cfg, Box::new(Bytes(sent.clone()))).unwrap();
+    // Connecting sends the faders, lights and names to the surface, and announces it.
+    wait_until(|| !sent.lock().unwrap().is_empty());
+    wait_until(|| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.starts_with("Platform Nano ready."))
+    });
+    // A press of an unassigned or any control is answered by speech or feedback, never silence;
+    // here just prove bytes in reach the logic: Mackie fader 1 touch (note 104 on).
+    h.feed(vec![0x90, 104, 127]);
+    wait_until(|| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.starts_with("Fader") || t.contains("Vocal 1"))
+    });
+    h.close();
+    wait_until(|| seen.lock().unwrap().iter().any(|t| t == "Platform Nano disconnected."));
+}
+
+#[test]
+fn a_surface_needs_direct_mode() {
+    let r = rig();
+    let b = paired(&r);
+    let err = b
+        .attach_surface(
+            surface_config_json("n".into(), "N".into()),
+            Box::new(Bytes(Arc::default())),
+        )
+        .err();
+    assert!(err.is_some());
+}
