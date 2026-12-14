@@ -203,3 +203,6 @@ The log of the live test has no mute or solo line. The likely cause is that no m
 - Jonathan said the Nano's Lock may have been on during that test.
 This is a conclusion from the log and the code, not a repeat of the test. So the next test can settle it, the server now logs any press that does nothing, with its raw bytes.
 Reason: spec 10.6. Still to check on the Nano with Lock off: VERIFY item 17.
+## 2026-12-13: The server speaks by running a command
+With --speak-command, announcements for the server's own audio are spoken by a command the user names, such as say on a Mac or espeak-ng --stdin on Linux. Text goes to the command's standard input, or in place of {}. No shell runs, and text starting with a hyphen gets a space first, so names from a console can never become commands or options. The announcement engine decides order and what interrupts, and interrupting stops the running command. A command still running after 30 seconds is stopped. It is a command-line option, not part of config.json, because apps can edit the config and must not be able to choose a program to run. Pairing codes are spoken too, digit by digit and twice, which completes spec 14.2.
+Reason: spec 13.1 and 14.2. No audio library to build, and each system's own voices work.

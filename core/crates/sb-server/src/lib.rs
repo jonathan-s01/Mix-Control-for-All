@@ -7,6 +7,7 @@ pub mod clients;
 pub mod editor;
 #[cfg(feature = "midi")]
 pub mod midi_port;
+pub mod speak;
 pub mod surfaces;
 
 use std::collections::{BTreeMap, HashMap, HashSet};

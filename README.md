@@ -73,6 +73,12 @@ In sb, discover lists servers on the network, and meter ch/01 speaks a strip's p
 
 With a server, sb can also build custom panels: templates lists the built-in templates, template monitor-mix bus/03 makes a panel from one, copy NAME copies the automatic pages, and undo and redo step through edits. lock PIN panel:ID locks everything except that panel until unlock PIN. learn reports the next control moved on the console. Type help for the full list.
 
+### Speaking from the server itself
+
+The server can speak through its own computer's loudspeaker, with no app open. On a Mac, add --speak-command say. On Linux, install espeak-ng and add --speak-command "espeak-ng --stdin". To use another voice or speed: --speak-command "say -v Samantha -r 250".
+
+It speaks pairing codes, and everything from a control surface whose announcer is set to server in the config. The text goes to the command's standard input, or in place of {} if the command has it, as in --speak-command "spd-say --wait {}".
+
 ### Home Assistant and lighting
 
 The server can also control Home Assistant and send Art-Net or sACN to lighting. spec/config/examples/x32-home-assistant-lights-companion.json shows both.
