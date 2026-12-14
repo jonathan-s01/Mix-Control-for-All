@@ -111,6 +111,14 @@
           "type": "string",
           "description": "Home Assistant: file holding a long-lived access token, relative to the data folder. Never put the token itself in the config: clients can read the config."
         },
+        "tls": {
+          "type": "boolean",
+          "description": "Home Assistant: use an encrypted connection (wss). The host must be the name its certificate is for."
+        },
+        "cert_file": {
+          "type": "string",
+          "description": "Home Assistant with tls: a PEM file holding its own certificate, relative to the data folder. Only needed for a home-made certificate."
+        },
         "fixtures": {
           "type": "array",
           "description": "Art-Net and sACN: fixtures as simple channel groups (no fixture library).",

@@ -85,6 +85,8 @@ The server can also control Home Assistant and send Art-Net or sACN to lighting.
 
 For Home Assistant, make a long-lived access token in your Home Assistant profile, save it in a text file in the data folder, and name that file in token_file. The token never goes in config.json, because apps can read the config. Lights, switches, toggles, fans, blinds, locks, media players, thermostats, numbers, scenes, scripts and sensors appear as parameters, grouped by kind and named by their friendly names. Locks, and garage doors, gates and doors that move, ask for a second press.
 
+If your Home Assistant uses https, add "tls": true and give the host as the name its certificate is for, such as home.example.com. If it uses a home-made certificate, also save that certificate in the data folder, as a PEM file, and name it in cert_file. The certificate is always checked; there is no option to skip that, because the token would go to whoever answered.
+
 For lighting, list fixtures as simple channel groups: a name, a universe, a start address and channel names such as Dimmer, Red, Green, Blue. Each channel is a percentage. A master level and a blackout cover the whole device. There is no fixture library.
 
 ### Control surfaces

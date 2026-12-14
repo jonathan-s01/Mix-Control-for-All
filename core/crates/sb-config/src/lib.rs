@@ -73,6 +73,14 @@ pub struct DeviceEntry {
     /// folder. The token itself is never kept in the config, because clients can read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_file: Option<String>,
+    /// Home Assistant: use an encrypted connection (wss). The host must then be the name the
+    /// certificate is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<bool>,
+    /// Home Assistant with `tls`: a PEM file with its own certificate, relative to the data
+    /// folder, if it is not one the computer already trusts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_file: Option<String>,
     /// Art-Net and sACN: fixtures as simple channel groups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixtures: Option<Json>,
@@ -337,6 +345,8 @@ mod tests {
             port: None,
             max_messages_per_second: None,
             token_file: None,
+            tls: None,
+            cert_file: None,
             fixtures: None,
             multicast: None,
             buttons: None,
