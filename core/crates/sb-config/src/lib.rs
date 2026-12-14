@@ -69,6 +69,16 @@ pub struct DeviceEntry {
     /// Outgoing rate limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_messages_per_second: Option<u32>,
+    /// Home Assistant: a file holding the long-lived access token, relative to the data
+    /// folder. The token itself is never kept in the config, because clients can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
+    /// Art-Net and sACN: fixtures as simple channel groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixtures: Option<Json>,
+    /// sACN: send to each universe's multicast group instead of the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicast: Option<bool>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -317,6 +327,9 @@ mod tests {
             host: Some("10.0.0.5".into()),
             port: None,
             max_messages_per_second: None,
+            token_file: None,
+            fixtures: None,
+            multicast: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

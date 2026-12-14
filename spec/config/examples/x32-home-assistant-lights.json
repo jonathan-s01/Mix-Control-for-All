@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "x32-main",
+      "driver": "x32",
+      "name": "Main X32",
+      "host": "192.168.1.50"
+    },
+    {
+      "id": "home",
+      "driver": "home_assistant",
+      "name": "Building",
+      "host": "homeassistant.local",
+      "token_file": "home-assistant-token.txt"
+    },
+    {
+      "id": "lights",
+      "driver": "sacn",
+      "name": "Stage lights",
+      "multicast": true,
+      "fixtures": [
+        {
+          "id": "wash",
+          "name": "Pulpit wash",
+          "universe": 1,
+          "address": 1,
+          "channels": [
+            "Dimmer",
+            "Red",
+            "Green",
+            "Blue"
+          ]
+        },
+        {
+          "id": "house",
+          "name": "House lights",
+          "universe": 1,
+          "address": 10,
+          "channels": [
+            "Dimmer"
+          ]
+        }
+      ]
+    }
+  ]
+}

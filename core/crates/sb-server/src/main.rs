@@ -143,6 +143,73 @@ fn clients_command(store: &mut ClientStore, action: ClientsAction) -> anyhow::Re
     Ok(())
 }
 
+/// The driver and address for a configured device, or why it cannot be used.
+fn device_driver(
+    d: &DeviceEntry,
+    data_dir: &std::path::Path,
+) -> Result<(Box<dyn sb_driver_api::Driver>, std::net::SocketAddr), String> {
+    let port = |default: u16| d.port.unwrap_or(default);
+    let resolve = |host: &str, port: u16| {
+        (host, port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut a| a.next())
+            .ok_or_else(|| format!("could not find the address {host}."))
+    };
+    let host = || d.host.as_deref().ok_or_else(|| "it has no host.".to_string());
+    match d.driver.as_str() {
+        "x32" => Ok((Box::new(X32Driver::default()), resolve(host()?, port(10023))?)),
+        "home_assistant" => {
+            let file = d
+                .token_file
+                .as_deref()
+                .ok_or("it needs token_file, a file holding a long-lived access token.")?;
+            let path = data_dir.join(file);
+            let token = std::fs::read_to_string(&path)
+                .map_err(|e| format!("could not read the token file {}: {e}", path.display()))?
+                .trim()
+                .to_string();
+            if token.is_empty() {
+                return Err(format!("the token file {} is empty.", path.display()));
+            }
+            let opts = sb_driver_ha::HaOptions::new(token);
+            Ok((
+                Box::new(sb_driver_ha::HaDriver::new(opts)),
+                resolve(host()?, port(sb_driver_ha::DEFAULT_PORT))?,
+            ))
+        }
+        "artnet" | "sacn" => {
+            let protocol = if d.driver == "artnet" {
+                sb_driver_dmx::Protocol::Artnet
+            } else {
+                sb_driver_dmx::Protocol::Sacn
+            };
+            let fixtures: Vec<sb_driver_dmx::Fixture> = match &d.fixtures {
+                Some(f) => serde_json::from_value(f.clone()).map_err(|e| format!("its fixtures are not valid: {e}"))?,
+                None => Vec::new(),
+            };
+            let multicast = d.multicast.unwrap_or(false) && protocol == sb_driver_dmx::Protocol::Sacn;
+            let address = match (d.host.as_deref(), protocol) {
+                (Some(h), sb_driver_dmx::Protocol::Artnet) => resolve(h, port(sb_driver_dmx::packet::ARTNET_PORT))?,
+                (Some(h), sb_driver_dmx::Protocol::Sacn) => resolve(h, port(sb_driver_dmx::packet::SACN_PORT))?,
+                (None, sb_driver_dmx::Protocol::Sacn) if multicast => {
+                    std::net::SocketAddr::from(([239, 255, 0, 1], sb_driver_dmx::packet::SACN_PORT))
+                }
+                (None, _) => return Err("it has no host.".into()),
+            };
+            let opts = sb_driver_dmx::DmxOptions {
+                protocol,
+                fixtures,
+                multicast,
+                source_name: format!("Switchboard {}", d.name),
+            };
+            sb_driver_dmx::build(&opts)?;
+            Ok((Box::new(sb_driver_dmx::DmxDriver::new(opts)), address))
+        }
+        other => Err(format!("the {other} driver is not available.")),
+    }
+}
+
 /// Starts every surface in the config on the system's MIDI ports.
 fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
     let Ok(json) = serde_json::to_value(config) else { return };
@@ -282,6 +349,9 @@ async fn main() -> anyhow::Result<()> {
             host: Some(h),
             port,
             max_messages_per_second: None,
+            token_file: None,
+            fixtures: None,
+            multicast: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());
@@ -312,30 +382,19 @@ async fn main() -> anyhow::Result<()> {
         _mock = Some(m);
     }
     for d in &config.devices {
-        if d.driver != "x32" {
-            println!("Skipping {}: the {} driver is not available yet.", d.name, d.driver);
-            continue;
-        }
-        let Some(host) = &d.host else {
-            println!("Skipping {}: it has no host.", d.name);
-            continue;
-        };
-        let port = d.port.unwrap_or(10023);
-        let Some(address) = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()) else {
-            println!("Skipping {}: could not find the address {host}.", d.name);
-            continue;
-        };
-        let cfg = DeviceConfig {
-            device_id: d.id.clone(),
-            address,
-            max_messages_per_second: d.max_messages_per_second,
-        };
-        match engine
-            .add_device(d.name.clone(), Box::new(X32Driver::default()), cfg)
-            .await
-        {
-            Ok(()) => println!("Connected to {} at {address}.", d.name),
-            Err(e) => println!("Could not connect to {}: {e}", d.name),
+        match device_driver(d, &args.data_dir) {
+            Ok((driver, address)) => {
+                let cfg = DeviceConfig {
+                    device_id: d.id.clone(),
+                    address,
+                    max_messages_per_second: d.max_messages_per_second,
+                };
+                match engine.add_device(d.name.clone(), driver, cfg).await {
+                    Ok(()) => println!("Connected to {} at {address}.", d.name),
+                    Err(e) => println!("Could not connect to {}: {e}", d.name),
+                }
+            }
+            Err(e) => println!("Skipping {}: {e}", d.name),
         }
     }
     for d in engine.devices() {

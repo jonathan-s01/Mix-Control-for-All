@@ -82,7 +82,10 @@
           "type": "string",
           "enum": [
             "x32",
-            "mock"
+            "mock",
+            "home_assistant",
+            "artnet",
+            "sacn"
           ]
         },
         "name": {
@@ -90,16 +93,70 @@
           "minLength": 1
         },
         "host": {
-          "type": "string"
+          "type": "string",
+          "description": "Address. For Art-Net, a node or a broadcast address such as 2.255.255.255. For sACN with multicast, it may be left out."
         },
         "port": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 65535
+          "maximum": 65535,
+          "description": "Defaults: X32 10023, Home Assistant 8123, Art-Net 6454, sACN 5568."
         },
         "max_messages_per_second": {
           "type": "integer",
           "minimum": 1
+        },
+        "token_file": {
+          "type": "string",
+          "description": "Home Assistant: file holding a long-lived access token, relative to the data folder. Never put the token itself in the config: clients can read the config."
+        },
+        "fixtures": {
+          "type": "array",
+          "description": "Art-Net and sACN: fixtures as simple channel groups (no fixture library).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "universe",
+              "address",
+              "channels"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "universe": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 63999,
+                "description": "Art-Net counts from 0, sACN from 1."
+              },
+              "address": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512
+              },
+              "channels": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Channel names in order, for example Dimmer, Red, Green, Blue."
+              }
+            }
+          }
+        },
+        "multicast": {
+          "type": "boolean",
+          "description": "sACN: send to each universe's multicast group."
         }
       }
     },

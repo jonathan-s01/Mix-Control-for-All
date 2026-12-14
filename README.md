@@ -8,7 +8,7 @@ Switchboard is the working name. The repository is called Mix Control for All.
 
 ## Status
 
-Early development. Milestones M0 (foundations), M1 (core model, X32 driver, command-line client) and M2 (server, sync protocol, announcement engine) are in place. M3 (iPad app), M4 (direct mode), M5 (custom panels) and M6 (control surfaces) followed. Everything has been tested against the built-in fake console only, not yet a real X32 or a Raspberry Pi. Nothing here is ready for live use yet.
+Early development. Milestones M0 (foundations), M1 (core model, X32 driver, command-line client) and M2 (server, sync protocol, announcement engine) are in place. M3 (iPad app), M4 (direct mode), M5 (custom panels), M6 (control surfaces) and M7 (Home Assistant, Art-Net and sACN) followed. Everything has been tested against the built-in fake console only, not yet a real X32 or a Raspberry Pi. Nothing here is ready for live use yet.
 
 ## Where things are
 
@@ -72,6 +72,14 @@ The first time, the server prints a 6-digit pairing code and sb asks for it. Typ
 In sb, discover lists servers on the network, and meter ch/01 speaks a strip's peak level over the last second.
 
 With a server, sb can also build custom panels: templates lists the built-in templates, template monitor-mix bus/03 makes a panel from one, copy NAME copies the automatic pages, and undo and redo step through edits. lock PIN panel:ID locks everything except that panel until unlock PIN. learn reports the next control moved on the console. Type help for the full list.
+
+### Home Assistant and lighting
+
+The server can also control Home Assistant and send Art-Net or sACN to lighting. spec/config/examples/x32-home-assistant-lights.json shows both.
+
+For Home Assistant, make a long-lived access token in your Home Assistant profile, save it in a text file in the data folder, and name that file in token_file. The token never goes in config.json, because apps can read the config. Lights, switches, toggles, fans, blinds, locks, media players, thermostats, numbers, scenes, scripts and sensors appear as parameters, grouped by kind and named by their friendly names. Locks, and garage doors, gates and doors that move, ask for a second press.
+
+For lighting, list fixtures as simple channel groups: a name, a universe, a start address and channel names such as Dimmer, Red, Green, Blue. Each channel is a percentage. A master level and a blackout cover the whole device. There is no fixture library.
 
 ### Control surfaces
 
