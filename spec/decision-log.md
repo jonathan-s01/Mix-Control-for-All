@@ -191,3 +191,7 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-13: The server speaks by running a command
+With --speak-command, announcements for the server's own audio are spoken by a command the user names, such as say on a Mac or espeak-ng --stdin on Linux. Text goes to the command's standard input, or in place of {}. No shell runs, and text starting with a hyphen gets a space first, so names from a console can never become commands or options. The announcement engine decides order and what interrupts, and interrupting stops the running command. A command still running after 30 seconds is stopped. It is a command-line option, not part of config.json, because apps can edit the config and must not be able to choose a program to run. Pairing codes are spoken too, digit by digit and twice, which completes spec 14.2.
+Reason: spec 13.1 and 14.2. No audio library to build, and each system's own voices work.
