@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+// The page: settings, connection state, and which screen is showing. The address after #
+// names the screen, so the back button and bookmarks work.
+
+import { Announcer } from "./announcer.js";
+import { Client, splitId } from "./client.js";
+import { Controls, el } from "./controls.js";
+import { pages, sendsOf, stripFor, stripLabel } from "./pages.js";
+
+const $ = (id) => document.getElementById(id);
+
+/** A small record kept in this browser. Private windows may refuse, and then it lasts until closed. */
+function stored(key, defaults) {
+  let data = { ...defaults };
+  try {
+    data = { ...data, ...JSON.parse(localStorage.getItem(key) ?? "{}") };
+  } catch {
+    // Start from the defaults.
+  }
+  const save = () => {
+    try {
+      localStorage.setItem(key, JSON.stringify(data));
+    } catch {
+      // It still works until the page closes.
+    }
+  };
+  return [data, save];
+}
+
+function newId() {
+  // randomUUID needs https, which a server on a local network does not have.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `web-${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const [settings, saveSettings] = stored("switchboard-settings", {
+  compact: false,
+  short: false,
+  aloud: false,
+  name: "Web browser",
+});
+const [saved, savePairing] = stored("switchboard-pairing", { clientId: newId(), token: null });
+savePairing();
+
+const announcer = new Announcer({ polite: $("polite"), urgent: $("urgent"), visible: $("latest") });
+announcer.aloud = settings.aloud;
+
+const client = new Client({
+  url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`,
+  name: settings.name,
+  saved,
+  save: savePairing,
+});
+const app = { client, announcer, settings };
+
+/** The controls on screen now, and a description of what they were built from. */
+let controls = null;
+let built = "";
+
+// Where things are.
+
+const address = (...parts) => `#/${parts.map(encodeURIComponent).join("/")}`;
+
+function route() {
+  try {
+    return location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  } catch {
+    return [""];
+  }
+}
+
+const deviceName = (d) => (d.health === "lost" ? `${d.name}, not responding` : d.name);
+
+// Screens. Each returns a title and its contents.
+
+function homeScreen() {
+  if (!client.devices.length) {
+    return ["Devices", el("p", {}, "The server has no devices yet. Add one to its config file.")];
+  }
+  return ["Devices", el("ul", { class: "links" }, ...client.devices.map((d) => linkItem(deviceName(d), [d.id])))];
+}
+
+const linkItem = (text, to) => el("li", {}, el("a", { href: address(...to), "data-key": to.join(" ") }, text));
+
+function deviceScreen(device, tree) {
+  const list = pages(tree);
+  const links = (some) => el("ul", { class: "links" }, ...some.map((p) => linkItem(p.title, [device.id, p.id])));
+  const sends = list.filter((p) => p.sends);
+  return [
+    deviceName(device),
+    links(list.filter((p) => !p.sends)),
+    sends.length > 0 && el("h2", {}, "Sends on faders"),
+    sends.length > 0 && links(sends),
+  ];
+}
+
+function pageScreen(device, tree, page) {
+  if (page.scenes) {
+    const scenes = tree.params.filter((p) => p.kind === "trigger" && p.group.split("/")[0] === "scene");
+    if (!scenes.length) return [page.title, el("p", {}, "No named scenes on this device.")];
+    return [page.title, el("ul", { class: "links" }, ...scenes.map((d) => el("li", {}, controls.control(d))))];
+  }
+  if (page.group) return [page.title, ...groupContents(tree, page.group, 2)];
+  // Layouts differ only where there is a fader, so mute groups are always buttons.
+  return [
+    page.title,
+    el(
+      "ul",
+      { class: "strips" },
+      ...page.strips.map((s) =>
+        controls.strip(s, settings.compact, s.details && s.fader && address(device.id, "strip", s.details)),
+      ),
+    ),
+  ];
+}
+
+/** A group's own controls, then each group inside it under a heading. */
+function groupContents(tree, path, level) {
+  const own = tree.paramsOf(path).map((d) => controls.control(d));
+  const inner = tree.children(path).flatMap((g) => {
+    const contents = groupContents(tree, g.path, Math.min(level + 1, 6));
+    return contents.length ? [el(`h${level}`, {}, g.name), ...contents] : [];
+  });
+  return [...(own.length ? [el("div", { class: "controls" }, ...own)] : []), ...inner];
+}
+
+function stripScreen(tree, path) {
+  const s = stripFor(tree, path);
+  if (!s) return null;
+  const used = [s.fader, s.mute, s.solo, s.pan];
+  const rest = tree.paramsOf(path).filter((p) => !used.includes(p.path));
+  const sends = sendsOf(tree, path);
+  return [
+    stripLabel(s),
+    el("ul", { class: "strips" }, controls.strip({ ...s, name: s.name, number: "main controls" }, false)),
+    rest.length > 0 && el("h2", {}, "More"),
+    rest.length > 0 && el("div", { class: "controls" }, ...rest.map((d) => controls.control(d))),
+    sends.length > 0 && el("h2", {}, "Sends"),
+    sends.length > 0 && el("ul", { class: "strips" }, ...sends.map((x) => controls.strip(x, settings.compact))),
+  ];
+}
+
+function check(text, key, hint, after) {
+  const box = el("input", {
+    type: "checkbox",
+    "data-key": key,
+    "aria-describedby": `${key}-hint`,
+    onchange: () => {
+      settings[key] = box.checked;
+      saveSettings();
+      after?.();
+    },
+  });
+  box.checked = settings[key];
+  return el("div", { class: "check" }, el("label", {}, box, text), el("p", { id: `${key}-hint` }, hint));
+}
+
+function settingsScreen() {
+  const aloud = () => {
+    announcer.aloud = settings.aloud;
+    if (!settings.aloud) globalThis.speechSynthesis?.cancel();
+    announcer.say(settings.aloud ? "Speaking aloud is on." : "Speaking aloud is off.");
+  };
+  const name = el("input", {
+    id: "device-name",
+    maxlength: 40,
+    autocomplete: "off",
+    onchange: () => {
+      settings.name = name.value.trim() || "Web browser";
+      client.name = settings.name;
+      saveSettings();
+    },
+  });
+  name.value = settings.name;
+  const key = (k, what) => [el("dt", {}, k), el("dd", {}, what)];
+  return [
+    "Settings",
+    check(
+      "Compact strips",
+      "compact",
+      "Each channel is one slider that also says if it is muted or soloed. The keys below do the rest.",
+    ),
+    check("Short values", "short", "Says minus 12 instead of minus 12.5 dB."),
+    check("Speak aloud", "aloud", "Uses this browser's voice. Leave it off if you use a screen reader.", aloud),
+    el("label", { for: "device-name" }, "Name of this browser, shown on the server when pairing"),
+    name,
+    el("h2", {}, "Keys on a channel's slider"),
+    el(
+      "dl",
+      {},
+      ...key("Arrow keys", "One fine step"),
+      ...key("Page Up, Page Down, or Shift with an arrow", "One coarse step"),
+      ...key("Enter", "Type an exact value"),
+      ...key("M", "Mute, or turn a send on or off"),
+      ...key("S", "Solo"),
+      ...key("L and R", "Pan left and right"),
+      ...key("V", "Speak the peak level"),
+      ...key("J and K", "Next and previous channel"),
+    ),
+    el("h2", {}, "This browser"),
+    el("button", { type: "button", "data-key": "unpair", onclick: unpair }, "Forget this pairing"),
+    el("p", {}, "You will need a new pairing code from the server to connect again."),
+  ];
+}
+
+function unpair() {
+  client.keep({ token: null });
+  client.close();
+  location.hash = "";
+  client.connect();
+}
+
+function messagesScreen() {
+  return [
+    "Messages",
+    announcer.log.length
+      ? el("ol", {}, ...announcer.log.map((t) => el("li", {}, t)))
+      : el("p", {}, "There have been no messages yet."),
+  ];
+}
+
+function pairScreen() {
+  const error = el("p", { id: "pair-error", role: "alert", class: "error" });
+  const code = el("input", {
+    id: "code",
+    inputmode: "numeric",
+    autocomplete: "one-time-code",
+    "aria-describedby": "pair-hint pair-error",
+  });
+  client.on("pairError", (text) => {
+    error.textContent = text;
+    code.setAttribute("aria-invalid", "true");
+    code.select();
+    code.focus();
+  });
+  const submit = (e) => {
+    e.preventDefault();
+    const digits = code.value.replace(/\D/g, "");
+    error.textContent = digits.length === 6 ? "" : "The code has 6 digits.";
+    if (digits.length === 6) client.pair(digits);
+    else code.focus();
+  };
+  return [
+    "Pair with the server",
+    el("p", { id: "pair-hint" }, pairText),
+    el(
+      "form",
+      { onsubmit: submit },
+      el("label", { for: "code" }, "Pairing code"),
+      code,
+      error,
+      el("button", { type: "submit", class: "primary" }, "Pair"),
+    ),
+  ];
+}
+
+let pairText = "";
+
+/** The screen for the address, as [title, ...contents]. */
+function screen() {
+  if (client.state === "pairing") return pairScreen();
+  const [first, second, third] = route();
+  if (first === "settings") return settingsScreen();
+  if (first === "messages") return messagesScreen();
+  const device = client.devices.find((d) => d.id === first);
+  const tree = device && client.trees.get(first);
+  if (!tree) return homeScreen();
+  if (second === "strip") return stripScreen(tree, third) ?? deviceScreen(device, tree);
+  const page = pages(tree).find((p) => p.id === second);
+  return page ? pageScreen(device, tree, page) : deviceScreen(device, tree);
+}
+
+/** Links to the other screens, with the current one marked. */
+function navigation() {
+  const here = location.hash || "#/";
+  const [first] = route();
+  const device = client.devices.find((d) => d.id === first);
+  const links = [["Devices", address()]];
+  if (device) {
+    links.push([device.name, address(device.id)]);
+    for (const p of pages(client.trees.get(device.id))) {
+      if (!p.sends) links.push([p.title, address(device.id, p.id)]);
+    }
+  }
+  links.push(["Settings", address("settings")], ["Messages", address("messages")]);
+  $("nav-list").replaceChildren(
+    ...links.map(([text, href]) =>
+      el("li", {}, el("a", { href, "data-key": `nav ${href}`, "aria-current": here === href && "page" }, text)),
+    ),
+  );
+}
+
+/**
+ * Draws the screen. After moving to another screen focus goes to its heading, so a screen
+ * reader says where you are; after a redraw it goes back to the control it was on.
+ */
+function draw({ moved = false } = {}) {
+  const [first] = route();
+  controls = client.trees.has(first) ? new Controls(app, first) : null;
+  const key = document.activeElement?.dataset?.key;
+  if (client.state !== "pairing") client.on("pairError", null);
+  const [title, ...contents] = screen();
+  built = shape();
+  $("title").textContent = title;
+  document.title = `${title} - Switchboard`;
+  $("content").replaceChildren(...contents.filter(Boolean));
+  $("nav").hidden = client.state === "pairing" || !client.devices.length;
+  if (!$("nav").hidden) navigation();
+  if (moved) {
+    $("title").focus();
+    scrollTo(0, 0);
+  } else if (key) {
+    [...document.querySelectorAll("[data-key]")].find((e) => e.dataset.key === key)?.focus();
+  }
+}
+
+/** Everything the screen is built from except values, to tell whether it must be redrawn. */
+function shape() {
+  const tree = client.trees.get(route()[0]);
+  return JSON.stringify([client.state === "pairing", client.devices, tree?.groups, tree?.params]);
+}
+
+const redraw = () => shape() !== built && draw();
+
+// What the connection does.
+
+let wasOnline = false;
+
+client.on("state", (state, text) => {
+  const words = {
+    connecting: "Connecting to the server.",
+    pairing: "Not paired yet.",
+    online: "Connected.",
+    offline: text || (client.closed ? "Not connected." : "Not connected to the server. Trying again."),
+  };
+  $("status").textContent = words[state];
+  document.body.dataset.state = state;
+  if (state === "online") {
+    if (wasOnline) announcer.say("Connected to the server again.");
+    const pairing = document.body.dataset.drawn !== "online";
+    document.body.dataset.drawn = "online";
+    draw({ moved: pairing });
+    wasOnline = true;
+  } else if (state === "pairing") {
+    pairText = text;
+    wasOnline = false;
+    document.body.dataset.drawn = "pairing";
+    draw({ moved: true });
+  } else if (state === "offline") {
+    // Once, not at every attempt.
+    if (wasOnline && document.body.dataset.lost !== "yes") announcer.say(words.offline, { urgent: true });
+    if (text) announcer.say(text, { urgent: true });
+  }
+  if (state === "offline") document.body.dataset.lost = "yes";
+  if (state === "online" || state === "pairing") document.body.dataset.lost = "";
+});
+client.on("value", (id) => {
+  const [device, path] = splitId(id);
+  if (controls?.device === device) controls.changed(path);
+});
+client.on("tree", redraw);
+client.on("devices", redraw);
+client.on("announce", (a) => announcer.announce(a));
+client.on("error", (text) => announcer.say(text, { urgent: true }));
+
+addEventListener("hashchange", () => client.state !== "pairing" && draw({ moved: true }));
+addEventListener("online", () => client.wake());
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && client.wake());
+// The skip link must not change the address, which names the screen.
+$("skip").addEventListener("click", (e) => {
+  e.preventDefault();
+  $("title").focus();
+});
+
+client.connect();

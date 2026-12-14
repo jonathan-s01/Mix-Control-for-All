@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Switchboard</title>
+    <link rel="icon" href="icon.svg">
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#title">Skip to the controls</a>
+    <header>
+      <p class="brand">Switchboard</p>
+      <p id="status">Starting.</p>
+    </header>
+    <nav id="nav" aria-label="Screens" hidden>
+      <ul id="nav-list"></ul>
+    </nav>
+    <main>
+      <h1 id="title" tabindex="-1">Switchboard</h1>
+      <noscript><p>Switchboard needs JavaScript. Turn it on for this page and load it again.</p></noscript>
+      <div id="content"></div>
+    </main>
+    <!-- The latest message for people who can see it. Screen readers get it from the regions below. -->
+    <p id="latest" class="latest" aria-hidden="true"></p>
+    <div id="polite" class="hidden" role="status" aria-live="polite" aria-atomic="false"></div>
+    <div id="urgent" class="hidden" role="alert" aria-live="assertive" aria-atomic="false"></div>
+  </body>
+</html>

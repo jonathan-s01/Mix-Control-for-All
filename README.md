@@ -18,6 +18,7 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 - spec/protocol holds the JSON Schema for the sync protocol between server and clients, with examples.
 - core/crates holds the Rust core. Each crate has one job; the spec, section 4.3, lists them.
 - apple holds the SwiftUI app for iPad. apple/README.md says how to build it.
+- web holds the client for web browsers. web/README.md says how to use and test it.
 - tools holds build scripts.
 - templates holds panel templates.
 
@@ -78,6 +79,9 @@ With a server, sb can also build custom panels: templates lists the built-in tem
 The server can speak through its own computer's loudspeaker, with no app open. On a Mac, add --speak-command say. On Linux, install espeak-ng and add --speak-command "espeak-ng --stdin". To use another voice or speed: --speak-command "say -v Samantha -r 250".
 
 It speaks pairing codes, and everything from a control surface whose announcer is set to server in the config. The text goes to the command's standard input, or in place of {} if the command has it, as in --speak-command "spd-say --wait {}".
+### In a web browser
+
+The server also serves a web client. Open the address it prints, or http://localhost:8650 on the same computer, and type the pairing code. web/README.md says what it can do.
 
 ### Home Assistant and lighting
 

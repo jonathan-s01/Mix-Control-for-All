@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception */
+
+/* Contrast is at least 7 to 1 for text and 3 to 1 for the edges of controls. Sizes are in rem
+   and nothing has a fixed height, so larger text settings work. */
+:root {
+  color-scheme: light dark;
+  --text: #111;
+  --back: #fff;
+  --panel: #f2f2f4;
+  --edge: #555;
+  --accent: #0047b3;
+  --on-accent: #fff;
+  --error: #9b0000;
+  font: 100%/1.5 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #f5f5f5;
+    --back: #111;
+    --panel: #1e1e22;
+    --edge: #aaa;
+    --accent: #8cbfff;
+    --on-accent: #111;
+    --error: #ffb3b3;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --edge: var(--text);
+    --panel: var(--back);
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 75rem; padding: 0.75rem 1rem 6rem; color: var(--text); background: var(--back); }
+header { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: baseline; }
+header p { margin: 0; }
+.brand { font-weight: 700; }
+h1 { font-size: 1.6rem; margin: 1rem 0 0.5rem; }
+h2 { font-size: 1.2rem; margin: 1rem 0 0.5rem; }
+h1:focus { outline: none; }
+a { color: var(--accent); }
+ul { list-style: none; margin: 0; padding: 0; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+button, input, select { font: inherit; color: inherit; }
+button, select, input:not([type="range"], [type="checkbox"]) {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0.4rem 0.8rem;
+  border: 2px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--back);
+}
+button { cursor: pointer; font-weight: 600; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.mute[aria-pressed="true"] { background: #a30000; border-color: #a30000; color: #fff; }
+button.solo[aria-pressed="true"] { background: #ffd600; border-color: #ffd600; color: #111; }
+/* Not by colour alone. */
+button[aria-pressed="true"]::before { content: "\2713\00a0" / ""; }
+input[type="checkbox"] { width: 1.5rem; height: 1.5rem; accent-color: var(--accent); }
+input[aria-invalid="true"] { border-color: var(--error); }
+
+nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.5rem 0; }
+nav a, .links a { display: inline-block; min-height: 2.75rem; padding: 0.6rem 0.8rem; border-radius: 0.5rem; }
+nav a[aria-current] { background: var(--accent); color: var(--on-accent); text-decoration: none; }
+.links li { margin: 0.25rem 0; }
+
+.strips { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+.strip { border: 1px solid var(--edge); border-radius: 0.75rem; padding: 0.5rem 0.75rem; background: var(--panel); }
+.strip h2 { font-size: 1.05rem; margin: 0.25rem 0; overflow-wrap: anywhere; }
+.strip h2 a { display: inline-block; padding: 0.4rem 0; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.slider { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.slider input { flex: 1 1 8rem; min-width: 6rem; height: 2.75rem; margin: 0; accent-color: var(--accent); }
+.value { font-variant-numeric: tabular-nums; }
+.state { margin: 0; font-weight: 600; }
+.field, .controls { display: grid; gap: 0.25rem; }
+.controls { gap: 0.75rem; justify-items: start; }
+.controls .field { width: min(100%, 30rem); }
+.check label { display: flex; gap: 0.6rem; align-items: center; min-height: 2.75rem; font-weight: 600; }
+.check p { margin: 0 0 0.75rem; }
+dt { font-weight: 600; }
+dd { margin: 0 0 0.5rem; }
+
+form { display: grid; gap: 0.5rem; justify-items: start; }
+form p { margin: 0; }
+.error { color: var(--error); font-weight: 600; }
+.error:empty { display: none; }
+dialog { color: inherit; background: var(--back); border: 2px solid var(--edge); border-radius: 0.75rem; width: min(30rem, 92vw); }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+dialog h2 { margin-top: 0; }
+
+.latest { position: fixed; inset: auto 0 0; margin: 0; padding: 0.6rem 1rem; color: var(--back); background: var(--text); }
+.latest:empty { display: none; }
+.hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: -100rem; }
+.skip:focus { position: static; }
+
+@media (forced-colors: active) {
+  button[aria-pressed="true"] { border-width: 4px; border-color: Highlight; }
+  nav a[aria-current] { border: 2px solid Highlight; }
+}

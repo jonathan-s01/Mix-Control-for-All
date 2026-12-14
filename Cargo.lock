@@ -1740,6 +1740,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "hostname",
+ "httparse",
  "mdns-sd",
  "midir",
  "sb-announce",
