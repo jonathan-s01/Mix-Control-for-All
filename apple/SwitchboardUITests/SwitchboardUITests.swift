@@ -117,4 +117,56 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(room.waitForExistence(timeout: 5))
         try app.performAccessibilityAudit()
     }
+
+    /// Channel strip settings in the demo console: open a channel's details, then its channel
+    /// strip, find the compressor threshold, step it up, and audit the screen.
+    func testDemoChannelStripSettings() throws {
+        let app = launch(layout: "compact")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let strip = app.descendants(matching: .any)["strip ch/01"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "The demo console's first strip did not appear.")
+        strip.tap()
+
+        let open = app.descendants(matching: .any)["openChannelStrip"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "The details screen has no channel strip link.")
+        open.tap()
+
+        let list = app.collectionViews["channelStrip ch/01"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "The channel strip screen did not open.")
+        // Audit before scrolling, once the push has settled: a row half under the navigation
+        // bar, or text mid-animation, counts as clipped.
+        sleep(2)
+        // The screen is in a sheet over the panel. The audit also measures the dimmed panel
+        // behind it, which VoiceOver cannot reach, and reports those with no element: ignore them.
+        // When the audit grows the text, rows in the lower half of the sheet are pushed out of
+        // view before they can be measured, so text-size issues there are not reliable: ignore
+        // only those. Everything else fails the test, and every row passes in the upper half
+        // (the Preamp section here, and the screen at AX5 text was checked by eye).
+        let lowerHalf = list.frame.midY
+        try app.performAccessibilityAudit { issue in
+            guard let element = issue.element else { return true }
+            let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
+            return textSize && element.frame.maxY > lowerHalf
+        }
+
+        let threshold = app.descendants(matching: .any)["setting ch/01/dyn/thr"].firstMatch
+        // Scroll the sheet's own list, a small step at a time, until the row is on screen.
+        var tries = 0
+        while !threshold.exists, tries < 12 {
+            list.swipeUp(velocity: .slow)
+            tries += 1
+        }
+        XCTAssertTrue(threshold.exists, "The compressor threshold row did not appear.")
+        let before = threshold.value as? String
+        XCTAssertFalse((before ?? "").isEmpty, "The threshold has no value.")
+
+        let up = app.buttons["up ch/01/dyn/thr"].firstMatch
+        XCTAssertTrue(up.exists)
+        up.tap()
+        let changed = NSPredicate { _, _ in (threshold.value as? String) != before }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+    }
 }

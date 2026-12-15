@@ -301,6 +301,7 @@ struct ExpandedStripRow: View {
     /// Show the link to the channel strip settings. Off inside the details screen, which has its own.
     var showStripLink = true
     @State private var entry: EntryTarget?
+    @State private var channelStrip = false
 
     var body: some View {
         let s = model.state(strip)
@@ -340,8 +341,23 @@ struct ExpandedStripRow: View {
                 }
             }
             if showStripLink, model.hasChannelStrip(strip.id) {
-                NavigationLink("Channel strip settings") { ChannelStripView(strip: strip) }
-                    .frame(minHeight: 44)
+                // A bordered button like Meter, not a list link: the link's grey chevron
+                // failed the contrast audit.
+                Button {
+                    channelStrip = true
+                } label: {
+                    Label("Channel strip", systemImage: "slider.vertical.3")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("\(strip.name) channel strip settings")
+                .accessibilityIdentifier("channelStripButton \(strip.id)")
+                .sheet(isPresented: $channelStrip) {
+                    NavigationStack {
+                        ChannelStripView(strip: strip)
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
