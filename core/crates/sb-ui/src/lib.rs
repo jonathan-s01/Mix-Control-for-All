@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Dashboards (spec/dashboards.md): a no-code UI designer model. This crate holds colours and
+//! contrast, partial styles with ordered selector rules, themes, safe expressions, the node
+//! tree, and the checker that turns problems into speakable sentences. It draws nothing:
+//! platforms render the tree.
+
+mod builtin;
+mod check;
+mod color;
+mod expr;
+mod node;
+mod style;
+mod theme;
+
+pub use builtin::traditional_faders;
+pub use check::{Issue, Severity, check};
+pub use color::{ContrastVerdict, Rgba, contrast_words};
+pub use expr::{Env, Expr, ExprError, Value, interpolate};
+pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, View};
+pub use style::{
+    NamedSize, NodeContext, Outline, PartStyle, Selector, SizeSpec, Style, StyleRule, TextStyle, resolve_cascade,
+    update_newest_rule,
+};
+pub use theme::{ContrastReport, Theme, ThemeError, ThemeSet, builtin_themes};
+
+#[cfg(test)]
+mod tests;
