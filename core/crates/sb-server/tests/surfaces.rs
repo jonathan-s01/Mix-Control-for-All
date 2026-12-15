@@ -41,7 +41,7 @@ async fn rig() -> (MockX32, Arc<Server>, String, Arc<Mutex<Vec<String>>>) {
         .await
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while engine.values("x32-main").len() < 2113 && Instant::now() < deadline {
+    while engine.values("x32-main").len() < 4489 && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let codes = Arc::new(Mutex::new(Vec::new()));

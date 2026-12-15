@@ -304,6 +304,13 @@ impl Default for X32Driver {
 
 /// Where a parameter comes in a full refresh: main first, then levels, mutes and names.
 fn read_order(path: &str) -> u8 {
+    let strip_dsp = path.split('/').count() > 3 && !path.contains("/send/")
+        || ["/trim", "/gain", "/phantom", "/invert"]
+            .iter()
+            .any(|s| path.ends_with(s));
+    if strip_dsp {
+        return 3;
+    }
     let key = ["/fader", "/mute", "/on", "/name"].iter().any(|s| path.ends_with(s));
     match (path.starts_with("main/"), key) {
         (_, false) => 2,

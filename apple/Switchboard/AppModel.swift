@@ -218,6 +218,17 @@ final class AppModel {
         return client.scenes(device: deviceId)
     }
 
+    func channelStrip(of strip: String) -> [StripSection] {
+        _ = revision
+        guard let client, let deviceId else { return [] }
+        return client.channelStrip(device: deviceId, strip: strip)
+    }
+
+    func hasChannelStrip(_ strip: String) -> Bool {
+        guard let client, let deviceId else { return false }
+        return !client.channelStrip(device: deviceId, strip: strip).isEmpty
+    }
+
     func sends(of channel: String) -> Page? {
         guard let client, let deviceId else { return nil }
         return client.channelSends(device: deviceId, channel: channel)

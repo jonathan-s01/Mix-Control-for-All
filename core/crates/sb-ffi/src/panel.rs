@@ -241,6 +241,117 @@ pub fn channel_sends(tree: &ParamTree, channel: &str) -> Option<Page> {
     })
 }
 
+/// What kind of control a channel strip parameter needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StripControlKind {
+    /// A number stepped up and down: gain, threshold, frequency.
+    Number,
+    /// An on or off switch.
+    Switch,
+    /// One of a list of options, stepped through.
+    Choice,
+}
+
+/// One channel strip control.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StripControl {
+    /// Parameter path.
+    pub path: String,
+    /// Short label inside its section, for example "Threshold".
+    pub label: String,
+    /// Kind.
+    pub kind: StripControlKind,
+    /// Spoken when the switch is on, for example "inverted". Empty for other kinds.
+    pub on_text: String,
+}
+
+/// A section of a channel strip: preamp, gate, compressor, EQ and each EQ band.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StripSection {
+    /// ID.
+    pub id: String,
+    /// Heading, for example "Compressor".
+    pub title: String,
+    /// Controls in reading order.
+    pub controls: Vec<StripControl>,
+}
+
+/// The channel strip settings of one strip (preamp, high-pass, gate, compressor, EQ), as
+/// sections in reading order. Empty when the device has none for this strip.
+pub fn channel_strip(tree: &ParamTree, strip: &str) -> Vec<StripSection> {
+    let Some(g) = tree.group(strip) else {
+        return vec![];
+    };
+    let strip_name = g.name.clone();
+    let mut out: Vec<StripSection> = Vec::new();
+    for p in tree.params_under(strip) {
+        if !p.tags.iter().any(|t| t == "dsp") {
+            continue;
+        }
+        let sub = p
+            .group
+            .strip_prefix(strip)
+            .unwrap_or("")
+            .trim_start_matches('/')
+            .to_string();
+        // Spoken heading chain below the strip, for example ["EQ", "band 1"].
+        let mut chain = Vec::new();
+        let mut path = strip.to_string();
+        for seg in sub.split('/').filter(|s| !s.is_empty()) {
+            path = format!("{path}/{seg}");
+            if let Some(gr) = tree.group(&path) {
+                chain.push(gr.name.clone());
+            }
+        }
+        let mut title = if sub.is_empty() {
+            "Preamp".to_string()
+        } else {
+            chain.join(" ")
+        };
+        if let Some(c) = title.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        let prefix = format!("{strip_name} {}", chain.join(" "));
+        let rest = p
+            .name
+            .strip_prefix(prefix.trim_end())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let rest = rest.unwrap_or(&p.name);
+        let mut label = rest.to_string();
+        if let Some(c) = label.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        let (kind, on_text) = match p.kind {
+            ParamKind::Toggle => (
+                StripControlKind::Switch,
+                p.toggle_labels
+                    .as_ref()
+                    .map(|l| l.on.clone())
+                    .unwrap_or_else(|| "on".into()),
+            ),
+            ParamKind::Enum => (StripControlKind::Choice, String::new()),
+            _ => (StripControlKind::Number, String::new()),
+        };
+        let id = format!("{strip}-strip-{}", sub.replace('/', "-"));
+        let ctl = StripControl {
+            path: p.path.clone(),
+            label,
+            kind,
+            on_text,
+        };
+        match out.iter_mut().find(|s| s.id == id) {
+            Some(s) => s.controls.push(ctl),
+            None => out.push(StripSection {
+                id,
+                title,
+                controls: vec![ctl],
+            }),
+        }
+    }
+    out
+}
+
 /// Computes the strip's label and value from current values.
 pub fn strip_state(
     tree: &ParamTree,

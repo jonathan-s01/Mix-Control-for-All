@@ -56,6 +56,11 @@ pub fn step_value(def: &ParamDef, current: &Value, steps: i32, size: StepSize) -
                 let n = floor + step * f64::from(steps - 1);
                 return Some(Value::Number(n.min(max)));
             }
+            if def.log && def.kind == ParamKind::Number && *v > 0.0 {
+                // Log scale: a step is a fraction of an octave.
+                let n = v * 2f64.powf(step * f64::from(steps));
+                return Some(Value::Number(n.clamp(min, max)));
+            }
             let n = v + step * f64::from(steps);
             if def.has_off && n <= min {
                 return Some(Value::Number(f64::NEG_INFINITY));
@@ -118,5 +123,33 @@ mod tests {
         let mut d = level();
         d.readonly = true;
         assert_eq!(step_value(&d, &Value::Number(0.0), 1, StepSize::Fine), None);
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use crate::param::{Range, Steps};
+
+    #[test]
+    fn log_numbers_step_by_octave_fractions() {
+        let mut d = ParamDef::new("ch/01/eq/1/f", ParamKind::Number, "f");
+        d.log = true;
+        d.range = Some(Range {
+            min: 20.0,
+            max: 20000.0,
+        });
+        d.steps = Some(Steps {
+            fine: 1.0 / 12.0,
+            coarse: 1.0 / 3.0,
+        });
+        let Some(Value::Number(n)) = step_value(&d, &Value::Number(1000.0), 12, StepSize::Fine) else {
+            panic!()
+        };
+        assert!((n - 2000.0).abs() < 1e-6);
+        let Some(Value::Number(n)) = step_value(&d, &Value::Number(1000.0), 100, StepSize::Coarse) else {
+            panic!()
+        };
+        assert_eq!(n, 20000.0);
     }
 }
