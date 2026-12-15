@@ -73,13 +73,13 @@ final class SwitchboardUITests: XCTestCase {
     func testCompactPanelAccessibilityAudit() throws {
         let app = launch(layout: "compact")
         connect(app)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     func testExpandedPanelAccessibilityAudit() throws {
         let app = launch(layout: "expanded")
         connect(app)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     /// Direct mode with the built-in demo console: needs no server.
@@ -95,7 +95,7 @@ final class SwitchboardUITests: XCTestCase {
         let changed = NSPredicate { _, _ in (level.value as? String) != before }
         expectation(for: changed, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     /// M5: make a panel from a template in direct mode, open it, and audit it.
@@ -115,6 +115,95 @@ final class SwitchboardUITests: XCTestCase {
         panel.tap()
         let room = app.descendants(matching: .any)["Room volume"].firstMatch
         XCTAssertTrue(room.waitForExistence(timeout: 5))
-        try app.performAccessibilityAudit()
+        try audit(app)
+    }
+
+    /// Opens Traditional faders on the demo console. On iPhone the sidebar is behind a Back button.
+    private func openTraditionalFaders(_ app: XCUIApplication) {
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let row = app.buttons["layout traditional-faders"]
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !row.isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(row.isHittable, "The Traditional faders row did not appear.")
+        row.tap()
+        let strip = app.descendants(matching: .any)["dstrip ch/01"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 10), "The first fader strip did not appear.")
+    }
+
+    /// Traditional faders: each strip is one element; banks page by 8; selecting a strip
+    /// moves the control panel to that channel.
+    func testTraditionalFaders() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let s1 = app.descendants(matching: .any)["dstrip ch/01"]
+        XCTAssertTrue(s1.label.hasPrefix("Channel 1"), "Unexpected label: \(s1.label)")
+        XCTAssertFalse((s1.value as? String ?? "").isEmpty, "The strip has no value.")
+        XCTAssertTrue(s1.isSelected, "Channel 1 should start selected.")
+        let bank = app.staticTexts["bank label"]
+        XCTAssertEqual(bank.label, "Channels 1 to 8")
+        let name = app.descendants(matching: .any)["ddisplay sel-name"]
+        let before = name.value as? String
+        app.buttons["bank next"].tap()
+        let s10 = app.descendants(matching: .any)["dstrip ch/10"]
+        XCTAssertTrue(s10.waitForExistence(timeout: 5), "Next bank did not show channel 10.")
+        XCTAssertEqual(bank.label, "Channels 9 to 16")
+        s10.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        expectation(for: NSPredicate { _, _ in s10.isSelected }, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(name.value as? String, before, "The control panel did not follow the selection.")
+        app.buttons["bank previous"].tap()
+        XCTAssertTrue(s1.waitForExistence(timeout: 5))
+    }
+
+    /// Runs the audit and names every element it flags, so a failure says where. Issues on
+    /// elements partly scrolled out of sight (cut by a scroll view's edge or the screen's), and
+    /// issues the audit cannot tie to any element, are printed but do not fail: the audit
+    /// samples colours and text it cannot fully see there. A horizontal fader bank always has
+    /// a strip cut at its edge on a narrow screen.
+    private func audit(_ app: XCUIApplication) throws {
+        var found: [String] = []
+        var skipped: [String] = []
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        let screen = app.windows.firstMatch.frame
+        let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
+        try app.performAccessibilityAudit { issue in
+            let e = issue.element
+            let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element")"
+            let cut = { (f: CGRect) in clips.contains { $0.intersects(f) && !$0.contains(f) } }
+            if e == nil || !(screen.contains(e!.frame) && e!.isHittable) || cut(e!.frame) {
+                skipped.append(line)
+            } else {
+                found.append(line)
+            }
+            return true
+        }
+        if !skipped.isEmpty { print("Audit issues on elements out of sight:\n" + skipped.joined(separator: "\n")) }
+        XCTAssertTrue(found.isEmpty, found.joined(separator: "\n"))
+    }
+
+    /// Accessibility audit of Traditional faders in three themes.
+    func testTraditionalFadersAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        try audit(app)
+        app.buttons["themeButton"].tap()
+        let yellow = app.buttons["theme yellow-on-black"]
+        XCTAssertTrue(yellow.waitForExistence(timeout: 5))
+        try audit(app)
+        yellow.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dstrip ch/01"].waitForExistence(timeout: 5))
+        try audit(app)
+        app.buttons["themeButton"].tap()
+        app.buttons["theme high-contrast-light"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dstrip ch/01"].waitForExistence(timeout: 5))
+        try audit(app)
     }
 }

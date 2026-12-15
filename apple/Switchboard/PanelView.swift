@@ -7,6 +7,8 @@ import UIKit
 enum Destination: Hashable {
     case page(String)
     case custom(String)
+    case dashboard(String)
+    case compactList
     case managePanels
     case scenes
     case settings
@@ -23,6 +25,19 @@ struct PanelView: View {
             List(selection: $selection) {
                 // Headings are ordinary rows, and every row has an opaque background: over the
                 // translucent sidebar, the contrast audit fails whatever colour the text is.
+                Section {
+                    SidebarHeading("Layouts").sidebarRow(selected: false)
+                    NavigationLink(value: Destination.dashboard("traditional-faders")) {
+                        Text("Traditional faders")
+                    }
+                    .sidebarRow(selected: selection == .dashboard("traditional-faders"))
+                    .accessibilityIdentifier("layout traditional-faders")
+                    NavigationLink(value: Destination.compactList) {
+                        Text("Compact list")
+                    }
+                    .sidebarRow(selected: selection == .compactList)
+                    .accessibilityIdentifier("layout compact-list")
+                }
                 Section {
                     SidebarHeading("Custom panels").sidebarRow(selected: false)
                     ForEach(model.customPanels) { p in
@@ -100,6 +115,14 @@ struct PanelView: View {
                     }
                 case let .custom(id):
                     CustomPanelView(panelId: id)
+                case let .dashboard(id):
+                    DashboardView(dashboardId: id, title: "Traditional faders")
+                case .compactList:
+                    if let page = model.pages.first {
+                        PageView(page: page)
+                    } else {
+                        ContentUnavailableView("No channels yet", systemImage: "questionmark")
+                    }
                 case .managePanels:
                     PanelManagerView()
                 case .scenes:

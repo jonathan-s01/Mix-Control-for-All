@@ -226,6 +226,11 @@ impl SwitchboardClient {
         Ok(spoken)
     }
 
+    /// Whether a switch such as ch/01/hpf/on is on. None if it is not a switch or not known.
+    pub fn switch_state(&self, device: String, path: String) -> Option<bool> {
+        self.value_of(&device, &path)?.as_bool()
+    }
+
     /// The strip for a group such as ch/01, to read its state with strip_state and operate
     /// it like a strip in the compact list.
     pub fn strip_for_group(&self, device: String, group: String) -> Option<Strip> {
