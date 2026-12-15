@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use rosc::OscType;
 use sb_model::{
-    Danger, EnumOption, Group, GroupKind, ParamDef, ParamKind, ParamTree, Range, Role, Steps, ToggleLabels, Unit, Value,
+    Danger, DynCaps, EnumOption, EqCaps, EqKind, GateCaps, Group, GroupKind, NumSpec, ParamDef, ParamKind, ParamTree,
+    PreampCaps, Range, Role, Steps, StripCaps, ToggleLabels, Unit, Value,
 };
 
 use crate::fader_law::{MAX_DB, MIN_DB, db_to_wire, float_to_db};
@@ -145,10 +146,15 @@ impl Scale {
         x.clamp(0.0, 1.0) as f32
     }
 
-    fn range(&self) -> Range {
-        Range {
+    /// The device-neutral description of this scale.
+    fn spec(&self) -> NumSpec {
+        NumSpec {
             min: self.a.min(self.b),
             max: self.a.max(self.b),
+            log: self.log,
+            unit: self.unit,
+            fine: self.fine,
+            coarse: self.coarse,
         }
     }
 }
@@ -234,6 +240,8 @@ pub struct AddressMap {
     order: Vec<String>,
     /// Strip group path to its default spoken name, for example `ch/01` to "Channel 1".
     default_names: BTreeMap<String, String>,
+    /// Channel strip capabilities by strip group path.
+    strip_caps: BTreeMap<String, StripCaps>,
 }
 
 /// A strip type: model prefix, OSC prefix, count, default name, group kind, solo index base.
@@ -323,6 +331,58 @@ const STRIPS: &[StripType] = &[
     },
 ];
 
+/// What each X32 strip type has, in the device-neutral form the apps use. The mapping to
+/// OSC addresses is in `AddressMap::dsp`; a test keeps the two in step.
+fn x32_caps(dsp: Dsp, head_amp: bool) -> StripCaps {
+    let mut c = StripCaps::default();
+    if matches!(dsp, Dsp::Input | Dsp::Aux) {
+        c.preamp = Some(PreampCaps {
+            gain: head_amp.then(|| DB_GAIN.spec()),
+            phantom: head_amp,
+            trim: Some(DB_TRIM.spec()),
+            invert: true,
+        });
+    }
+    if dsp == Dsp::Input {
+        c.hpf = Some(HPF.spec());
+        c.gate = Some(GateCaps {
+            thr: Some(GATE_THR.spec()),
+            range: Some(GATE_RANGE.spec()),
+            attack: Some(ATTACK.spec()),
+            hold: Some(HOLD.spec()),
+            release: Some(GATE_RELEASE.spec()),
+        });
+    }
+    if matches!(dsp, Dsp::Input | Dsp::Out) {
+        c.dynamics = Some(DynCaps {
+            thr: Some(DYN_THR.spec()),
+            ratio: Some(RATIOS.iter().map(|(k, l)| ((*k).into(), (*l).into())).collect()),
+            knee: Some(KNEE.spec()),
+            makeup: Some(MGAIN.spec()),
+            attack: Some(ATTACK.spec()),
+            hold: Some(HOLD.spec()),
+            release: Some(GATE_RELEASE.spec()),
+            mix: Some(MIX.spec()),
+            auto: true,
+        });
+    }
+    c.eq = Some(EqCaps {
+        bands: if dsp == Dsp::Out { 6 } else { 4 },
+        types: vec![
+            EqKind::LowCut,
+            EqKind::LowShelf,
+            EqKind::Peak,
+            EqKind::Vowel,
+            EqKind::HighShelf,
+            EqKind::HighCut,
+        ],
+        freq: EQ_F.spec(),
+        gain: EQ_G.spec(),
+        q: Some(EQ_Q.spec()),
+    });
+    c
+}
+
 impl AddressMap {
     /// Builds the v1 map.
     pub fn v1() -> Self {
@@ -331,6 +391,7 @@ impl AddressMap {
             by_osc: HashMap::new(),
             order: Vec::new(),
             default_names: BTreeMap::new(),
+            strip_caps: BTreeMap::new(),
         };
         for st in STRIPS {
             for i in 1..=st.count {
@@ -407,6 +468,8 @@ impl AddressMap {
 
     /// Channel strip sections: preamp, high-pass, gate, compressor, EQ.
     fn dsp(&mut self, g: &str, o: &str, dsp: Dsp) {
+        self.strip_caps
+            .insert(g.to_string(), x32_caps(dsp, g.starts_with("ch/")));
         let n = |m: &mut Self, p: &str, osc: &str, conv: Conv| m.add(format!("{g}/{p}"), format!("{o}/{osc}"), conv);
         if matches!(dsp, Dsp::Input | Dsp::Aux) {
             n(self, "trim", "preamp/trim", Conv::Num(DB_TRIM));
@@ -556,26 +619,7 @@ impl AddressMap {
                         def.readonly = true;
                     }
                 }
-                _ if is_dsp_path(&b.path) => {
-                    let segs: Vec<&str> = b.path.split('/').collect();
-                    let strip = format!("{}/{}", segs[0], segs[1]);
-                    let sname = strip_name(&strip);
-                    ensure_group(&mut t, &strip, &sname, strip_kind(segs[0]), Some(segs[0]));
-                    // Sub-groups: gate, dyn, eq, eq/1 and so on, each under the one above.
-                    let mut parent = strip.clone();
-                    let mut spoken = sname.clone();
-                    for (i, seg) in segs[2..segs.len() - 1].iter().enumerate() {
-                        let path = format!("{parent}/{seg}");
-                        let label = dsp_group_label(seg, i);
-                        spoken = format!("{spoken} {label}");
-                        ensure_group(&mut t, &path, &label, GroupKind::Device, Some(&parent));
-                        parent = path;
-                    }
-                    def = dsp_def(&b.path, &spoken, leaf, b.conv);
-                    if leaf == "phantom" {
-                        def.dangerous = Danger::Confirm;
-                    }
-                }
+                _ if is_dsp_path(&b.path) => continue,
                 _ => {
                     let parent = group.split('/').next().unwrap();
                     let kind = strip_kind(parent);
@@ -646,6 +690,9 @@ impl AddressMap {
             }
             t.add_param(def);
         }
+        for (strip, caps) in &self.strip_caps {
+            caps.add_to_tree(&mut t, strip, &strip_name(strip));
+        }
         t
     }
 }
@@ -655,84 +702,6 @@ impl AddressMap {
 fn is_dsp_path(path: &str) -> bool {
     let segs: Vec<&str> = path.split('/').collect();
     segs.len() > 3 || (segs.len() == 3 && matches!(segs[2], "trim" | "invert" | "gain" | "phantom"))
-}
-
-fn dsp_group_label(seg: &str, depth: usize) -> String {
-    match (seg, depth) {
-        ("hpf", _) => "high-pass".into(),
-        ("gate", _) => "gate".into(),
-        ("dyn", _) => "compressor".into(),
-        ("eq", _) => "EQ".into(),
-        (n, _) if n.chars().all(|c| c.is_ascii_digit()) => format!("band {n}"),
-        (other, _) => other.into(),
-    }
-}
-
-fn number_def(path: &str, name: &str, sc: Scale) -> ParamDef {
-    let mut d = ParamDef::new(path, ParamKind::Number, name);
-    d.unit = sc.unit;
-    d.range = Some(sc.range());
-    d.log = sc.log;
-    d.steps = Some(Steps {
-        fine: sc.fine,
-        coarse: sc.coarse,
-    });
-    d
-}
-
-/// Definition for a channel strip parameter. `spoken` is the strip and section, for example
-/// "Vocal 1 compressor"; `leaf` is the last path segment.
-fn dsp_def(path: &str, spoken: &str, leaf: &str, conv: Conv) -> ParamDef {
-    let (label, tag) = match leaf {
-        "on" => ("on", "on"),
-        "thr" => ("threshold", "thr"),
-        "range" => ("range", "range"),
-        "attack" => ("attack", "attack"),
-        "hold" => ("hold", "hold"),
-        "release" => ("release", "release"),
-        "ratio" => ("ratio", "ratio"),
-        "knee" => ("knee", "knee"),
-        "mgain" => ("make-up gain", "mgain"),
-        "mix" => ("mix", "mix"),
-        "auto" => ("auto", "auto"),
-        "type" => ("type", "type"),
-        "f" => ("frequency", "freq"),
-        "freq" => ("frequency", "freq"),
-        "g" => ("gain", "gain"),
-        "q" => ("width Q", "q"),
-        "trim" => ("trim", "trim"),
-        "gain" => ("preamp gain", "gain"),
-        "invert" => ("polarity invert", "invert"),
-        "phantom" => ("48 volt phantom power", "phantom"),
-        other => (other, other),
-    };
-    let name = format!("{spoken} {label}");
-    // "Vocal 1 trim" and "Vocal 1 preamp gain" hang off the strip itself, so the section words
-    // above only apply to real sub-groups.
-    let mut d = match conv {
-        Conv::Num(sc) => number_def(path, &name, sc),
-        Conv::Choice(opts) => {
-            let mut d = ParamDef::new(path, ParamKind::Enum, &name);
-            d.options = opts
-                .iter()
-                .map(|(k, l)| EnumOption {
-                    key: (*k).into(),
-                    label: (*l).into(),
-                })
-                .collect();
-            d
-        }
-        _ => {
-            let (on, off) = match leaf {
-                "invert" => ("inverted", "normal"),
-                "phantom" => ("phantom power on", "phantom power off"),
-                _ => ("on", "off"),
-            };
-            toggle_def(path, &name, on, off)
-        }
-    };
-    d.tags = vec!["dsp".into(), tag.into()];
-    d
 }
 
 fn strip_kind(category: &str) -> GroupKind {
@@ -867,6 +836,33 @@ pub fn to_osc(conv: Conv, value: &Value) -> Result<(Vec<OscType>, Value), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neutral_caps_and_osc_bindings_agree() {
+        let m = AddressMap::v1();
+        assert!(!m.strip_caps.is_empty());
+        for (strip, caps) in &m.strip_caps {
+            let mut want: Vec<String> = caps.paths().iter().map(|p| format!("{strip}/{p}")).collect();
+            let mut have: Vec<String> = m
+                .bindings()
+                .filter(|b| {
+                    b.path.starts_with(&format!("{strip}/")) && is_dsp_path(&b.path) && !b.path.contains("/send/")
+                })
+                .map(|b| b.path.clone())
+                .collect();
+            want.sort();
+            have.sort();
+            assert_eq!(want, have, "{strip}");
+        }
+    }
+
+    #[test]
+    fn eq_types_use_the_shared_keys() {
+        for (k, l) in EQ_TYPES {
+            let kind = EqKind::from_key(k).expect(k);
+            assert_eq!(kind.label(), *l);
+        }
+    }
 
     #[test]
     fn meter_blob_decodes_to_dbfs() {

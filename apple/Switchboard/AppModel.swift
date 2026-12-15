@@ -224,6 +224,12 @@ final class AppModel {
         return client.channelStrip(device: deviceId, strip: strip)
     }
 
+    func eqView(of strip: String) -> EqView? {
+        _ = revision
+        guard let client, let deviceId else { return nil }
+        return client.eqView(device: deviceId, strip: strip)
+    }
+
     func hasChannelStrip(_ strip: String) -> Bool {
         guard let client, let deviceId else { return false }
         return !client.channelStrip(device: deviceId, strip: strip).isEmpty

@@ -451,3 +451,19 @@ fn channel_strip_sections_read_in_order() {
     assert!(c.channel_strip("x32-main".into(), "dca/1".into()).is_empty());
     assert_eq!(c.channel_strip("x32-main".into(), "bus/01".into()).len(), 8);
 }
+
+#[test]
+fn eq_view_describes_every_band() {
+    let rig = rig();
+    let c = paired(&rig);
+    let v = c.eq_view("x32-main".into(), "ch/01".into()).unwrap();
+    assert_eq!(v.bands.len(), 4);
+    assert_eq!(v.curve.len(), 96);
+    assert!(
+        v.summary.starts_with("Vocal 1 EQ off, 4 bands. Band 1, parametric,"),
+        "{}",
+        v.summary
+    );
+    assert!(c.eq_view("x32-main".into(), "dca/1".into()).is_none());
+    assert_eq!(c.eq_view("x32-main".into(), "bus/01".into()).unwrap().bands.len(), 6);
+}

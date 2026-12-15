@@ -17,6 +17,11 @@ struct ChannelStripView: View {
     var body: some View {
         let sections = model.channelStrip(of: strip.id)
         List {
+            if model.eqView(of: strip.id) != nil {
+                NavigationLink("EQ overview, graph and bands") { EqScreen(strip: strip) }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("openEq")
+            }
             if sections.isEmpty {
                 Text("This strip has no channel strip settings.")
             }
