@@ -278,7 +278,8 @@ struct DashboardView: View {
     }
 }
 
-/// A list of the built-in themes.
+/// A list of the built-in themes. Picking one closes it; swipe down or the VoiceOver escape
+/// gesture closes it without a change.
 struct ThemePicker: View {
     let themes: [ThemeInfo]
     @Binding var current: String
@@ -303,9 +304,6 @@ struct ThemePicker: View {
                     .accessibilityAddTraits(t.id == current ? .isSelected : [])
                     .accessibilityIdentifier("theme \(t.id)")
                 }
-                Button("Close without changing") { dismiss() }
-                    .foregroundStyle(Color(uiColor: .label))
-                    .accessibilityIdentifier("theme close")
             }
             .navigationTitle("Theme")
         }
