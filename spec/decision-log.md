@@ -191,3 +191,7 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-15: Dashboards split into panel, layout, theme and mapping files (design only)
+spec/dashboards.md proposes separating what a control does (panel, exists), where and how big (layout), how it looks (theme), and hardware bindings (mapping), all JSON with schemas, plus a rules engine in the core for conditional changes. The traditional fader view with a control panel on top is the first built-in layout, and the current UI becomes the "Compact list" layout. Not built; open questions are in section 14 of that file.
+Reason: Jonathan asked for per-control customization, large indicator modules, themes and a traditional low-vision fader view.
