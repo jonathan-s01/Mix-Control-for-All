@@ -161,14 +161,18 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(s1.waitForExistence(timeout: 5))
     }
 
-    /// Runs the audit and names every element it flags, so a failure says where. Issues on
-    /// elements partly scrolled out of sight (cut by a scroll view's edge or the screen's), and
-    /// issues the audit cannot tie to any element, are printed but do not fail: the audit
-    /// samples colours and text it cannot fully see there. A horizontal fader bank always has
-    /// a strip cut at its edge on a narrow screen.
+    /// Issue types that are only logged, never failed, and only when the audit cannot see the
+    /// whole element: it is partly cut by a scroll view's edge or the screen's, or the audit
+    /// ties the issue to no element at all (text inside a strip that is one element, scrolled
+    /// out of sight). The audit samples colours and text there that are not fully drawn.
+    private static let loggedWhenOutOfSight: [XCUIAccessibilityAuditType] = [.contrast, .textClipped, .elementDetection]
+
+    /// Runs the audit and names every element it flags, so a failure says where. Every issue
+    /// on an element fully on screen fails, of any type, and so does every issue of any other
+    /// type wherever it is.
     private func audit(_ app: XCUIApplication) throws {
         var found: [String] = []
-        var skipped: [String] = []
+        var logged: [String] = []
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.lifetime = .keepAlways
         add(shot)
@@ -177,15 +181,22 @@ final class SwitchboardUITests: XCTestCase {
         try app.performAccessibilityAudit { issue in
             let e = issue.element
             let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element")"
-            let cut = { (f: CGRect) in clips.contains { $0.intersects(f) && !$0.contains(f) } }
-            if e == nil || !(screen.contains(e!.frame) && e!.isHittable) || cut(e!.frame) {
-                skipped.append(line)
+            let outOfSight: Bool
+            if let e {
+                let f = e.frame
+                let cut = clips.contains { $0.intersects(f) && !$0.contains(f) }
+                outOfSight = !screen.contains(f) || !e.isHittable || cut
+            } else {
+                outOfSight = true
+            }
+            if outOfSight, Self.loggedWhenOutOfSight.contains(issue.auditType) {
+                logged.append(line)
             } else {
                 found.append(line)
             }
             return true
         }
-        if !skipped.isEmpty { print("Audit issues on elements out of sight:\n" + skipped.joined(separator: "\n")) }
+        if !logged.isEmpty { print("Audit issues logged only (element not fully in sight):\n" + logged.joined(separator: "\n")) }
         XCTAssertTrue(found.isEmpty, found.joined(separator: "\n"))
     }
 
