@@ -10,6 +10,7 @@ mod check;
 mod color;
 mod expr;
 mod node;
+mod render;
 mod style;
 mod theme;
 
@@ -18,6 +19,7 @@ pub use check::{Issue, Severity, check};
 pub use color::{ContrastVerdict, Rgba, contrast_words};
 pub use expr::{Env, Expr, ExprError, Value, interpolate};
 pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, View};
+pub use render::{Item, RNode, ROutline, RPart, RText, Source, resolve_view};
 pub use style::{
     NamedSize, NodeContext, Outline, PartStyle, Selector, SizeSpec, Style, StyleRule, TextStyle, resolve_cascade,
     update_newest_rule,

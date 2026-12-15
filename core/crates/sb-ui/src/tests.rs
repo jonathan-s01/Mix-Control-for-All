@@ -459,3 +459,92 @@ fn traditional_faders_is_a_valid_dashboard() {
     let text = serde_json::to_string_pretty(&d).unwrap();
     assert_eq!(serde_json::from_str::<Dashboard>(&text).unwrap(), d);
 }
+
+struct Fixture {
+    vars: BTreeMap<String, Value>,
+}
+
+impl Env for Fixture {
+    fn get(&self, name: &str) -> Option<Value> {
+        self.vars.get(name).cloned()
+    }
+}
+
+impl Source for Fixture {
+    fn members(&self, group: &str) -> Vec<Item> {
+        assert_eq!(group, "x32-main:group/inputs");
+        (1..=20)
+            .map(|n| Item {
+                number: n,
+                name: format!("Input {n}"),
+                path: format!("ch/{n:02}"),
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn resolve_expands_pages_and_fills_templates() {
+    let d = traditional_faders("x32-main");
+    let fx = Fixture {
+        vars: env(&[("sel.channel", Value::Num(3.0))]),
+    };
+    let mut pages = BTreeMap::new();
+    let tree = resolve_view(&d, &ThemeSet::builtin(), "main", "mix", &fx, &pages).unwrap();
+    let panel = &tree.children[0];
+    assert_eq!(panel.label.as_deref(), Some("Selected channel"));
+    let gain = panel.children.iter().find(|c| c.id == "gain").unwrap();
+    assert_eq!(gain.targets, ["x32-main:ch/03/gain"]);
+    let bank = &tree.children[1].children[0];
+    assert_eq!(bank.children.len(), 8);
+    assert_eq!(bank.children[0].id, "strip:ch/01");
+    assert_eq!(bank.children[0].label.as_deref(), Some("Channel 1, Input 1"));
+    assert_eq!(bank.children[0].targets, ["x32-main:ch/01/fader"]);
+    assert_eq!(bank.children[0].paging, Some((1, 3)));
+    // Page 3 holds the last 4 of 20.
+    pages.insert("strip".into(), 2);
+    let tree = resolve_view(&d, &ThemeSet::builtin(), "main", "mix", &fx, &pages).unwrap();
+    let bank = &tree.children[1].children[0];
+    assert_eq!(bank.children.len(), 4);
+    assert_eq!(bank.children[3].label.as_deref(), Some("Channel 20, Input 20"));
+    // Theme colours resolved to hex; the strip outline is the theme outline at width 3.
+    assert_eq!(bank.children[0].outline.color.as_deref(), Some("#FFFFFF"));
+    assert_eq!(bank.children[0].outline.width, 3.0);
+    assert!(bank.children[0].text.size >= 18.0);
+}
+
+#[test]
+fn resolve_hides_nodes_and_applies_rules() {
+    let mut gain = fader("a", Some("Speech"));
+    gain.visible = Some("{mode} == 'speech'".into());
+    let mut mute = Node::new("m", NodeKind::Toggle).labelled("Mute");
+    mute.tags = vec!["mute".into()];
+    mute.bind = Some(Bind {
+        targets: vec!["x:mute".into()],
+        ..Bind::default()
+    });
+    let mut d = dash(Node::new("root", NodeKind::Stack).with(gain).with(mute));
+    d.screens[0].id = "main".into();
+    d.screens[0].views[0].id = "mix".into();
+    d.styles.push(StyleRule {
+        selector: Selector::Tag("mute".into()),
+        style: Style {
+            background: Some("danger".into()),
+            ..Style::default()
+        },
+    });
+    let fx = |mode: &str| Fixture {
+        vars: env(&[("mode", Value::Text(mode.into()))]),
+    };
+    let t = ThemeSet::builtin();
+    let none = BTreeMap::new();
+    let hidden = resolve_view(&d, &t, "main", "mix", &fx("music"), &none).unwrap();
+    assert_eq!(hidden.children.len(), 1);
+    assert_eq!(hidden.children[0].background.as_deref(), Some("#FF7070"));
+    let shown = resolve_view(&d, &t, "main", "mix", &fx("speech"), &none).unwrap();
+    assert_eq!(shown.children.len(), 2);
+    assert!(resolve_view(&d, &t, "main", "nope", &fx("x"), &none).is_none());
+    // The resolved tree is plain data a platform can decode.
+    let json = serde_json::to_string(&shown).unwrap();
+    assert_eq!(serde_json::from_str::<RNode>(&json).unwrap(), shown);
+}
