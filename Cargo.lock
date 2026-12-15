@@ -1454,6 +1454,7 @@ dependencies = [
  "sb-panel",
  "sb-server",
  "sb-sync",
+ "sb-ui",
  "serde_json",
  "thiserror",
  "tokio",

@@ -38,5 +38,6 @@ sb-driver-x32.workspace = true
 sb-engine.workspace = true
 sb-server.workspace = true
 sb-panel.workspace = true
+sb-ui.workspace = true
 
 [dev-dependencies]
