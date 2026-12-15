@@ -38,15 +38,33 @@ pub fn traditional_faders(device: &str) -> Dashboard {
     gain.size = Some(SizeSpec::Named(NamedSize::Large));
     let mut phantom = control("phantom", NodeKind::Toggle, "Phantom power", &ch("phantom"));
     phantom.size = Some(SizeSpec::Named(NamedSize::Large));
-    let mut polarity = control("polarity", NodeKind::Toggle, "Polarity invert", &ch("polarity"));
+    let mut polarity = control("polarity", NodeKind::Toggle, "Polarity invert", &ch("invert"));
     polarity.size = Some(SizeSpec::Named(NamedSize::Large));
-    let mut lowcut = control("lowcut", NodeKind::Toggle, "Low cut", &ch("lowcut"));
+    let mut lowcut = control("lowcut", NodeKind::Toggle, "Low cut", &ch("hpf/on"));
     lowcut.size = Some(SizeSpec::Named(NamedSize::Large));
-    let mut eq = control("eq", NodeKind::EqGraph, "Equaliser", &ch("eq"));
+    let mut eq = control("eq", NodeKind::EqGraph, "Equaliser", &ch("eq/on"));
+    eq.bind = Some(Bind {
+        targets: std::iter::once(ch("eq/on"))
+            .chain((1..=4).flat_map(|b| ["type", "f", "g", "q"].map(|leaf| ch(&format!("eq/{b}/{leaf}")))))
+            .collect(),
+        ..Bind::default()
+    });
     eq.size = Some(SizeSpec::Named(NamedSize::Huge));
-    let mut comp = control("comp", NodeKind::DynamicsCurve, "Compressor", &ch("dyn"));
+    let mut comp = control("comp", NodeKind::DynamicsCurve, "Compressor", &ch("dyn/on"));
+    comp.bind = Some(Bind {
+        targets: ["on", "thr", "ratio", "knee", "mgain", "attack", "release"]
+            .map(|l| ch(&format!("dyn/{l}")))
+            .to_vec(),
+        ..Bind::default()
+    });
     comp.size = Some(SizeSpec::Named(NamedSize::Large));
-    let mut gate = control("gate", NodeKind::DynamicsCurve, "Gate", &ch("gate"));
+    let mut gate = control("gate", NodeKind::DynamicsCurve, "Gate", &ch("gate/on"));
+    gate.bind = Some(Bind {
+        targets: ["on", "thr", "range", "attack", "hold", "release"]
+            .map(|l| ch(&format!("gate/{l}")))
+            .to_vec(),
+        ..Bind::default()
+    });
     gate.size = Some(SizeSpec::Named(NamedSize::Large));
     let mut scenes = control("scenes", NodeKind::SceneList, "Scenes", &format!("{d}:scene"));
     scenes.size = Some(SizeSpec::Named(NamedSize::Large));
