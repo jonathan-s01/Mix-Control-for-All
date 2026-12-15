@@ -308,3 +308,46 @@ async fn meters_stream_while_requested_and_renew() {
     }
     assert_eq!(late, 0, "no frames after stop and expiry");
 }
+
+#[tokio::test]
+async fn channel_strip_reads_and_sets_with_mock() {
+    let (mock, d, _rx) = setup(MockX32Options::default()).await;
+    d.refresh(RefreshScope::All).await.unwrap();
+    assert!(d.wait_idle(Duration::from_millis(150), Duration::from_secs(10)).await);
+    let readable = d
+        .tree()
+        .params()
+        .iter()
+        .filter(|p| p.kind != ParamKind::Trigger)
+        .count();
+    assert_eq!(d.loaded_count(), readable, "every channel strip parameter loaded");
+    // Defaults read back in display units.
+    assert_eq!(d.value("ch/01/trim"), Some(Value::Number(0.0)));
+    assert_eq!(d.value("ch/01/dyn/ratio"), Some(Value::Enum("4".into())));
+    // Set a compressor threshold, an EQ frequency and the preamp gain.
+    d.set("ch/01/dyn/thr", Value::Number(-20.0)).await.unwrap();
+    d.set("ch/01/eq/2/f", Value::Number(1000.0)).await.unwrap();
+    d.set("ch/01/gain", Value::Number(30.0)).await.unwrap();
+    d.set("ch/01/eq/1/type", Value::Enum("hcut".into())).await.unwrap();
+    d.set("ch/01/gate/on", Value::Bool(true)).await.unwrap();
+    until(|| {
+        mock.get("/ch/01/dyn/thr")
+            .is_some_and(|a| a == vec![OscType::Float(2.0 / 3.0)])
+    })
+    .await;
+    until(|| mock.get("/headamp/000/gain") == Some(vec![OscType::Float((42.0f64 / 72.0) as f32)])).await;
+    until(|| mock.get("/ch/01/eq/1/type") == Some(vec![OscType::Int(5)])).await;
+    until(|| mock.get("/ch/01/gate/on") == Some(vec![OscType::Int(1)])).await;
+    assert_eq!(d.value("ch/01/dyn/thr"), Some(Value::Number(-20.0)));
+    let Some(Value::Number(f)) = d.value("ch/01/eq/2/f") else {
+        panic!()
+    };
+    assert!((f - 1000.0).abs() < 5.0, "{f}");
+    // Spoken names read well.
+    let t = d.tree();
+    assert_eq!(t.param("ch/01/dyn/thr").unwrap().name, "Channel 1 compressor threshold");
+    assert_eq!(t.param("ch/01/eq/2/f").unwrap().name, "Channel 1 EQ band 2 frequency");
+    assert_eq!(t.param("ch/01/hpf/freq").unwrap().name, "Channel 1 high-pass frequency");
+    assert_eq!(t.param("ch/01/phantom").unwrap().dangerous, sb_model::Danger::Confirm);
+    assert!(t.param("bus/01/eq/6/g").is_some() && t.param("bus/01/gate/on").is_none());
+}

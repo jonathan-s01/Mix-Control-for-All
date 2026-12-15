@@ -122,6 +122,10 @@ pub struct ParamDef {
     pub has_off: bool,
     /// For levels with an off position: where stepping up from off lands.
     pub off_step_up: Option<f64>,
+    /// For numbers: true if the scale is logarithmic (frequencies, times). Steps then mean
+    /// octave fractions, and control positions follow a log curve.
+    #[serde(default)]
+    pub log: bool,
     /// For text: maximum length in characters, if the device limits it.
     pub max_len: Option<usize>,
     /// Optional longer hint, spoken on request.
@@ -149,6 +153,7 @@ impl ParamDef {
             dangerous: Danger::None,
             has_off: false,
             off_step_up: None,
+            log: false,
             max_len: None,
             description: None,
             tags: Vec::new(),
