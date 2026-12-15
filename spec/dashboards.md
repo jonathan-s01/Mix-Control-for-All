@@ -1,378 +1,197 @@
-# Dashboards, layouts, mappings and themes: design v0.1
+# Dashboards: a no-code UI designer for any device (design v0.2)
 
-Status: design only. Nothing here is built. It extends spec sections 8 (controls), 9 (panels), 10 (surfaces) and 16 (config). Where this document and the spec disagree, the spec wins until a decision log entry says otherwise.
+Status: design. Step 1 (themes, styles, the layout model and its checks) is being built in the crate sb-ui. The rest is not built. This extends spec sections 8, 9, 10 and 16. Where they disagree, the spec wins until a decision log entry says otherwise. Config files are JSON (spec 16, which settled it); every object may carry a "note" string for comments.
 
-Open questions for Jonathan are in section 14. The proposed build order is in section 13.
+## 1. What this is
 
-## 1. Goals
+Jonathan's goal, in short: a person with little technical knowledge can connect a DSP (or lights, Home Assistant, MIDI, anything with a driver), build a few screens for different modes, map controls on them to the devices and to physical hardware, and stick the result on a wall for everyone to use. Someone else can rebuild any standard mixer app, or invent their own. Experts can go further with code. All of it is 110% accessible.
 
-1. One system for controlling any device: mixer, Home Assistant, lights, MIDI, Companion, anything with a driver.
-2. Everything about how it looks and behaves lives in plain text files. The app edits them with no code. A person or an AI can edit them directly.
-3. Per control styling: the control, its background, its outline, its size, its text.
-4. Large indicator modules: a big colour, number, word or meter that can be read across a room or with low vision.
-5. Controls and their looks can change with any input (a mode, a scene, a parameter value, a surface layer).
-6. Physical surfaces map to any control, and can show a HUD of what the surface is doing, on the iPad.
-7. Built-in themes: high contrast, light sensitivity, large print, colour blind safe, and more.
-8. A traditional fader view, with a control panel across the top, is the first built-in layout. It is aimed at low vision.
-9. The current UI (sidebar of channels, one strip per row, list-first) stays as one built-in layout.
-10. Screen reader first throughout. A layout can never remove or reorder what a screen reader user reaches, unless they choose to.
+So the dashboard is a UI designer with a fixed palette of real controls (faders, knobs, buttons, switches, displays, indicators, sideways faders, EQ graphs and more). Nothing in it is tied to one way of working: the X32 fader view is just one dashboard that ships in the box.
 
-## 2. The three layers: what, where, how it looks
+Inspiration taken from the accessible iOS keyboard project (Jonathan's own): partial styles that fall through to defaults; ordered selector rules ("all", row, column, alternating, category, named keys) where the newest rule wins; every colour pair checked and described in words ("Contrast 5.2 to 1, readable, but harder than it needs to be", goal 7); starter themes; backup and share files; a try-it screen. All carried into sections 4, 9 and 10.
 
-Today a panel mixes what a control does with where it sits. Split into three kinds of file. Each is JSON, each validated by a JSON Schema in spec/config/.
+## 2. The model
 
-| Kind | Answers | Example |
-|---|---|---|
-| Panel (exists) | What controls exist, what they bind to, in reading order | "Channel 1 fader, bound to x32-main:ch/01/fader" |
-| Layout (new) | Where each control sits, how big, in what view | "8 faders across, control panel on top" |
-| Theme (new) | Colours, type, outlines, spacing, motion | "High contrast yellow on black" |
-
-A panel works with no layout and no theme (automatic, as today). A layout references a panel. A theme is applied to a layout, per device, or globally. Per-control style overrides live in the layout, never in the panel, so the reading order and bindings stay clean for screen reader users and for the engine.
-
-Files live in the server data directory next to config.json:
-
-- panels/*.json
-- layouts/*.json
-- themes/*.json
-- mappings/*.json (hardware, section 9)
-- Built-ins ship in the app and are read-only. A user copies one to customise it ("duplicate to edit").
-
-Why JSON: it matches spec 16, it has a schema, and AI and the app both write it reliably. Comments are not allowed in JSON, so every object may carry a "note" string that is ignored by the engine. If Jonathan prefers a friendlier text format, see question 5.
-
-## 3. Layout file
-
-```json
-{
-  "version": 1,
-  "id": "traditional-8",
-  "name": "Traditional faders, 8 across",
-  "panel": "auto:x32-main",
-  "theme": "high-contrast-yellow",
-  "views": [
-    {
-      "id": "main",
-      "title": "Mix",
-      "grid": { "columns": 8, "rows": 1, "region": "body" },
-      "regions": {
-        "top": { "height": "auto", "role": "control-panel" },
-        "body": { "height": "fill" }
-      },
-      "items": [ ]
-    }
-  ]
-}
+```
+Dashboard (one file, or a folder bundle)
+  devices used, variables, themes, components (reusable), screens, mappings
+  Screen        one display configuration: "FOH iPad", "Lobby wall panel", "HUD for Nano"
+    View        a page of a screen: "Mix", "Setup", "Scenes". Screens switch views by tabs, rules or buttons
+      Node      the tree: containers hold nodes, leaves are components
 ```
 
-### 3.1 Views and regions
+- A screen is bound to the clients that show it (an iPad, the web client on a wall tablet, a phone) or is chosen at launch. One dashboard can serve several screens at once, each with its own views, and they share variables if asked.
+- Views can be shown together: a view may contain other views as regions (a persistent top bar over changing pages, a side panel that depends on what is selected in the main area).
+- The tree order of nodes is the reading order for screen readers. Where things are drawn is a separate property and never changes reading order (section 12).
 
-- A layout has views. A view is one screen or tab. Views have a title for the screen reader and a tab bar.
-- A view has regions: top, body, bottom, left, right. The traditional view uses top (control panel) and body (faders). Regions can scroll or not.
-- Inside a region, items sit on a grid (columns, rows, spans) or flow in a row or column. Grid is the default; flow is used by auto layouts.
-- Size classes: a view can hold alternative item sets for compact (phone), regular (iPad) and large (external display or wall). The same panel drives all of them.
-- Paging: when a view has more strips than columns, a bank control moves across channels, spoken as "Channels 9 to 16".
+The existing sb-panel panel (spec 9) stays for auto-panels, templates and the list editor. A panel converts to a one-view dashboard on demand ("copy to dashboard"), and a dashboard control keeps the same binding model (targets, range limits, step, macros) as a panel control.
 
-### 3.2 Items
+## 3. Layout: any arrangement, mixed freely
 
-An item places one control, or a repeating group, or a module.
+Container kinds (all nestable, any mix on one screen):
 
-```json
-{ "id": "strip", "repeat": { "over": "x32-main:group/inputs", "per_page": 8 },
-  "control": "strip", "presentation": "traditional" }
-```
-
-- control: any control kind from spec 8.1, plus the new kinds in 3.3.
-- repeat: stamps the item once per member of a group (channels 1 to 32), paged. This is how one entry makes a whole fader bank.
-- bind: usually inherited from the panel control. A layout item may carry its own bind for layout-only things such as a HUD readout.
-- span, align, order_visual: placement only. They never change reading order (section 11).
-
-### 3.3 New control kinds
-
-| Kind | Purpose |
+| Container | Arranges children |
 |---|---|
-| indicator | Large module showing a state: a colour, a number, a word, or an icon plus word |
-| bigmeter | Large level bar or numeric readout, high contrast |
-| readout | Number or text with a unit, resizable to fill its cell |
-| group_header | Section title, also a rotor stop |
-| selector_bar | A row of buttons for one enumerated choice (mode, bank, scene, layer) |
-| spacer | Empty cell, ignored by screen readers |
-| pad | A touch XY or multi-button grid (later) |
+| stack | in a row or a column, with gaps, grow/shrink weights |
+| grid | columns and rows, spans, per-cell alignment |
+| flow | wraps to the next line (a bank of however many fit) |
+| canvas | free positions and sizes, snapped to a grid or exact (for faithfully rebuilt mixer apps and wall panels) |
+| scroll | scrolls horizontally, vertically or both; may pin a header row or column |
+| pager | pages with swipe, dots and a spoken "page 2 of 4" |
+| tabs | a tab bar over one visible child at a time |
+| layer | overlays stacked (a popup, a HUD over a mix) |
+| group | a labelled group; a heading and a rotor stop for screen readers |
 
-Indicator modules ("large size modules for different indicators"):
+- Sizes: small, medium, large, huge, fill, a fraction, or exact points; per node. So "4 medium faders, 1 large, 5 small, some scrolling, some fixed" is one scroll container with some children, and one stack with others. A standard 8-per-page fader view is a pager with a grid of 8.
+- Size classes: a view can carry alternatives for compact (phone), regular (iPad) and large (wall). Everything works on every platform (iPad, iPhone, web client).
+- Repeat: a node can repeat over a group (all inputs, channels 1 to 32, every fixture, every light in a room), with a filter, an order, and a page size or scrolling. A repeat is how one entry makes a whole fader bank.
+- Dynamic content: any property (a target, a size, a colour, visibility) can be a plain value or an expression over variables (section 6). "The strip on the right shows whatever channel is selected on the left" is one expression, `{sel.channel}`.
 
-- shape: tile, bar, circle, banner (full width strip).
-- content: value, label, unit, state word. Any of these can be hidden.
-- Value sources: any parameter, a formula over parameters (section 5), a surface state (current layer, bank), or a device state (connected, number of devices).
-- Size: small, medium, large, huge, or an exact cell span. Text scales to fill the module and to follow Dynamic Type.
-- State rules map values to looks: "above -3 dB: red, word CLIPPING", "muted: grey with a slash", "occupied: green".
-- Colour is never the only carrier: every colour state also has a word, a pattern or an icon, and a spoken label. This is a hard rule (section 11).
+## 4. Components (the fixed palette)
 
-## 4. Per-control styling
+Each is implemented once in the core (behaviour, step logic, speech, value entry) and drawn natively on each platform. Each has parts that styles can target.
 
-Every item may have a "style" object. Everything is optional and falls back to the theme.
+| Component | Notes |
+|---|---|
+| fader | vertical or horizontal (sideways), scale with ticks, optional dB or any unit; fine and coarse steps |
+| knob | rotary (or stepped), centre detent option |
+| button, toggle, switch | momentary, latching, confirm-before, macro; any state words |
+| selector | segmented bar, dropdown or radio list for an enum (mode, bank, scene) |
+| number/text display | large readout with unit and live value, fits to the cell |
+| indicator | large tile, bar, circle or banner showing a colour, number or word driven by rules |
+| meter | bar, peak hold, clip lamp with a word; horizontal or vertical |
+| eq graph | parametric curve with draggable band nodes AND a list of bands for screen reader and exact entry; also usable read-only |
+| dynamics curve | compressor or gate transfer curve plus gain reduction |
+| xy pad | two parameters at once, with a spoken position and exact entry |
+| scene list, cue list | recall with confirmation |
+| strip | a compound: name, colour, pan, mute, solo, fader, meter (parts can be hidden or restyled) |
+| label, image, icon, clock | static or live text, pictures, time |
+| spacer, divider | layout aids; ignored by screen readers |
+| web/embed | later: a read-only web page or video tile |
+
+Every numeric component accepts a typed exact value (spec 8.3), and every component exposes custom actions to VoiceOver (fine, coarse, set exact, speak value, reset).
+
+### Extensibility, in three rungs
+
+1. Compose: a "component" file defines a reusable parameterised subtree (a "monitor strip", a "light dimmer with scene buttons"). Use it many times, share it. No code.
+2. Rules and formulas: small safe expressions (section 6). No code, bounded time, evaluated by the core.
+3. Code: a sandboxed plugin (WASM) can add a driver, a component kind or a formula function, declared in the dashboard with permissions. Opt-in, never loaded from an imported file silently. Designed now, built last.
+
+## 5. Per-part styling
+
+Every node has a partial "style" and falls back to its component default, then to the theme. Any property may be left out.
 
 ```json
 "style": {
-  "background": { "color": "surface.alt" },
-  "outline": { "color": "accent", "width": 3, "style": "solid", "radius": 8 },
-  "control": { "track": "text.muted", "thumb": "accent", "thumb_size": "large", "tick_marks": "db" },
-  "text": { "size": "xl", "weight": "bold", "color": "text", "case": "none", "font": "theme.body" },
-  "icon": { "name": "mic", "position": "above" },
-  "size": { "width": "fill", "height": 320, "min_touch": 56 },
-  "spacing": { "padding": 8, "gap": 6 }
+  "background": "surface.alt",
+  "outline": { "color": "accent", "width": 3, "radius": 8 },
+  "parts": { "thumb": { "color": "accent", "size": "large" }, "track": { "color": "text.muted" } },
+  "text": { "size": "xl", "weight": "bold", "color": "text" },
+  "size": "large"
 }
 ```
 
-- Colours are named theme tokens (accent, danger, text, surface, and so on) or literal values "#RRGGBB". Tokens are preferred so a theme change restyles everything.
-- A style can target a part: control.track, control.thumb, control.scale, label, value, meter, mute_button, solo_button, pan, and so on. Parts are defined per control kind and listed in the schema.
-- Style cascade, lowest to highest: theme defaults, control kind defaults from the theme, layout view style, item group style, item style, state rule style. Later wins.
-- Selectors: a layout can hold a "styles" list with rules like { "match": { "kind": "toggle", "tag": "mute" }, "style": { ... } } so "all mute buttons red" is one rule, not 32 edits. Tags come from the panel control or the driver (mute, solo, level, pan, eq, comp, gate, gain).
-- Per-instance edits in the app: select a control, edit its style in a list of named properties. Each property is a labelled field with a live preview and a "revert to theme" action. All of it works with VoiceOver.
-- Limits: contrast is checked at edit time. A style that fails the chosen minimum ratio is flagged, not blocked (the user can override with a clear warning). Minimum touch size is enforced by default.
+- Colours: theme tokens (preferred) or "#RRGGBB" or "#RRGGBBAA".
+- Parts per component are defined in the schema (fader: track, thumb, scale, label, value; strip: name, number, colour_bar, mute, solo, pan; and so on).
+- Selector rules (from the keyboard project): a dashboard, screen, view or container holds an ordered list `styles: [{ "match": {...}, "style": {...} }]`. Matches: all, kind, tag (mute, solo, level, pan, eq, comp, gate, gain, light, scene), id, parent, row, column, alternating rows/columns, checkerboard, named set. Later rules win. In the editor, changing the same selection again updates the newest rule, so the newest change always shows and the list does not pile up.
+- Cascade, lowest to highest: theme, component default, dashboard rules, screen rules, view rules, container rules, node style, state rules (section 6).
+- Contrast: every text and control colour pair is measured. The app speaks a verdict in words (easy to read at 7:1 or more, readable but harder than needed at 4.5, hard to read at 3, very hard under that). Warnings never block. Each theme has a target ratio.
 
-Note on the iOS keyboard idea: what transfers is "everything is a property with a default, an override, and a preview", plus "start from a preset, then change one thing". Section 12 builds that into the editor. Question 3 asks for the project name in case more can be borrowed.
+## 6. Variables, selection and rules
 
-## 5. Conditional behaviour: rules over any input
+Everything dynamic is data.
 
-Rules let anything change based on anything. They are data, not code.
+### 6.1 Variables
 
-```json
-"rules": [
-  { "id": "clip-warning",
-    "when": { "param": "x32-main:ch/01/meter", "op": ">", "value": -3, "for_ms": 200 },
-    "then": [ { "set_style": { "outline": { "color": "danger", "width": 6 } } },
-              { "announce": "Channel 1 clipping", "if_enabled": "clip_alerts" } ] },
-  { "id": "show-speech-mode",
-    "when": { "param": "local:mode", "op": "==", "value": "speech" },
-    "then": [ { "show": ["speech-faders"] }, { "hide": ["music-faders"] } ] }
-]
-```
+- Parameters from any device (`x32-main:ch/01/fader`).
+- Local variables on the built-in "local" device: `sel.channel` (selected channel), `mode`, `page`, anything the designer adds. Typed (number, text, choice, group member). Kept per client or shared by the server, as chosen.
+- Surface state (layer, bank, modifier, touched control), time of day, device connected, current scene.
+- Controls can write local variables too: a strip's name button sets `sel.channel`. That is how "selected somewhere else" works.
 
-### 5.1 Conditions
+### 6.2 Expressions
 
-- Sources: any parameter ID (any device), a surface state (layer, bank, modifier held, control touched), a local variable (mode, selected channel, page), time of day, device connection state, a scene name.
-- Operators: ==, !=, <, <=, >, >=, in, between, changed, is_available, is_muted semantics via the parameter's own kind.
-- Combinators: all, any, not. Max depth 4 so a person can read them aloud.
-- for_ms: must hold this long (debounce). cooldown_ms: do not fire again within this time.
-- Formulas: a small, safe expression language (no loops, no I/O, bounded time) for derived values, such as "max(ch01, ch02)" or "main fader - 6". Evaluated by the Rust core only, so every platform agrees. Not a general scripting language.
+A tiny, safe language: literals, variables, `+ - * /`, comparisons, `and or not`, `if(a,b,c)`, `min max clamp abs`, `in`, `format`, `fader_db`. No loops, no state, bounded size. Used for targets (`ch/{sel.channel}/mix/on`), visibility, size, colours and labels. Parsed and evaluated by the core, so every platform agrees.
 
-### 5.2 Actions
-
-- set_style, show, hide, enable, disable, swap_item (replace a control with another), set_theme, go_to_view, set_local (a variable), set_param, trigger, run_macro, announce (speak), haptic, flash (visual pulse), bank_to, select_channel.
-- Actions that change the device obey the safety rules in spec 12. A rule can never bypass confirm mode.
-- Rules are evaluated in the core and the result streams to clients as ordinary state, so iPad, web and a kiosk all agree. Clients only render.
-
-### 5.3 Modes
-
-A "mode" is a named local variable with a selector_bar in the layout. Examples: "Setup / Show / Soundcheck", or "Speech / Music". Rules on mode show, hide or restyle things. This is the simple way to get "per device per mode per screen" without a rule for every control.
-
-### 5.4 Per device, mode, screen
-
-An item or a rule can carry a "scope": { "device": "x32-main", "mode": "show", "view": "main", "client": "ipad-fob" }. Matching scopes apply. A client scope means a different look on different screens (the sighted tech's iPad and the blind engineer's iPad), from the same panel.
-
-### 5.5 Speech and rules
-
-Rules that change visuals do not announce by default. Only an explicit announce action speaks. Rules never spam: announcements go through the existing announcement engine (spec 13) and its rate rules.
-
-## 6. Control any device, one model
-
-Everything already resolves to parameters (spec 5). A layout item binds to a parameter ID in any driver. So a fader, a light brightness, a Companion button, an Art-Net channel and an MIDI CC all use the same control kinds. No new device work is needed for the dashboard itself.
-
-Two additions:
-
-- Virtual devices: a "local" device holds variables (mode, selected channel, scratch values, counters). Rules and surfaces use it. Never sent to hardware.
-- Mixed bindings: one control may bind to parameters on several devices (one toggle that mutes the X32 channel and turns off a light). Already supported by multi-target bindings (spec 8.5); the layout shows "mixed" when they disagree.
-
-## 7. The traditional fader view (first built-in layout, aimed at low vision)
-
-Name: "Traditional faders". Views:
-
-### 7.1 Body: fader strips
-
-- 8 strips across on a 13-inch iPad in landscape by default; fewer, larger strips (4 or 6) selectable. Strip count and size are layout settings, so changing them is a one-field edit (question 1).
-- Each strip, top to bottom: scribble name (large, bold), channel number, colour bar from the console channel colour (with the name, never colour alone), pan, mute, solo, big fader with a wide track, high contrast dB scale, large thumb, numeric dB readout, meter beside the fader.
-- Fader: tall, track at least 24 pt wide, thumb at least 56 pt, tick marks labelled at 10, 5, 0, -5, -10, -20, -30, -40, -60. Scale labels at least 18 pt and scale with Dynamic Type.
-- Meter: bar plus peak hold plus clip lamp with a word ("CLIP"), never colour alone.
-- Bank buttons: previous and next, with the spoken range ("Channels 9 to 16"). Also a layer bar for Inputs, Aux, FX, Buses, Matrix, Main, DCAs.
-- The selected channel has a thick outline, a "selected" word in its accessibility value, and a stripe at the top.
-- Main fader sits at the right, always visible, wider than the others.
-
-### 7.2 Top: control panel
-
-Holds the selected channel's detail and the show-wide controls. First proposal (changeable, see question 2):
-
-- Left: selected channel name, number and colour, big.
-- Gain, phantom (48V), polarity, low cut, with large knobs and readouts.
-- EQ summary: bands as four big knobs (gain) plus on/off, and a link "open full EQ" (full parametric view later).
-- Compressor and gate: threshold, ratio, on/off, with gain reduction as a bigmeter.
-- Right: scene recall, mute groups, main mute, DCA buttons.
-- The panel collapses to a one-line summary when the user wants more room, via a button with state.
-
-The channel strip parameters (gain, EQ, comp, gate) come from the channel strip work now under way in another thread. This view only places them.
-
-### 7.3 Low vision defaults
-
-- Default theme: high contrast. Default text size: extra large. Both come from the user's iOS settings (Dynamic Type, Increase Contrast, Reduce Transparency, Bold Text, Reduce Motion) unless overridden.
-- No information by colour alone, no hairlines, no text under 17 pt, no thumb under 56 pt.
-- Magnify gesture: double-tap a strip to zoom it to a single large channel (the "focus" view), which doubles the fader width and shows every parameter of that channel. Double-tap again to return.
-- Touch: fader supports drag, tap-to-nudge on the scale (coarse step), and plus/minus fine buttons next to the thumb, so people who cannot drag precisely can still set a value.
-
-### 7.4 Screen reader in this view
-
-Reading order is strip by strip (the compact presentation, spec 8.2): one element per strip with name, level, mute state, and custom actions. The control panel is a heading with its own rotor stops. A user can switch the view between "Traditional" and "Compact" at any time with state preserved. Visual position never changes reading order.
-
-## 8. The existing UI as a layout
-
-The current sidebar and list UI becomes the built-in layout "Compact list" (reading-order first, one strip per row). No behaviour changes. It is the default for people who turn on VoiceOver or Switch Control and have not chosen otherwise. Built-in layouts at first release:
-
-1. Compact list (the current UI)
-2. Traditional faders (section 7)
-3. Focus (one channel, everything, very large)
-4. Sends on fader (spec 9.4)
-5. Scenes and cues (big buttons)
-6. HUD (section 9.4)
-
-## 9. Hardware mapping and the HUD
-
-### 9.1 Mapping file
-
-Surface mapping files extend spec 10. A mapping binds hardware controls to layout items or directly to parameters, per layer.
+### 6.3 Rules
 
 ```json
-{
-  "version": 1,
-  "id": "nano-mix",
-  "surface": "icon-nano",
-  "layers": [
-    { "id": "inputs", "name": "Inputs", "bindings": [
-      { "control": "fader1", "target": { "item": "strip.selected.fader" } },
-      { "control": "enc1", "target": { "param": "x32-main:ch/{selected}/gain" }, "step": "fine" },
-      { "control": "mute1", "target": { "item": "strip.selected.mute" } }
-    ] }
-  ],
-  "feedback": [
-    { "control": "mute1", "when": { "param": "x32-main:ch/{selected}/mute", "op": "==", "value": true }, "led": "on" }
-  ]
-}
+{ "when": "x32-main:main/st/meter > -3 for 200ms",
+  "then": [{ "style": { "outline": { "color": "danger", "width": 6 } } }, { "announce": "Main clipping" }] }
 ```
 
-- A binding targets either a parameter or a layout item. Targeting an item means "whatever that control is bound to right now", so the surface follows bank, selection and mode with no extra work.
-- Templates like {selected}, {bank_offset} and {mode} resolve in the core.
-- Layers, banks, modifiers, preview-on-touch and echo suppression are exactly spec 10.5. This file only adds item targets, feedback rules (conditions as in section 5), and device-agnostic surface names.
-- Any input can run any action: a button can change theme, switch view, set a mode or run a macro.
+Conditions use expressions plus `for` (hold time) and `cooldown`. Actions: set style, show, hide, enable, disable, swap a node, go to view or screen, set theme, set a variable, set a parameter, trigger, run a macro, announce, flash, haptic. Device-changing actions respect safety (spec 12) and can never bypass confirm mode. Rules attach to a node (state rules), a view, a screen or the dashboard. Rules never announce unless they say so, and speech goes through the announcement engine (spec 13).
 
-### 9.2 Adapting to what is happening
+### 6.4 Modes
 
-Because mapping rules use the same conditions as layout rules, a surface can adapt: "when mode is show, the big knob controls monitor level; in setup it controls gain". Independent of the iPad, or synced.
+A mode is just a choice variable with a selector bound to it, plus views, visibility or themes that depend on it. "Setup, Show, Soundcheck" or "Day, Evening, Night". Set by a button, a schedule, a rule, a hardware button or a Home Assistant state.
 
-### 9.3 Sync with the iPad's screen
+## 7. Any device, one model
 
-Per surface, a sync setting:
+Every driver exposes parameters (spec 5), so any component binds to any device: a fader to an X32 channel, a lamp brightness, an Art-Net channel, a Companion button, a Home Assistant thermostat, a MIDI CC. A control may bind to several parameters across devices (mixed state shown as "mixed"). Priority after the X32: Home Assistant, then MIDI, then Companion. Nothing in the dashboard model names a specific device type.
 
-- independent: the surface has its own bank and layer; the iPad has its own view.
-- mirror surface: the iPad follows the surface (selected channel, bank, layer).
-- mirror screen: the surface follows the iPad.
-- both: two-way, with the last mover winning and an announcement of who moved ("Surface moved to channel 12").
+## 8. Hardware mapping and HUD
 
-### 9.4 HUD mode
+- A mapping file binds a surface's controls to components (follow whatever it is bound to now) or to parameters, per layer. Spec 10 (layers, banks, preview on touch, echo suppression) applies unchanged.
+- Feedback rules use the same expressions: LEDs, motor positions and scribble text follow state.
+- A mapping can drive layout variables (`sel.channel`, `mode`, `page`) and a layout can drive a surface (bank follows the page).
+- Sync per surface: independent, surface leads the screen, screen leads the surface, or both (last mover wins, with an announcement).
+- HUD: any screen can be a HUD (current layer, bank, strip names and levels under the faders, the touched control in a huge readout). It can run beside the mix, on a second iPad, or on a wall display.
 
-A built-in layout that shows what the surface is doing: current layer, bank, the 8 channel names and levels under the faders, touched control and its value in a huge readout, and a "where am I" line. It uses indicator and bigmeter modules and is driven only by surface state and parameters. It can run on a second iPad, the same iPad in a split view, or the web client on a wall display. It can also run without any hardware, as a status board.
+## 9. Themes
 
-## 10. Themes
+A theme is semantic tokens (colours, type, shape, motion) plus per-component defaults. Themes extend other themes and can be shared as a file. Ten ship in the box: System, High contrast dark, High contrast light, Yellow on black, Light sensitive (warm dim, no pure white, no flashing), Large print, Colour blind safe (distinguishable pairs plus patterns), Stage (red only, to protect night vision), Daylight, Calm. Choice resolves from rule, screen, client, user, global default, System. Colour never carries state alone: every state has a word, icon or pattern.
 
-### 10.1 Theme file
+## 10. Built-in dashboards
 
-```json
-{
-  "version": 1,
-  "id": "high-contrast-yellow",
-  "name": "High contrast, yellow on black",
-  "extends": "base",
-  "appearance": "dark",
-  "colors": {
-    "surface": "#000000", "surface.alt": "#141414", "text": "#FFFF00", "text.muted": "#FFFFFF",
-    "accent": "#00FFFF", "danger": "#FF5050", "ok": "#00FF00", "warn": "#FFA500", "outline": "#FFFFFF"
-  },
-  "type": { "family": "system", "scale": 1.4, "weight": "bold", "min_size": 20 },
-  "shape": { "outline_width": 3, "radius": 6, "min_touch": 56, "spacing": 12 },
-  "motion": { "animations": false, "meter_smoothing": "off" },
-  "contrast": { "min_ratio": 7.0 },
-  "kinds": { "fader": { "thumb_size": "large" }, "toggle": { "on_pattern": "solid", "off_pattern": "outline" } }
-}
-```
+1. Compact list: the current UI, unchanged, reading order first. Default when a screen reader is on.
+2. Traditional faders: a control panel across the top (the selected channel's gain, polarity, phantom, low cut, EQ with its graph, compressor and gate, then scenes and mute groups) over a fader bank. Everything is a node, so Jonathan can change counts, sizes, what scrolls and what is pinned. Default 8 per page; tall wide faders, large thumbs, readable scale, and a double-tap zoom into one big channel. The channel strip parameters come from the channel strip thread.
+3. Focus: one channel, everything, large.
+4. Sends on fader (spec 9.4).
+5. Scenes and cues.
+6. HUD.
+7. Starter wall panels: room lights and scenes (Home Assistant), simple volume and source for a room (DSP), a "kiosk mixer" with 4 big faders.
 
-- Tokens are semantic. A theme can only set colours, type, shape, motion and per-kind defaults. It cannot move controls or change behaviour (layouts do that).
-- "extends" gives inheritance. A user theme is usually "extends high-contrast-yellow, change accent".
-- Every theme declares a contrast target (4.5, 7.0). The app computes and shows the actual worst ratio for text and for control parts.
-- State patterns: every on/off or alert state has a non-colour cue (fill pattern, icon, text).
+## 11. Setting it up with no technical knowledge, and permanent installs
 
-### 10.2 Built-in themes (first set)
+Wizard, all list based: add a device, pick what you want to control (rooms, mics, lights), pick a starting dashboard, give each screen a name, preview, try it (a test screen that speaks what would happen), install on the wall.
 
-1. System (follows iOS light and dark and accessibility settings)
-2. High contrast dark (white on black)
-3. High contrast light (black on white)
-4. High contrast yellow on black
-5. Light sensitive (dim, low-glare warm dark, no pure white, muted accent, no flashing)
-6. Large print (type scale 1.6 plus extra spacing)
-7. Colour blind safe (colour pairs chosen to be distinguishable under the common colour-vision types, plus patterns)
-8. Stage (very dark red-only palette, to save night vision at a gig)
-9. Daylight (high-brightness outdoor, max contrast)
-10. Calm (low saturation, reduced motion)
+Kiosk mode for wall panels (replacing Crestron-style panels):
+- A client locked to one screen, full screen, auto-start, reconnect, no exit without a PIN.
+- Roles (spec 9.3): operator, viewer, admin. Edit needs admin and the PIN.
+- Idle: return to a home view after a time, dim, wake on touch. Optional screen schedule.
+- Large targets by default (minimum 56 pt), no gestures that need dexterity, single-tap everything important.
+- Health: shows device connection state and a spoken "device offline" banner. Config is pushed from the server and reloads live.
+- Same dashboard works from the web client, so a cheap tablet with a browser can be the wall panel.
 
-All must pass the checks in the test plan (section 12). Users add their own by copying one.
+## 12. 110% accessible: hard rules
 
-### 10.3 Per-person, per-device, per-situation
+1. Reading order is the tree order. Drawing position, size, layering and scrolling never change it. A screen reader user can switch any dashboard to the Compact list view and keep state.
+2. Every component needs a spoken label. The designer refuses to save a dashboard with an unlabeled interactive node, and the check names the node and how to fix it.
+3. Hidden nodes are removed from the accessibility tree, not only invisible. Pinned or scrolled-off items remain reachable.
+4. Colour never carries state alone. Every colour state has a word, icon or pattern and a spoken value.
+5. Everything in the designer is possible from a list: add, remove, rename, move, nest, set a property, set a binding, write a rule, pick a theme. The visual canvas is optional and never the only way. Undo and redo for every edit (spec 9.2), history survives restarts.
+6. Large indicator modules speak the state first ("Main level, minus 6 dB, OK").
+7. Motion respects Reduce Motion; flashing is capped at 3 per second and off in the light sensitive theme.
+8. Test mode speaks what controls, rules and mappings would do.
+9. Every file error is a speakable sentence with the file, the path and the fix.
+10. Text never under 17 points, touch targets never under 44 points (56 in kiosk) unless the designer overrides it knowingly; flagged by the checker.
 
-Theme choice resolves in this order: rule set_theme, layout's theme, client's chosen theme, user's chosen theme, global default, "System". So a blind-and-sighted shared setup works: each person's device uses their own theme without changing the panel.
+## 13. Files
 
-## 11. Screen reader first: hard rules
+JSON, with stable key order and versions (spec 16). A dashboard is one file or a folder: `dashboard.json`, `screens/`, `components/`, `themes/`, `mappings/`. Built-ins are read-only; "duplicate to edit". Import and export one item or a bundle; imported files are data only. Server reloads on change. Automatic backups before every apply. JSON Schemas live in spec/ui/ (planned) and every example in the repo is a test fixture. The Rust model in sb-ui is the source for the schema.
 
-1. Reading order is defined by the panel, not the layout. Visual position, size and overlap never change it. A layout may offer "reading order" overrides only when the user turns that on.
-2. Every item has a spoken label, value and hint, from the panel or auto-generated from the binding. The layout editor refuses an item with no label.
-3. Hidden items (rules, modes) are removed from the accessibility tree, not just invisible. Items that appear speak a polite announcement only if a rule asks.
-4. Colour never carries state alone. Every colour state has a word or pattern and a spoken value.
-5. All styling edits, layout edits and rule edits are list based (spec 9.2): add, remove, rename, move, change a field. Visual drag layout is an extra, never the only way.
-6. A dashboard that is large (many modules) still has a compact reading mode: headings per region, one stop per strip, jump to region from the rotor.
-7. Large indicator modules expose their value as a single accessible element with the state word first ("Main level, minus 6 dB, OK").
-8. Animations respect Reduce Motion and the theme's motion settings. Flashing is capped at three per second, and off in the light sensitive theme.
-9. Preview and test mode (spec 9.2) apply to rules and mappings: "Test rules" speaks what each rule would do for a chosen input.
-10. Validation errors in layout, theme, rule and mapping files are speakable messages with the file, path and fix ("layouts/mine.json, view main, item 3: unknown colour token accent2. Known tokens are ...").
+## 14. Build order
 
-## 12. Editing, with no code and with code
+1. sb-ui core (now): the style model (partial styles, selector rules, tokens, cascade), themes and the ten built-ins, the contrast checker with spoken verdicts, the node tree model, expressions, and the checker (accessibility lint with speakable messages). Tests.
+2. Render it: SwiftUI renderer for the node tree and styles; make the existing UI use themes and styles first; Compact list as a dashboard.
+3. Traditional faders dashboard with the control panel on top, fader, knob, meter, strip, eq graph components (the channel strip thread supplies parameters).
+4. Variables, selection, rules, modes, repeat, scroll, pager.
+5. The editor: list-based designer plus preview and a canvas; undo/redo; learn mode; wizard.
+6. Hardware mapping, feedback and HUD, sync modes; kiosk mode and the web client renderer.
+7. Composition components, bundles and sharing, more components (sideways fader polish, xy, dynamics curve), plugin rung.
 
-- App editor: lists of views, regions, items, rules, themes. Every property is a labelled field. Pick-from-list for tokens, kinds and targets. Live preview beside or below the list. Undo and redo for every edit (spec 9.2).
-- Start from a preset: duplicate a built-in layout, theme or mapping, then change fields. Presets for each control kind, for each surface, and for "small stage", "church", "podcast", "home".
-- Learn mode: touch a surface control and the app selects (or creates) the binding; announce what was learned.
-- Text editing: every file is plain JSON. The app has a raw view with validation. The server reloads on file change (spec 16) and speaks validation errors.
-- AI editing: JSON Schemas plus a short "authoring guide" document and examples ship in the repo, so an AI can write a layout from a description ("8 faders, big, yellow on black, with a clip lamp") and the result validates.
-- Import and export: a layout, theme or mapping is one file. Sharing is copy a file. A bundle can hold layout, theme and mapping with a manifest. No code runs from a shared file: files are data only, so opening one is safe.
-- Extensibility: formulas (5.1) cover derived values. If a person needs more, a driver or a custom control kind is a Rust or WASM plugin, which is out of scope for v1.
+## 15. Open questions
 
-## 13. Build order proposal
-
-Each step is shippable and leaves the app working. Steps 1 to 4 are the early wins.
-
-1. Style and theme engine in the core: theme tokens, style cascade, schemas, built-in themes, contrast checker, and rendering in the existing iPad UI (so the current UI gets themes and per-control style first). No layout changes yet.
-2. Layout model and traditional fader view: layout schema, views and regions, the repeat and paging mechanism, strip, fader, meter and control panel items, plus the Compact list as a layout. Renders on iPad (SwiftUI) and the web client.
-3. Channel strip parameters in the top panel: placed once the other thread lands gain, EQ, comp and gate.
-4. Indicator and bigmeter modules, and state rules for styling.
-5. Rules and modes: condition and action engine in the core, local device, mode selector, formulas.
-6. Editor: list-based layout, style, theme and rule editing in the app, with live preview and learn mode.
-7. Surface mapping files, item targets, feedback rules, sync modes, HUD layout. App-side CoreMIDI for direct mode comes in here.
-8. Per device, mode, screen and client scopes; bundles; sharing; authoring guide for AI; more built-in themes and layouts.
-
-Cross-cutting at every step: screen reader tests (UI tests and Xcode audits, as today), contrast checks for every built-in theme, schema validation fixtures in cargo test, and a note in the decision log.
-
-## 14. Open questions
-
-1. How many faders should be on screen at once in the traditional view: 8 (default proposed), 16, or other? Should it change with landscape and portrait?
-2. What goes in the control panel at the top first: the selected channel's gain, EQ and comp (proposed), or scenes and mute groups, or both?
-3. What is the name or link of the iOS keyboard project, so we can borrow its approach?
-4. Which first: the traditional fader view, or the whole customization engine? The proposed order above gets the style and theme engine in the current UI first, then the traditional fader view, then the rest.
-5. Is JSON fine for the files (matches spec 16, validated, AI-friendly), or would you prefer something with comments, like JSON5 or YAML? YAML is indentation sensitive, which is harder to edit by ear.
-6. Does the traditional view need landscape only on iPad, or phone too?
-7. How strict should contrast enforcement be: warn only (proposed), or block styles that fail?
-8. Which devices matter most first for the dashboard beyond the X32: Home Assistant lights, Companion, MIDI?
-
-## 15. Not in this design
-
-Free-form scripting or code in layouts, remote code or plugin download, per-pixel drawing and animation authoring, cloud sharing of layouts, and full parametric EQ graph editing (later, as its own control kind).
+- Which screens matter first for Jonathan's own use? (Traditional faders is the plan.)
+- Where is the line for the plugin rung: WASM only, or also a scripting language for rules?
+- Do wall panels need an on-screen way to switch screens for other roles, or is that configured only by an admin?
