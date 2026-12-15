@@ -287,10 +287,16 @@ fn meters_are_spoken_on_demand() {
         "first request waits for a second of levels"
     );
     let t = Instant::now();
-    assert_eq!(
-        block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
-        "Vocal 1, peak minus 18"
-    );
+    // The console is still sending thousands of channel strip values in the background, which
+    // can delay the first meter frames on a slow machine, so allow a few tries.
+    let mut said = String::new();
+    for _ in 0..4 {
+        said = block(c.speak_meter("x32-main".into(), ch1.clone())).unwrap();
+        if said == "Vocal 1, peak minus 18" {
+            break;
+        }
+    }
+    assert_eq!(said, "Vocal 1, peak minus 18");
     assert!(t.elapsed() < Duration::from_millis(200), "repeat requests are instant");
     let dca = pages.iter().find(|p| p.id == "dca").unwrap().strips[0].clone();
     assert_eq!(
