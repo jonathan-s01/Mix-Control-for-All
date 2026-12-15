@@ -187,10 +187,19 @@ impl Shared {
             && let (Some(group), Value::Text(name)) = (path.strip_suffix("/name"), &value)
             && !group.starts_with("scene/")
         {
-            self.names.lock().unwrap().insert(group.to_string(), name.clone());
-            let tree = self.map.build_tree(&self.names.lock().unwrap());
-            *self.tree.write().unwrap() = Arc::new(tree);
-            self.emit(DriverEvent::TreeChanged);
+            // The tree only reads names; a blank name and no name look the same, so skip the
+            // rebuild (thousands of parameters) when nothing visible changed.
+            let rebuild = {
+                let mut names = self.names.lock().unwrap();
+                let before = names.get(group).map(|n| n.trim().to_string()).unwrap_or_default();
+                names.insert(group.to_string(), name.clone());
+                before != name.trim()
+            };
+            if rebuild {
+                let tree = self.map.build_tree(&self.names.lock().unwrap());
+                *self.tree.write().unwrap() = Arc::new(tree);
+                self.emit(DriverEvent::TreeChanged);
+            }
         }
     }
 
