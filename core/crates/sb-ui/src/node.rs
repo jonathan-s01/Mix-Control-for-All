@@ -320,3 +320,19 @@ pub struct Dashboard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+impl Dashboard {
+    /// A dashboard with nothing in it, for ID generation and tests.
+    pub fn empty() -> Self {
+        Dashboard {
+            version: 1,
+            id: "empty".into(),
+            name: "Empty".into(),
+            theme: None,
+            themes: vec![],
+            styles: vec![],
+            screens: vec![],
+            note: None,
+        }
+    }
+}

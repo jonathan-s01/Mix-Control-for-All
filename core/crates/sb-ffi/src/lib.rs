@@ -6,6 +6,7 @@
 //! typed value entry, stepping, auto-panels and the sync protocol, comes from here so all
 //! platforms behave the same.
 
+pub mod editor;
 pub mod panel;
 
 use std::collections::HashMap;
