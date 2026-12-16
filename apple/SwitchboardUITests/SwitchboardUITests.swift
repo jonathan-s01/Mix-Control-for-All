@@ -147,6 +147,13 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(s1.isSelected, "Channel 1 should start selected.")
         let bank = app.staticTexts["bank label"]
         XCTAssertEqual(bank.label, "Channels 1 to 8")
+        // The control panel shows the selected channel's real settings.
+        for id in ["dknob gain", "dtoggle phantom", "dtoggle polarity", "dtoggle lowcut", "dplaceholder eq", "dplaceholder comp", "dplaceholder gate"] {
+            let e = app.descendants(matching: .any)[id]
+            XCTAssertTrue(e.exists, "\(id) is missing.")
+            let v = e.value as? String ?? ""
+            XCTAssertFalse(v.isEmpty || v.contains("not available"), "\(id) has no value: \(v)")
+        }
         let name = app.descendants(matching: .any)["ddisplay sel-name"]
         let before = name.value as? String
         app.buttons["bank next"].tap()

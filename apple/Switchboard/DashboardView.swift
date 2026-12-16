@@ -477,6 +477,7 @@ struct StripNode: View {
     @State private var entry: EntryTarget?
     @State private var details = false
     @State private var sends: Page?
+    @State private var channelStrip = false
 
     var body: some View {
         let theme = ctx.theme
@@ -523,9 +524,17 @@ struct StripNode: View {
             model.adjust(strip?.fader, steps: d == .increment ? 1 : -1)
         }
         .accessibilityAction { select() }
-        .modifier(OptionalStripActions(strip: strip, entry: $entry, details: $details, sends: $sends))
+        .modifier(OptionalStripActions(strip: strip, entry: $entry, details: $details, sends: $sends, channelStrip: $channelStrip))
         .sheet(item: $entry) { EntrySheet(target: $0) }
         .sheet(isPresented: $details) { if let strip { StripDetails(strip: strip) } }
+        .sheet(isPresented: $channelStrip) {
+            if let strip {
+                NavigationStack {
+                    ChannelStripView(strip: strip)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                }
+            }
+        }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
@@ -583,10 +592,11 @@ struct OptionalStripActions: ViewModifier {
     @Binding var entry: EntryTarget?
     @Binding var details: Bool
     @Binding var sends: Page?
+    @Binding var channelStrip: Bool
 
     func body(content: Content) -> some View {
         if let strip {
-            content.modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends))
+            content.modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends, channelStrip: $channelStrip))
         } else {
             content
         }
