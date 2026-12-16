@@ -91,12 +91,9 @@ final class SurfaceManager: @unchecked Sendable {
         let h = handle
         lock.unlock()
         guard let h else { return }
-        var packet = list.pointee.packet
-        for _ in 0..<list.pointee.numPackets {
-            let length = Int(packet.length)
-            let bytes = withUnsafeBytes(of: &packet.data) { Data($0.prefix(length)) }
-            h.feed(bytes: bytes)
-            packet = MIDIPacketNext(&packet).pointee
+        // Walk the packets in place: MIDIPacketNext on a copy would read the wrong memory.
+        for packet in list.unsafeSequence() {
+            h.feed(bytes: Data(packet.sequence()))
         }
     }
 
@@ -132,7 +129,8 @@ private final class Sink: SurfaceSink, @unchecked Sendable {
             let added = bytes.withUnsafeBytes { src in
                 MIDIPacketListAdd(list, raw.count, first, 0, bytes.count, src.baseAddress!.assumingMemoryBound(to: UInt8.self))
             }
-            if added != nil { MIDISend(port, destination, list) }
+            // MIDIPacketListAdd returns a null pointer when the bytes do not fit.
+            if UInt(bitPattern: added) != 0 { MIDISend(port, destination, list) }
         }
     }
 }
