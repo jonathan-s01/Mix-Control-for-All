@@ -19,4 +19,3 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true
-tracing.workspace = true

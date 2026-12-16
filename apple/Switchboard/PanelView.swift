@@ -214,6 +214,7 @@ struct CompactStripRow: View {
     @State private var entry: EntryTarget?
     @State private var details = false
     @State private var sends: Page?
+    @State private var channelStrip = false
 
     var body: some View {
         let s = model.state(strip)
@@ -253,9 +254,15 @@ struct CompactStripRow: View {
             }
         }
         .accessibilityAction { details = true }
-        .modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends))
+        .modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends, channelStrip: $channelStrip))
         .sheet(item: $entry) { EntrySheet(target: $0) }
         .sheet(isPresented: $details) { StripDetails(strip: strip) }
+        .sheet(isPresented: $channelStrip) {
+            NavigationStack {
+                ChannelStripView(strip: strip)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+            }
+        }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
@@ -272,6 +279,7 @@ struct StripActions: ViewModifier {
     @Binding var entry: EntryTarget?
     @Binding var details: Bool
     @Binding var sends: Page?
+    @Binding var channelStrip: Bool
 
     func body(content: Content) -> some View {
         content
@@ -296,6 +304,13 @@ struct StripActions: ViewModifier {
                 }
             }
             .accessibilityAction(named: "Open details") { details = true }
+            .accessibilityAction(named: "Open channel strip") {
+                if model.hasChannelStrip(strip.id) {
+                    channelStrip = true
+                } else {
+                    model.announcer.say("This strip has no channel strip settings.")
+                }
+            }
             .accessibilityAction(named: "Reset to 0 dB") {
                 if let f = strip.fader { Task { _ = await model.setText(f, "0") } }
             }
@@ -306,7 +321,10 @@ struct StripActions: ViewModifier {
 struct ExpandedStripRow: View {
     @Environment(AppModel.self) private var model
     let strip: Strip
+    /// Show the link to the channel strip settings. Off inside the details screen, which has its own.
+    var showStripLink = true
     @State private var entry: EntryTarget?
+    @State private var channelStrip = false
 
     var body: some View {
         let s = model.state(strip)
@@ -343,6 +361,25 @@ struct ExpandedStripRow: View {
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Speak meter")
                     .accessibilityHint("Speaks the peak level over the last second.")
+                }
+            }
+            if showStripLink, model.hasChannelStrip(strip.id) {
+                // A bordered button like Meter, not a list link: the link's grey chevron
+                // failed the contrast audit.
+                Button {
+                    channelStrip = true
+                } label: {
+                    Label("Channel strip", systemImage: "slider.vertical.3")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("\(strip.name) channel strip settings")
+                .accessibilityIdentifier("channelStripButton \(strip.id)")
+                .sheet(isPresented: $channelStrip) {
+                    NavigationStack {
+                        ChannelStripView(strip: strip)
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                    }
                 }
             }
         }
@@ -502,7 +539,11 @@ struct StripDetails: View {
     var body: some View {
         NavigationStack {
             List {
-                ExpandedStripRow(strip: strip)
+                ExpandedStripRow(strip: strip, showStripLink: false)
+                if model.hasChannelStrip(strip.id) {
+                    NavigationLink("Channel strip: preamp, gate, compressor, EQ") { ChannelStripView(strip: strip) }
+                        .accessibilityIdentifier("openChannelStrip")
+                }
                 if let p = strip.nameParam {
                     ValueRow("Name", value: model.valueText(p))
                 }

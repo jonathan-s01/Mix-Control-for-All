@@ -17,7 +17,9 @@ use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Rep
 use sb_sync::{Caps, ChangeSource, HealthState, Role, value_from_json, value_to_json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub use panel::{Page, Strip, StripState, SwitchKind};
+pub use panel::{
+    EqBandView, EqView, Page, Strip, StripControl, StripControlKind, StripSection, StripState, SwitchKind,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -689,6 +691,20 @@ impl SwitchboardClient {
     /// One channel's sends to every bus, for the "open sends" action.
     pub fn channel_sends(&self, device: String, channel: String) -> Option<Page> {
         panel::channel_sends(&*self.inner.tree(&device)?, &channel)
+    }
+
+    /// Preamp, high-pass, gate, compressor and EQ controls of one strip, in sections.
+    pub fn channel_strip(&self, device: String, strip: String) -> Vec<StripSection> {
+        self.inner
+            .tree(&device)
+            .map(|t| panel::channel_strip(&t, &strip))
+            .unwrap_or_default()
+    }
+
+    /// The whole EQ of one strip, the same for every mixer. None if the strip has no EQ.
+    pub fn eq_view(&self, device: String, strip: String) -> Option<EqView> {
+        let tree = self.inner.tree(&device)?;
+        panel::eq_view(&tree, &strip, &|p: &str| self.value_of(&device, p), self.fmt())
     }
 
     /// Starts delivering events to the app. Call once.

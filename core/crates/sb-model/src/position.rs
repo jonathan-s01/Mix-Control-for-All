@@ -56,7 +56,11 @@ pub fn value_at(def: &ParamDef, pos: f64) -> Option<Value> {
         }
         ParamKind::Number => {
             let r = def.range?;
-            let n = r.min + pos * (r.max - r.min);
+            let n = if def.log && r.min > 0.0 {
+                r.min * (r.max / r.min).powf(pos)
+            } else {
+                r.min + pos * (r.max - r.min)
+            };
             let n = if def.unit == Unit::Pan {
                 n.round()
             } else {
@@ -83,6 +87,9 @@ pub fn position_of(def: &ParamDef, value: &Value) -> Option<f64> {
             let r = def.range?;
             if r.max <= r.min {
                 return None;
+            }
+            if def.log && r.min > 0.0 && *n > 0.0 {
+                return Some(((n / r.min).ln() / (r.max / r.min).ln()).clamp(0.0, 1.0));
             }
             Some(((n - r.min) / (r.max - r.min)).clamp(0.0, 1.0))
         }
