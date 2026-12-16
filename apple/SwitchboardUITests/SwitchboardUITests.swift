@@ -148,7 +148,7 @@ final class SwitchboardUITests: XCTestCase {
         let bank = app.staticTexts["bank label"]
         XCTAssertEqual(bank.label, "Channels 1 to 8")
         // The control panel shows the selected channel's real settings.
-        for id in ["dknob gain", "dtoggle phantom", "dtoggle polarity", "dtoggle lowcut", "dplaceholder eq", "dplaceholder comp", "dplaceholder gate"] {
+        for id in ["dknob gain", "dtoggle phantom", "dtoggle polarity", "dtoggle lowcut", "deq eq", "ddyn comp", "ddyn gate"] {
             let e = app.descendants(matching: .any)[id]
             XCTAssertTrue(e.exists, "\(id) is missing.")
             let v = e.value as? String ?? ""
@@ -509,5 +509,46 @@ final class SwitchboardUITests: XCTestCase {
         sleep(1)
         try audit(app)
         deleteLayout(app, name: name)
+    }
+
+    // MARK: Graphs
+
+    /// The EQ graph and compressor curve: each graph is one element with the whole picture in
+    /// words, each band has its own row, and the visible controls change what the graph shows.
+    func testDashboardGraphs() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let eq = any(app, "deq eq")
+        reveal(app, eq)
+        XCTAssertTrue(eq.waitForExistence(timeout: 5), "The EQ graph did not appear.")
+        let summary = eq.value as? String ?? ""
+        XCTAssertTrue(summary.contains("4 bands") && summary.contains("Band 1"), "Unexpected EQ summary: \(summary)")
+        let band1 = any(app, "dband eq 1")
+        XCTAssertTrue(band1.exists, "No row for band 1.")
+        let before = band1.value as? String ?? ""
+        let edit = app.buttons["deq edit eq"]
+        reveal(app, edit)
+        edit.tap()
+        let up = app.buttons["up ch/01/eq/1/g"]
+        reveal(app, up)
+        waitHittable(up, "Band 1 gain up")
+        up.tap()
+        up.tap()
+        let changed = NSPredicate { _, _ in (band1.value as? String) != before }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        sleep(1)
+        try audit(app)
+
+        let comp = any(app, "ddyn comp")
+        reveal(app, comp)
+        XCTAssertTrue(comp.exists, "The compressor curve did not appear.")
+        let c = comp.value as? String ?? ""
+        XCTAssertTrue(c.hasPrefix("Compressor") && c.contains("threshold"), "Unexpected compressor summary: \(c)")
+        let gate = any(app, "ddyn gate")
+        reveal(app, gate)
+        XCTAssertTrue((gate.value as? String ?? "").contains("range"), "Unexpected gate summary.")
+        sleep(1)
+        try audit(app)
     }
 }

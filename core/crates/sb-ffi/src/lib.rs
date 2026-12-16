@@ -19,7 +19,7 @@ use sb_sync::{Caps, ChangeSource, HealthState, Role, value_from_json, value_to_j
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use panel::{
-    EqBandView, EqView, Page, Strip, StripControl, StripControlKind, StripSection, StripState, SwitchKind,
+    DynamicsView, EqBandView, EqView, Page, Strip, StripControl, StripControlKind, StripSection, StripState, SwitchKind,
 };
 
 uniffi::setup_scaffolding!();
@@ -706,6 +706,13 @@ impl SwitchboardClient {
     pub fn eq_view(&self, device: String, strip: String) -> Option<EqView> {
         let tree = self.inner.tree(&device)?;
         panel::eq_view(&tree, &strip, &|p: &str| self.value_of(&device, p), self.fmt())
+    }
+
+    /// The compressor (`section` "dyn") or gate ("gate") of one strip, with its transfer curve.
+    /// None if the strip has none.
+    pub fn dynamics_view(&self, device: String, strip: String, section: String) -> Option<DynamicsView> {
+        let tree = self.inner.tree(&device)?;
+        panel::dynamics_view(&tree, &strip, &section, &|p: &str| self.value_of(&device, p), self.fmt())
     }
 
     /// Starts delivering events to the app. Call once.

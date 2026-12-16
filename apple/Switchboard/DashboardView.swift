@@ -501,7 +501,9 @@ struct NodeView: View {
         case "button": ButtonNode(node: node)
         case "display", "indicator", "meter", "label": DisplayNode(node: node)
         case "scene_list": SceneListNode(node: node)
-        case "eq_graph", "dynamics_curve", "xy_pad": PlaceholderNode(node: node)
+        case "eq_graph": EqNode(node: node)
+        case "dynamics_curve": DynamicsNode(node: node)
+        case "xy_pad": PlaceholderNode(node: node)
         case "spacer", "divider": Color.clear.frame(width: 8, height: 8).accessibilityHidden(true)
         default: DisplayNode(node: node)
         }

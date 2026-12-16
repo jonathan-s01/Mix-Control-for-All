@@ -500,6 +500,71 @@ pub fn eq_curve(bands: &[EqBand], lo: f64, hi: f64, points: usize) -> Vec<f64> {
         .collect()
 }
 
+/// A compressor's static settings. All values in dB except `ratio`, which is N in "N to 1".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Compressor {
+    /// Level in dBFS where compression starts.
+    pub threshold: f64,
+    /// Compression ratio, N in "N to 1".
+    pub ratio: f64,
+    /// Soft knee width in dB. Zero or less means a hard knee.
+    pub knee: f64,
+    /// Make-up gain in dB, added to the output.
+    pub makeup: f64,
+}
+
+/// A gate's static settings. All values in dB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gate {
+    /// Level in dBFS below which the gate attenuates.
+    pub threshold: f64,
+    /// Attenuation in dB below the threshold. Its sign is ignored.
+    pub range: f64,
+}
+
+/// Output in dB for a compressor at `input` dB, with make-up added.
+pub fn compressor_out_db(c: &Compressor, input: f64) -> f64 {
+    if c.ratio <= 1.0 {
+        return input + c.makeup;
+    }
+    let out = if c.knee <= 0.0 {
+        if input <= c.threshold {
+            input
+        } else {
+            c.threshold + (input - c.threshold) / c.ratio
+        }
+    } else if 2.0 * (input - c.threshold) < -c.knee {
+        input
+    } else if 2.0 * (input - c.threshold) > c.knee {
+        c.threshold + (input - c.threshold) / c.ratio
+    } else {
+        input + (1.0 / c.ratio - 1.0) * (input - c.threshold + c.knee / 2.0).powi(2) / (2.0 * c.knee)
+    };
+    out + c.makeup
+}
+
+/// Output in dB for a gate at `input` dB: unchanged at or above the threshold, otherwise
+/// attenuated by the range.
+pub fn gate_out_db(g: &Gate, input: f64) -> f64 {
+    if input >= g.threshold {
+        input
+    } else {
+        input - g.range.abs()
+    }
+}
+
+/// `points.max(2)` evenly spaced inputs from `lo` to `hi` inclusive, each paired with
+/// `f(input)`.
+pub fn transfer_curve(f: impl Fn(f64) -> f64, lo: f64, hi: f64, points: usize) -> Vec<(f64, f64)> {
+    let n = points.max(2);
+    (0..n)
+        .map(|i| {
+            let x = lo + (hi - lo) * i as f64 / (n - 1) as f64;
+            (x, f(x))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

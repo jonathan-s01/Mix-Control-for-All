@@ -476,6 +476,115 @@ pub fn eq_view(
     })
 }
 
+/// A compressor or gate of one strip, for drawing its transfer curve.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DynamicsView {
+    /// "compressor" or "gate".
+    pub kind: String,
+    /// Heading, for example "Compressor".
+    pub title: String,
+    /// On or off switch path, empty if none.
+    pub on_path: String,
+    /// True if it is on.
+    pub on: bool,
+    /// One spoken description, for example "Compressor on, threshold minus 20 dB, ratio 4 to 1".
+    pub summary: String,
+    /// Threshold in dB, for the marker.
+    pub threshold_db: f64,
+    /// Input levels in dB, evenly spaced from -60 to 0, for drawing.
+    pub curve_in: Vec<f64>,
+    /// Output level in dB for each input level.
+    pub curve_out: Vec<f64>,
+    /// Gain reduction meter path, empty when the device has none.
+    pub gr_path: String,
+    /// Its settings in reading order, the same rows as the channel strip screen.
+    pub controls: Vec<StripControl>,
+}
+
+/// Lowest input shown on a transfer curve, in dB.
+pub const DYN_FLOOR_DB: f64 = -60.0;
+
+/// Builds the compressor (`section` "dyn") or gate ("gate") view of a strip. None if the strip
+/// has no such section.
+pub fn dynamics_view(
+    tree: &ParamTree,
+    strip: &str,
+    section: &str,
+    value: &dyn Fn(&str) -> Option<Value>,
+    fmt: FormatOptions,
+) -> Option<DynamicsView> {
+    use sb_model::{Compressor, Gate, compressor_out_db, gate_out_db, transfer_curve};
+    let (kind, title) = match section {
+        "dyn" => ("compressor", "Compressor"),
+        "gate" => ("gate", "Gate"),
+        _ => return None,
+    };
+    let base = format!("{strip}/{section}");
+    let thr_path = format!("{base}/thr");
+    tree.param(&thr_path)?;
+    let num = |leaf: &str| value(&format!("{base}/{leaf}")).and_then(|v| v.as_number());
+    let say = |leaf: &str| -> Option<String> {
+        let path = format!("{base}/{leaf}");
+        let def = tree.param(&path)?;
+        Some(speak_value(def, &value(&path)?, fmt))
+    };
+    let on_path = format!("{base}/on");
+    let on = value(&on_path).and_then(|v| v.as_bool()).unwrap_or(true);
+    let on_path = Some(on_path).filter(|p| tree.param(p).is_some()).unwrap_or_default();
+    let threshold = num("thr").unwrap_or(0.0);
+    let pts = if section == "dyn" {
+        let ratio = match value(&format!("{base}/ratio")) {
+            Some(Value::Enum(k)) => k.parse::<f64>().unwrap_or(1.0),
+            Some(v) => v.as_number().unwrap_or(1.0),
+            None => 1.0,
+        };
+        let c = Compressor {
+            threshold,
+            ratio,
+            knee: num("knee").unwrap_or(0.0),
+            makeup: num("mgain").unwrap_or(0.0),
+        };
+        transfer_curve(|x| if on { compressor_out_db(&c, x) } else { x }, DYN_FLOOR_DB, 0.0, 61)
+    } else {
+        let g = Gate {
+            threshold,
+            range: num("range").unwrap_or(0.0),
+        };
+        transfer_curve(|x| if on { gate_out_db(&g, x) } else { x }, DYN_FLOOR_DB, 0.0, 61)
+    };
+    let mut parts = vec![format!("{title} {}", if on { "on" } else { "off" })];
+    let leaves: &[(&str, &str)] = if section == "dyn" {
+        &[("thr", "threshold"), ("ratio", "ratio"), ("knee", "knee"), ("mgain", "make-up gain")]
+    } else {
+        &[("thr", "threshold"), ("range", "range")]
+    };
+    for (leaf, name) in leaves {
+        if let Some(v) = say(leaf) {
+            parts.push(format!("{name} {v}"));
+        }
+    }
+    let gr_path = format!("{base}/gr");
+    let gr_path = Some(gr_path).filter(|p| tree.param(p).is_some()).unwrap_or_default();
+    let id = format!("{strip}-strip-{section}");
+    let controls = channel_strip(tree, strip)
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| s.controls)
+        .unwrap_or_default();
+    Some(DynamicsView {
+        kind: kind.into(),
+        title: title.into(),
+        on_path,
+        on,
+        summary: parts.join(", ") + ".",
+        threshold_db: threshold,
+        curve_in: pts.iter().map(|p| p.0).collect(),
+        curve_out: pts.iter().map(|p| (p.1 * 10.0).round() / 10.0).collect(),
+        gr_path,
+        controls,
+    })
+}
+
 /// Computes the strip's label and value from current values.
 pub fn strip_state(
     tree: &ParamTree,

@@ -492,3 +492,22 @@ fn eq_view_describes_every_band() {
     assert!(c.eq_view("x32-main".into(), "dca/1".into()).is_none());
     assert_eq!(c.eq_view("x32-main".into(), "bus/01".into()).unwrap().bands.len(), 6);
 }
+
+#[test]
+fn dynamics_view_draws_compressor_and_gate() {
+    let rig = rig();
+    let c = paired(&rig);
+    let comp = c.dynamics_view("x32-main".into(), "ch/01".into(), "dyn".into()).unwrap();
+    assert_eq!(comp.kind, "compressor");
+    assert_eq!(comp.curve_in.len(), 61);
+    assert_eq!(comp.curve_out.len(), 61);
+    assert_eq!(comp.curve_in[0], -60.0);
+    assert!(comp.summary.starts_with("Compressor "), "{}", comp.summary);
+    assert!(comp.summary.contains("threshold") && comp.summary.contains("ratio"), "{}", comp.summary);
+    assert!(comp.controls.iter().any(|k| k.path == "ch/01/dyn/thr"));
+    let gate = c.dynamics_view("x32-main".into(), "ch/01".into(), "gate".into()).unwrap();
+    assert_eq!(gate.kind, "gate");
+    assert!(gate.summary.contains("range"), "{}", gate.summary);
+    assert!(c.dynamics_view("x32-main".into(), "dca/1".into(), "dyn".into()).is_none());
+    assert!(c.dynamics_view("x32-main".into(), "ch/01".into(), "eq".into()).is_none());
+}
