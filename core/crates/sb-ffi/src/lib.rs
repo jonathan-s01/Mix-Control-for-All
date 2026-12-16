@@ -96,6 +96,9 @@ pub trait EventListener: Send + Sync {
     fn on_panels_changed(&self);
     /// The performance lock turned on or off.
     fn on_lock_state(&self, locked: bool);
+    /// Shared dashboard variables arrived: all of them after connecting, then only the changed
+    /// ones. Values are text such as "3", "true" or "show".
+    fn on_variables(&self, values: std::collections::HashMap<String, String>);
     /// Learn mode caught a parameter.
     fn on_learned(&self, device: String, path: String, name: String);
 }
@@ -761,6 +764,18 @@ impl SwitchboardClient {
                         let _ = inner.send(sb_sync::Message::ConfigGet);
                     }
                     ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
+                    ClientEvent::Vars(values) => listener.on_variables(
+                        values
+                            .into_iter()
+                            .map(|(k, v)| {
+                                let t = match v {
+                                    serde_json::Value::String(s) => s,
+                                    other => other.to_string(),
+                                };
+                                (k, t)
+                            })
+                            .collect(),
+                    ),
                     ClientEvent::Learned { param, name } => {
                         if let Some((d, p)) = param.split_once(':') {
                             listener.on_learned(d.into(), p.into(), name);

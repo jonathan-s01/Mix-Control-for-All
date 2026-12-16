@@ -251,6 +251,7 @@ impl EventListener for Collect {
     fn on_disconnected(&self) {}
     fn on_panels_changed(&self) {}
     fn on_lock_state(&self, _locked: bool) {}
+    fn on_variables(&self, _values: std::collections::HashMap<String, String>) {}
     fn on_learned(&self, _device: String, _path: String, _name: String) {}
 }
 

@@ -207,3 +207,7 @@ Reason: spec/dashboards.md section 6.3; Jonathan wants views and controls to cha
 ## 2026-12-16: Variables are declared, each with its own reach
 Jonathan chose "choose per variable". A dashboard declares its variables (name, spoken label, starting value) with a scope: shared (one value for every screen and surface), screen (default, each screen keeps its own) or client (each device keeps its own across screens). The built-in Traditional faders declares sel.channel as screen. The checker warns about undeclared variables, and errors on duplicates and starting values that are not a number, true or false, or text. Shared variables need the server to hold the value and tell every client; that is not built yet, so shared currently behaves like client.
 Reason: spec/dashboards.md section 6.1 and 8, hardware mapping and wall panels.
+
+## 2026-12-16: Shared variables live on the server
+New protocol messages var_set (client to server) and vars (server to client, spec/protocol). The server keeps shared variable values in memory (not saved across restarts yet), sends all of them to a client when it subscribes, and sends only changed ones to everyone afterwards. Viewers cannot set them; names cannot hold spaces, braces or colons; values are numbers, true or false, or text. Apps merge them over their own variables for variables declared with scope shared. Screen and client scope stay on the device. Surfaces will set them from the server side next.
+Reason: Jonathan chose reach per variable; wall panels and surfaces must follow a shared selection.

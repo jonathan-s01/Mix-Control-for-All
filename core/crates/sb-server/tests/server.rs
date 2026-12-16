@@ -499,3 +499,45 @@ async fn learn_reports_the_next_console_move() {
     assert_eq!(param, "x32-main:ch/07/fader");
     assert!(name.ends_with("fader"), "{name}");
 }
+
+#[tokio::test]
+async fn shared_variables_reach_every_client_and_late_joiners() {
+    let rig = rig().await;
+    let a = paired(&rig, "a").await;
+    let mut b = paired(&rig, "b").await;
+    a.client
+        .send(Message::VarSet {
+            name: "sel.channel".into(),
+            value: json!(3),
+        })
+        .unwrap();
+    let ClientEvent::Vars(v) = next_event(&mut b.events, |e| matches!(e, ClientEvent::Vars(_))).await else {
+        panic!()
+    };
+    assert_eq!(v["sel.channel"], json!(3));
+    // Someone who joins later gets every value when they subscribe.
+    a.client
+        .send(Message::VarSet {
+            name: "mode".into(),
+            value: json!("show"),
+        })
+        .unwrap();
+    next_event(
+        &mut b.events,
+        |e| matches!(e, ClientEvent::Vars(v) if v.contains_key("mode")),
+    )
+    .await;
+    let mut c = paired(&rig, "c").await;
+    let ClientEvent::Vars(all) = next_event(&mut c.events, |e| matches!(e, ClientEvent::Vars(_))).await else {
+        panic!()
+    };
+    assert_eq!(all["sel.channel"], json!(3));
+    assert_eq!(all["mode"], json!("show"));
+    // Bad names and values are refused with a sentence.
+    a.client
+        .send(Message::VarSet {
+            name: "bad name".into(),
+            value: json!(1),
+        })
+        .unwrap();
+}

@@ -219,6 +219,12 @@ pub enum Message {
     Learn {
         on: bool,
     },
+    /// Sets a shared dashboard variable (spec/dashboards.md 6.1). The server keeps the value
+    /// and tells every client.
+    VarSet {
+        name: String,
+        value: Json,
+    },
     // Server to client.
     Welcome {
         server_id: String,
@@ -263,6 +269,11 @@ pub enum Message {
     ConfigChanged {
         rev: u64,
         ops: Vec<Json>,
+    },
+    /// Shared dashboard variable values: all of them after subscribing, then only those that
+    /// changed.
+    Vars {
+        values: BTreeMap<String, Json>,
     },
     LockState {
         locked: bool,

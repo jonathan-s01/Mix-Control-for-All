@@ -214,6 +214,19 @@ impl SwitchboardClient {
         resolve_json(&json, theme, &screen, &view, &src, pages)
     }
 
+    /// Sets a shared dashboard variable on the server, which tells every screen. The value is
+    /// a number, true or false, or text.
+    pub fn set_shared_variable(&self, name: String, value: String) -> Result<(), SwitchboardError> {
+        let v = match var(&value) {
+            sb_ui::Value::Num(n) => serde_json::json!(n),
+            sb_ui::Value::Bool(b) => serde_json::json!(b),
+            sb_ui::Value::Text(t) => serde_json::json!(t),
+        };
+        self.inner
+            .send(sb_sync::Message::VarSet { name, value: v })
+            .map_err(|_| fail("The connection to the server closed."))
+    }
+
     /// Like resolve_dashboard, with the styles that rules have switched on (the styles_json
     /// from a RuleRunner tick).
     #[allow(clippy::too_many_arguments)]
