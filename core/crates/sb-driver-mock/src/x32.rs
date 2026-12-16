@@ -130,6 +130,69 @@ fn default_values(demo_names: bool) -> HashMap<String, Vec<OscType>> {
             }
         }
     }
+    // Channel strip defaults, as a freshly reset console would hold them.
+    let mut strip = |base: &str, preamp: bool, gate: bool, dyn_: bool, bands: usize| {
+        if preamp {
+            v.insert(format!("{base}/preamp/trim"), f(0.5));
+            v.insert(format!("{base}/preamp/invert"), i(0));
+        }
+        if gate {
+            v.insert(format!("{base}/preamp/hpon"), i(0));
+            v.insert(format!("{base}/preamp/hpf"), f(0.3));
+            v.insert(format!("{base}/gate/on"), i(0));
+            for (k, x) in [
+                ("thr", 0.4),
+                ("range", 0.5),
+                ("attack", 0.1),
+                ("hold", 0.5),
+                ("release", 0.5),
+            ] {
+                v.insert(format!("{base}/gate/{k}"), f(x));
+            }
+        }
+        if dyn_ {
+            v.insert(format!("{base}/dyn/on"), i(0));
+            v.insert(format!("{base}/dyn/ratio"), i(6));
+            v.insert(format!("{base}/dyn/auto"), i(0));
+            for (k, x) in [
+                ("thr", 0.5),
+                ("knee", 0.2),
+                ("mgain", 0.0),
+                ("attack", 0.2),
+                ("hold", 0.4),
+                ("release", 0.5),
+                ("mix", 1.0),
+            ] {
+                v.insert(format!("{base}/dyn/{k}"), f(x));
+            }
+        }
+        v.insert(format!("{base}/eq/on"), i(0));
+        for b in 1..=bands {
+            v.insert(format!("{base}/eq/{b}/type"), i(2));
+            v.insert(format!("{base}/eq/{b}/f"), f([0.2, 0.4, 0.6, 0.8, 0.9, 0.95][b - 1]));
+            v.insert(format!("{base}/eq/{b}/g"), f(0.5));
+            v.insert(format!("{base}/eq/{b}/q"), f(0.5));
+        }
+    };
+    for n in 1..=32 {
+        strip(&format!("/ch/{n:02}"), true, true, true, 4);
+    }
+    for n in 1..=8 {
+        strip(&format!("/auxin/{n:02}"), true, false, false, 4);
+        strip(&format!("/fxrtn/{n:02}"), false, false, false, 4);
+    }
+    for n in 1..=16 {
+        strip(&format!("/bus/{n:02}"), false, false, true, 6);
+    }
+    for n in 1..=6 {
+        strip(&format!("/mtx/{n:02}"), false, false, true, 6);
+    }
+    strip("/main/st", false, false, true, 6);
+    strip("/main/m", false, false, true, 6);
+    for n in 0..32 {
+        v.insert(format!("/headamp/{n:03}/gain"), f(0.25));
+        v.insert(format!("/headamp/{n:03}/phantom"), i(0));
+    }
     for n in 1..=8 {
         v.insert(format!("/dca/{n}/fader"), f(0.75));
         v.insert(format!("/dca/{n}/on"), i(1));

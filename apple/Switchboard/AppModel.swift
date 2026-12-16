@@ -31,9 +31,14 @@ final class AppModel {
     var pages: [Page] = []
     /// Bumped whenever values change, so strips re-read their state.
     var revision = 0
+    /// How the app last connected, for kiosk mode to connect the same way.
+    var lastConnection: ConnectionRecipe?
     var confirmation: Confirmation?
     /// The performance lock is on.
     var locked = false
+    /// Shared dashboard variables from the server (the "shared" scope), as text. Merge them
+    /// over the screen's own variables when resolving a dashboard.
+    var sharedVariables: [String: String] = [:]
     /// Bumped when custom panels change.
     var panelsRevision = 0
     /// The last parameter caught by learn mode.
@@ -56,6 +61,7 @@ final class AppModel {
             return
         }
         Settings.lastAddress = address
+        lastConnection = ConnectionRecipe(kind: .server, address: address)
         error = nil
         phase = .connecting
         status = "Connecting to \(address)."
@@ -92,6 +98,7 @@ final class AppModel {
             return
         }
         if !demo { Settings.lastConsoleAddress = address }
+        lastConnection = ConnectionRecipe(kind: demo ? .demo : .console, address: address)
         error = nil
         phase = .connecting
         status = demo ? "Starting the demo console." : "Connecting to the console at \(address)."
@@ -226,6 +233,23 @@ final class AppModel {
         return client.scenes(device: deviceId)
     }
 
+    func channelStrip(of strip: String) -> [StripSection] {
+        _ = revision
+        guard let client, let deviceId else { return [] }
+        return client.channelStrip(device: deviceId, strip: strip)
+    }
+
+    func eqView(of strip: String) -> EqView? {
+        _ = revision
+        guard let client, let deviceId else { return nil }
+        return client.eqView(device: deviceId, strip: strip)
+    }
+
+    func hasChannelStrip(_ strip: String) -> Bool {
+        guard let client, let deviceId else { return false }
+        return !client.channelStrip(device: deviceId, strip: strip).isEmpty
+    }
+
     func sends(of channel: String) -> Page? {
         guard let client, let deviceId else { return nil }
         return client.channelSends(device: deviceId, channel: channel)
@@ -354,6 +378,17 @@ final class AppModel {
         self.locked = locked
     }
 
+    func onVariables(_ values: [String: String]) {
+        // Whole numbers come back from the server as "3.0"; keep them as "3", as controls
+        // write them, so a selected channel still matches its strip.
+        let tidy = values.mapValues { v in
+            if let d = Double(v), d == d.rounded(), abs(d) < 1e15, v.contains(".") { return String(Int(d)) }
+            return v
+        }
+        sharedVariables.merge(tidy) { _, new in new }
+        panelsRevision += 1
+    }
+
     func onPanelsChanged() {
         panelsRevision += 1
     }
@@ -470,6 +505,10 @@ final class Listener: EventListener, @unchecked Sendable {
 
     func onLockState(locked: Bool) {
         Task { @MainActor [weak model] in model?.onLockState(locked) }
+    }
+
+    func onVariables(values: [String: String]) {
+        Task { @MainActor [weak model] in model?.onVariables(values) }
     }
 
     func onLearned(device: String, path: String, name: String) {

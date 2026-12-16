@@ -2,11 +2,14 @@
 
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Where the sidebar leads.
 enum Destination: Hashable {
     case page(String)
     case custom(String)
+    case dashboard(String)
+    case compactList
     case managePanels
     case scenes
     case settings
@@ -17,12 +20,38 @@ struct PanelView: View {
     @Environment(AppModel.self) private var model
     @State private var selection: Destination?
     @State private var lockSheet = false
+    @State private var importing = false
+    private var store: DashboardStore { DashboardStore.shared }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
                 // Headings are ordinary rows, and every row has an opaque background: over the
                 // translucent sidebar, the contrast audit fails whatever colour the text is.
+                Section {
+                    SidebarHeading("Layouts").sidebarRow(selected: false)
+                    ForEach(store.all) { e in
+                        NavigationLink(value: Destination.dashboard(e.key)) {
+                            Text(e.isBuiltin ? e.name : "\(e.name), yours")
+                        }
+                        .sidebarRow(selected: selection == .dashboard(e.key))
+                        .accessibilityIdentifier(e.isBuiltin ? "layout \(e.stem)" : "userlayout \(e.stem)")
+                        .accessibilityHint(e.about)
+                    }
+                    NavigationLink(value: Destination.compactList) {
+                        Text("Compact list")
+                    }
+                    .sidebarRow(selected: selection == .compactList)
+                    .accessibilityIdentifier("layout compact-list")
+                    Button {
+                        importing = true
+                    } label: {
+                        Text("Import a layout file").foregroundStyle(Color(uiColor: .label))
+                    }
+                    .sidebarRow(selected: false)
+                    .accessibilityHint("Opens a layout file from Files. It is checked before it is added.")
+                    .accessibilityIdentifier("importLayout")
+                }
                 Section {
                     SidebarHeading("Custom panels").sidebarRow(selected: false)
                     ForEach(model.customPanels) { p in
@@ -89,6 +118,21 @@ struct PanelView: View {
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Switchboard")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                switch result {
+                case let .success(url):
+                    do {
+                        let (key, warnings) = try store.importFile(url)
+                        let name = store.entry(key)?.name ?? "the layout"
+                        model.announcer.say((["Imported \(name)."] + warnings).joined(separator: " "), priority: .high)
+                        selection = .dashboard(key)
+                    } catch {
+                        model.announcer.say(AppModel.message(error), priority: .high)
+                    }
+                case let .failure(error):
+                    model.announcer.say("The file could not be opened. \(error.localizedDescription)", priority: .high)
+                }
+            }
         } detail: {
             NavigationStack {
                 switch selection {
@@ -100,6 +144,15 @@ struct PanelView: View {
                     }
                 case let .custom(id):
                     CustomPanelView(panelId: id)
+                case let .dashboard(id):
+                    DashboardView(key: id, onOpen: { selection = .dashboard($0) }, onDeleted: { selection = nil })
+                        .id(id)
+                case .compactList:
+                    if let page = model.pages.first {
+                        PageView(page: page)
+                    } else {
+                        ContentUnavailableView("No channels yet", systemImage: "questionmark")
+                    }
                 case .managePanels:
                     PanelManagerView()
                 case .scenes:
@@ -191,6 +244,7 @@ struct CompactStripRow: View {
     @State private var entry: EntryTarget?
     @State private var details = false
     @State private var sends: Page?
+    @State private var channelStrip = false
 
     var body: some View {
         let s = model.state(strip)
@@ -230,9 +284,15 @@ struct CompactStripRow: View {
             }
         }
         .accessibilityAction { details = true }
-        .modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends))
+        .modifier(StripActions(strip: strip, entry: $entry, details: $details, sends: $sends, channelStrip: $channelStrip))
         .sheet(item: $entry) { EntrySheet(target: $0) }
         .sheet(isPresented: $details) { StripDetails(strip: strip) }
+        .sheet(isPresented: $channelStrip) {
+            NavigationStack {
+                ChannelStripView(strip: strip)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+            }
+        }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
@@ -249,6 +309,7 @@ struct StripActions: ViewModifier {
     @Binding var entry: EntryTarget?
     @Binding var details: Bool
     @Binding var sends: Page?
+    @Binding var channelStrip: Bool
 
     func body(content: Content) -> some View {
         content
@@ -273,6 +334,13 @@ struct StripActions: ViewModifier {
                 }
             }
             .accessibilityAction(named: "Open details") { details = true }
+            .accessibilityAction(named: "Open channel strip") {
+                if model.hasChannelStrip(strip.id) {
+                    channelStrip = true
+                } else {
+                    model.announcer.say("This strip has no channel strip settings.")
+                }
+            }
             .accessibilityAction(named: "Reset to 0 dB") {
                 if let f = strip.fader { Task { _ = await model.setText(f, "0") } }
             }
@@ -283,7 +351,10 @@ struct StripActions: ViewModifier {
 struct ExpandedStripRow: View {
     @Environment(AppModel.self) private var model
     let strip: Strip
+    /// Show the link to the channel strip settings. Off inside the details screen, which has its own.
+    var showStripLink = true
     @State private var entry: EntryTarget?
+    @State private var channelStrip = false
 
     var body: some View {
         let s = model.state(strip)
@@ -320,6 +391,25 @@ struct ExpandedStripRow: View {
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Speak meter")
                     .accessibilityHint("Speaks the peak level over the last second.")
+                }
+            }
+            if showStripLink, model.hasChannelStrip(strip.id) {
+                // A bordered button like Meter, not a list link: the link's grey chevron
+                // failed the contrast audit.
+                Button {
+                    channelStrip = true
+                } label: {
+                    Label("Channel strip", systemImage: "slider.vertical.3")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("\(strip.name) channel strip settings")
+                .accessibilityIdentifier("channelStripButton \(strip.id)")
+                .sheet(isPresented: $channelStrip) {
+                    NavigationStack {
+                        ChannelStripView(strip: strip)
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                    }
                 }
             }
         }
@@ -479,7 +569,11 @@ struct StripDetails: View {
     var body: some View {
         NavigationStack {
             List {
-                ExpandedStripRow(strip: strip)
+                ExpandedStripRow(strip: strip, showStripLink: false)
+                if model.hasChannelStrip(strip.id) {
+                    NavigationLink("Channel strip: preamp, gate, compressor, EQ") { ChannelStripView(strip: strip) }
+                        .accessibilityIdentifier("openChannelStrip")
+                }
                 if let p = strip.nameParam {
                     ValueRow("Name", value: model.valueText(p))
                 }

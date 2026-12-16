@@ -21,12 +21,16 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            switch model.phase {
-            case .disconnected, .connecting:
+            switch (model.phase, Kiosk.shared.running) {
+            case (.connected, true):
+                KioskView()
+            case (.disconnected, true), (.connecting, true):
+                KioskConnectingView()
+            case (.disconnected, _), (.connecting, _):
                 ConnectView()
-            case .pairing:
+            case (.pairing, _):
                 PairingView()
-            case .connected:
+            case (.connected, false):
                 PanelView()
             }
         }

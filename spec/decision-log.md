@@ -191,3 +191,51 @@ Reason: spec M8. It works with no setup in Companion and can tell a press that w
 ## 2026-12-13: Companion buttons and variables are named in the config
 The HTTP API cannot list buttons or push changes. So the config lists each button (page, row, column and spoken name) and each variable (connection:name and spoken name), and variables are polled once a second, and straight after a press. A variable that is missing or empty reads "not available". A button can ask for confirmation first. A press that fails is reported and never retried, because pressing twice can do harm.
 Reason: spec M8. Companion's grid means nothing without sight of it, so a spoken name is required for every button.
+
+## 2026-12-15: Dashboards are a general UI designer, not a fixed fader view
+spec/dashboards.md (v0.2) replaces the three-file split with one node-tree model: dashboard, screens, views, containers (stack, grid, flow, canvas, scroll, pager, tabs, layer, group) and a fixed palette of real components. Controls carry their own bindings; sb-panel panels convert to dashboards. Styles are partial, with ordered selector rules and a cascade (borrowed from the accessible iOS keyboard project), plus themes, variables and selection, safe expressions and rules, reusable components, hardware mapping and HUD, kiosk mode. Extensibility in three rungs: compose, formulas, then sandboxed plugins (last). JSON stays (spec 16). Build starts with the sb-ui crate.
+Reason: Jonathan wants anyone to rebuild any mixer app or make their own, for audio, lighting, home and MIDI, mapped to hardware, installable on a wall, and 110% accessible.
+
+## 2026-12-15: sb-ui crate holds the dashboard model, themes, expressions and checker
+Step 1 of the dashboards build order. Partial styles with ordered selector rules (the newest rule is updated in place, as in the accessible iOS keyboard project), a cascade, ten built-in themes whose text, muted text and outline reach 7 to 1 and every other pair 4.5 to 1 (tested), spoken contrast verdicts rounded down, a safe expression language with variables written in braces (so parameter IDs like x32-main:ch/01/fader need no escaping), the node tree, and a checker whose findings are sentences. Missing labels, duplicate IDs and unreadable expressions are errors; small text, small targets and low contrast are warnings. The built-in traditional faders dashboard passes the checker. No JSON Schema file yet: serde with deny_unknown_fields validates structure, and the schema will be generated once the model settles. Nothing renders it yet.
+Reason: spec/dashboards.md section 14, step 1.
+
+## 2026-12-16: Rules run in the core and return effects
+sb-ui RuleEngine evaluates node rules each tick. Styles last while the condition holds. Everything else (announce, set variable, go to view, set theme, set parameter) fires once when the condition has held for for_ms, and not again until it has gone false and the cooldown is over. A condition that cannot be read or reads a variable with no value counts as false. The engine changes nothing itself: the app carries out the effects, and set_param goes through the normal safety checks (spec 12), so a rule cannot bypass confirm mode. Rules on repeated nodes run once, not per item. Action shapes: style, announce, set, go_to_view, set_theme, set_param; the checker rejects anything else with a sentence.
+Reason: spec/dashboards.md section 6.3; Jonathan wants views and controls to change on any input.
+
+## 2026-12-16: Variables are declared, each with its own reach
+Jonathan chose "choose per variable". A dashboard declares its variables (name, spoken label, starting value) with a scope: shared (one value for every screen and surface), screen (default, each screen keeps its own) or client (each device keeps its own across screens). The built-in Traditional faders declares sel.channel as screen. The checker warns about undeclared variables, and errors on duplicates and starting values that are not a number, true or false, or text. Shared variables need the server to hold the value and tell every client; that is not built yet, so shared currently behaves like client.
+Reason: spec/dashboards.md section 6.1 and 8, hardware mapping and wall panels.
+
+## 2026-12-16: Shared variables live on the server
+New protocol messages var_set (client to server) and vars (server to client, spec/protocol). The server keeps shared variable values in memory (not saved across restarts yet), sends all of them to a client when it subscribes, and sends only changed ones to everyone afterwards. Viewers cannot set them; names cannot hold spaces, braces or colons; values are numbers, true or false, or text. Apps merge them over their own variables for variables declared with scope shared. Screen and client scope stay on the device. Surfaces will set them from the server side next.
+Reason: Jonathan chose reach per variable; wall panels and surfaces must follow a shared selection.
+
+## 2026-12-16: Surfaces publish and follow shared variables
+A surface config can name a shared variable to publish (set to the channel number when a strip is touched or selected, so screens follow the surface) and one to follow (when it changes, the bank moves to the page holding that channel, announced, and does nothing if the channel is already on the strips, so nothing loops). A binding can also set any shared variable (action set_var, with ${n} for the strip's channel). The server wires both through its shared variable store. This gives the four sync modes in spec/dashboards.md section 8: set neither (independent), publish only (surface leads), follow only (screen leads), both.
+Reason: Jonathan wants hardware mapped to the dashboard, independent or synced with the iPad's screen.
+
+## 2026-12-16: Five built-in dashboards
+Traditional faders, Focus (one channel, everything, very large), Sends on fader (every input's send to the bus chosen by bus.n), Scenes and cues, and Surface HUD (large readout of the channel a surface publishes). All are ordinary dashboards that pass the checker; copy one to change it. sb-ffi lists them with builtin_dashboards().
+Reason: spec/dashboards.md section 10.
+
+## 2026-12-13: The web client is plain JavaScript, built into the server
+web holds a page of plain HTML, CSS and JavaScript modules with no framework, no dependencies and no build step. sb-server builds the files in and serves them on the sync port: a request to upgrade to WebSocket goes to the sync server, and anything else gets a file or an error. Only the listed files can be fetched, so no path reaches the disk. Node packages are used for tests only.
+Reason: spec M9 and line 66. One address to remember, nothing to install, and nothing to keep up to date.
+
+## 2026-12-13: Other websites cannot connect to the server
+A WebSocket request that says it comes from a web page is accepted only if that page came from this server. Apps and sb send no origin and are not affected. The page itself may load only its own files and cannot be put in a frame.
+Reason: spec 14.4. Without this, any website open in a browser on the network could try pairing codes. It does not stop a site that points its own name at the server's address (DNS rebinding); there the pairing code, with its five tries, is the protection.
+
+## 2026-12-13: The web client has its own copy of the value rules, checked against the core
+Spec 8.3 puts parsing in the core so every platform behaves the same. The web client cannot link the core without WebAssembly and a build step, so js/values.js repeats the rules for speaking, reading and stepping values. A Rust test writes spec/vectors/values.json from the core and fails if it is out of date, and the web tests run every case in it. Other clients that cannot link the core can use the same file.
+Reason: spec 8.3. Typing errors are spoken at once, and the copies cannot drift apart unnoticed.
+
+## 2026-12-13: Full strips are the web client's default
+Compact strips, the iPad default for screen reader users (spec 8.2), depend on custom actions, which browsers do not have. On the web they need a keyboard, so full strips are the default and compact is a setting. A browser also cannot tell whether a screen reader is running, so speaking aloud is a setting, off at first, rather than automatic (spec 13.3). Home and End do nothing on a level, because one key should not send a channel to full.
+Reason: spec 8.2 and 13.3.
+
+## 2026-12-13: A number with no range is refused with "Enter a number."
+Before this, typing a wrong value for a number with no range named the largest number a computer can hold, which is 309 digits read aloud. Found while making the shared value cases.
+Reason: spec 8.3.

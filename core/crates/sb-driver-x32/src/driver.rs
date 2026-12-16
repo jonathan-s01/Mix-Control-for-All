@@ -187,10 +187,19 @@ impl Shared {
             && let (Some(group), Value::Text(name)) = (path.strip_suffix("/name"), &value)
             && !group.starts_with("scene/")
         {
-            self.names.lock().unwrap().insert(group.to_string(), name.clone());
-            let tree = self.map.build_tree(&self.names.lock().unwrap());
-            *self.tree.write().unwrap() = Arc::new(tree);
-            self.emit(DriverEvent::TreeChanged);
+            // The tree only reads names; a blank name and no name look the same, so skip the
+            // rebuild (thousands of parameters) when nothing visible changed.
+            let rebuild = {
+                let mut names = self.names.lock().unwrap();
+                let before = names.get(group).map(|n| n.trim().to_string()).unwrap_or_default();
+                names.insert(group.to_string(), name.clone());
+                before != name.trim()
+            };
+            if rebuild {
+                let tree = self.map.build_tree(&self.names.lock().unwrap());
+                *self.tree.write().unwrap() = Arc::new(tree);
+                self.emit(DriverEvent::TreeChanged);
+            }
         }
     }
 
@@ -304,6 +313,13 @@ impl Default for X32Driver {
 
 /// Where a parameter comes in a full refresh: main first, then levels, mutes and names.
 fn read_order(path: &str) -> u8 {
+    let strip_dsp = path.split('/').count() > 3 && !path.contains("/send/")
+        || ["/trim", "/gain", "/phantom", "/invert"]
+            .iter()
+            .any(|s| path.ends_with(s));
+    if strip_dsp {
+        return 3;
+    }
     let key = ["/fader", "/mute", "/on", "/name"].iter().any(|s| path.ends_with(s));
     match (path.starts_with("main/"), key) {
         (_, false) => 2,

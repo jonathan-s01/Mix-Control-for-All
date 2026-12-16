@@ -39,6 +39,8 @@ pub fn surface_config_json(id: String, name: String) -> String {
         bank: BankConfig::default(),
         layers: vec![],
         preview_modifier: Some("shift".into()),
+        publish: None,
+        follow: None,
     };
     serde_json::to_string(&config).unwrap_or_default()
 }

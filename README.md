@@ -12,12 +12,14 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 
 ## Where things are
 
+- AGENTS.md is the guide for AI sessions and new contributors, and docs/overview.md is the project overview.
 - spec/switchboard-spec.md is the technical specification and the source of truth.
 - spec/decision-log.md records every deliberate change from, or addition to, the spec.
 - spec/config holds the JSON Schema for configuration files, with examples.
 - spec/protocol holds the JSON Schema for the sync protocol between server and clients, with examples.
 - core/crates holds the Rust core. Each crate has one job; the spec, section 4.3, lists them.
 - apple holds the SwiftUI app for iPad. apple/README.md says how to build it.
+- web holds the client for web browsers. web/README.md says how to use and test it.
 - tools holds build scripts.
 - templates holds panel templates.
 
@@ -72,6 +74,10 @@ The first time, the server prints a 6-digit pairing code and sb asks for it. Typ
 In sb, discover lists servers on the network, and meter ch/01 speaks a strip's peak level over the last second.
 
 With a server, sb can also build custom panels: templates lists the built-in templates, template monitor-mix bus/03 makes a panel from one, copy NAME copies the automatic pages, and undo and redo step through edits. lock PIN panel:ID locks everything except that panel until unlock PIN. learn reports the next control moved on the console. Type help for the full list.
+
+### In a web browser
+
+The server also serves a web client. Open the address it prints, or http://localhost:8650 on the same computer, and type the pairing code. web/README.md says what it can do.
 
 ### Home Assistant and lighting
 

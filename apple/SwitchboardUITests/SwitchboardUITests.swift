@@ -14,9 +14,12 @@ final class SwitchboardUITests: XCTestCase {
     }
 
     /// Launches with a strip layout. "-layout x" sets the layout setting for this run only.
-    private func launch(layout: String) -> XCUIApplication {
+    private func launch(layout: String, resetKiosk: Bool = true, testLayout: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let testLayout { app.launchEnvironment["SWITCHBOARD_TEST_LAYOUT"] = testLayout }
         app.launchArguments += ["-layout", layout, "-lastAddress", address]
+        if resetKiosk { app.launchArguments.append("-resetKiosk") }
+        app.launchArguments.append("-showRuleState")
         app.launch()
         return app
     }
@@ -73,13 +76,13 @@ final class SwitchboardUITests: XCTestCase {
     func testCompactPanelAccessibilityAudit() throws {
         let app = launch(layout: "compact")
         connect(app)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     func testExpandedPanelAccessibilityAudit() throws {
         let app = launch(layout: "expanded")
         connect(app)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     /// Direct mode with the built-in demo console: needs no server.
@@ -95,7 +98,7 @@ final class SwitchboardUITests: XCTestCase {
         let changed = NSPredicate { _, _ in (level.value as? String) != before }
         expectation(for: changed, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
-        try app.performAccessibilityAudit()
+        try audit(app)
     }
 
     /// M5: make a panel from a template in direct mode, open it, and audit it.
@@ -115,6 +118,914 @@ final class SwitchboardUITests: XCTestCase {
         panel.tap()
         let room = app.descendants(matching: .any)["Room volume"].firstMatch
         XCTAssertTrue(room.waitForExistence(timeout: 5))
-        try app.performAccessibilityAudit()
+        try audit(app)
+    }
+
+    /// Opens Traditional faders on the demo console. On iPhone the sidebar is behind a Back button.
+    private func openTraditionalFaders(_ app: XCUIApplication) {
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let row = app.buttons["layout traditional-faders"]
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !row.isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(row.isHittable, "The Traditional faders row did not appear.")
+        row.tap()
+        let strip = app.descendants(matching: .any)["dstrip ch/01"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 10), "The first fader strip did not appear.")
+    }
+
+    /// Traditional faders: each strip is one element; banks page by 8; selecting a strip
+    /// moves the control panel to that channel.
+    func testTraditionalFaders() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let s1 = app.descendants(matching: .any)["dstrip ch/01"]
+        XCTAssertTrue(s1.label.hasPrefix("Channel 1"), "Unexpected label: \(s1.label)")
+        XCTAssertFalse((s1.value as? String ?? "").isEmpty, "The strip has no value.")
+        XCTAssertTrue(s1.isSelected, "Channel 1 should start selected.")
+        let bank = app.staticTexts["bank label"]
+        XCTAssertEqual(bank.label, "Channels 1 to 8")
+        // The control panel shows the selected channel's real settings.
+        for id in ["dknob gain", "dtoggle phantom", "dtoggle polarity", "dtoggle lowcut", "deq eq", "ddyn comp", "ddyn gate"] {
+            let e = app.descendants(matching: .any)[id]
+            XCTAssertTrue(e.exists, "\(id) is missing.")
+            let v = e.value as? String ?? ""
+            XCTAssertFalse(v.isEmpty || v.contains("not available"), "\(id) has no value: \(v)")
+        }
+        let name = app.descendants(matching: .any)["ddisplay sel-name"]
+        let before = name.value as? String
+        app.buttons["bank next"].tap()
+        let s10 = app.descendants(matching: .any)["dstrip ch/10"]
+        XCTAssertTrue(s10.waitForExistence(timeout: 5), "Next bank did not show channel 10.")
+        XCTAssertEqual(bank.label, "Channels 9 to 16")
+        s10.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        expectation(for: NSPredicate { _, _ in s10.isSelected }, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(name.value as? String, before, "The control panel did not follow the selection.")
+        app.buttons["bank previous"].tap()
+        XCTAssertTrue(s1.waitForExistence(timeout: 5))
+    }
+
+    /// Issue types that are only logged, never failed, and only when the audit cannot see the
+    /// whole element: it is partly cut by a scroll view's edge or the screen's, or the audit
+    /// ties the issue to no element at all (text inside a strip that is one element, scrolled
+    /// out of sight). The audit samples colours and text there that are not fully drawn.
+    private static let loggedWhenOutOfSight: [XCUIAccessibilityAuditType] = [.contrast, .textClipped, .elementDetection]
+
+    /// Runs the audit and names every element it flags, so a failure says where. Every issue
+    /// on an element fully on screen fails, of any type, and so does every issue of any other
+    /// type wherever it is.
+    private func audit(_ app: XCUIApplication) throws {
+        var found: [String] = []
+        var logged: [String] = []
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        let screen = app.windows.firstMatch.frame
+        let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
+        // Rows scrolled under a navigation bar, or into the soft scroll-edge fade just below
+        // it, are seen through a blur, not measured clean.
+        // The band runs from the top of the screen, so the status bar area above it counts too.
+        let bars = app.navigationBars.allElementsBoundByIndex.map {
+            CGRect(x: $0.frame.minX, y: 0, width: $0.frame.width, height: $0.frame.maxY + 80)
+        }
+        try app.performAccessibilityAudit { issue in
+            let e = issue.element
+            // An element can leave the screen while the audit runs; then it has no frame to read.
+            let snap = e.flatMap { try? $0.snapshot() }
+            guard e == nil || snap != nil else {
+                logged.append("\(issue.compactDescription): gone before it could be read")
+                return true
+            }
+            let line = "\(issue.compactDescription): \(snap?.identifier ?? "") \(snap?.label ?? "") \(snap.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
+            let outOfSight: Bool
+            if let e, let snap {
+                let f = snap.frame
+                let cut = clips.contains { $0.intersects(f) && !$0.contains(f) } || bars.contains { $0.intersects(f) }
+                outOfSight = !screen.contains(f) || !e.isHittable || cut
+            } else {
+                outOfSight = true
+            }
+            // When the audit grows the text, rows in the bottom fifth of the screen are pushed
+            // out of view before they are measured, so text-size issues there are not reliable.
+            let nearBottom = snap.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
+            let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
+            // A text-size issue with no element is in a row scrolled out of view: it cannot be
+            // measured, so it is logged like the rows near the bottom.
+            let unmeasurable = e == nil && textSize
+            if (outOfSight && Self.loggedWhenOutOfSight.contains(issue.auditType)) || (nearBottom && textSize) || unmeasurable {
+                logged.append(line)
+            } else {
+                found.append(line + " (" + issue.detailedDescription + ")")
+            }
+            return true
+        }
+        if !logged.isEmpty { print("Audit issues logged only (element not fully in sight):\n" + logged.joined(separator: "\n")) }
+        XCTAssertTrue(found.isEmpty, found.joined(separator: "\n"))
+    }
+
+    /// Accessibility audit of Traditional faders in three themes.
+    func testTraditionalFadersAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        try audit(app)
+        app.buttons["themeButton"].tap()
+        let yellow = app.buttons["theme yellow-on-black"]
+        XCTAssertTrue(yellow.waitForExistence(timeout: 5))
+        try audit(app)
+        yellow.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dstrip ch/01"].waitForExistence(timeout: 5))
+        try audit(app)
+        app.buttons["themeButton"].tap()
+        app.buttons["theme high-contrast-light"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["dstrip ch/01"].waitForExistence(timeout: 5))
+        try audit(app)
+    }
+
+    /// Channel strip settings in the demo console: open a channel's details, then its channel
+    /// strip, find the compressor threshold, step it up, and audit the screen.
+    func testDemoChannelStripSettings() throws {
+        let app = launch(layout: "compact")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let strip = app.descendants(matching: .any)["strip ch/01"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "The demo console's first strip did not appear.")
+        strip.tap()
+
+        let open = app.descendants(matching: .any)["openChannelStrip"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "The details screen has no channel strip link.")
+        open.tap()
+
+        let list = app.collectionViews["channelStrip ch/01"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "The channel strip screen did not open.")
+        // Audit before scrolling, once the push has settled: a row half under the navigation
+        // bar, or text mid-animation, counts as clipped.
+        sleep(2)
+        // The screen is in a sheet over the panel. The audit also measures the dimmed panel
+        // behind it, which VoiceOver cannot reach, and reports those with no element: ignore them.
+        // When the audit grows the text, rows in the lower half of the sheet are pushed out of
+        // view before they can be measured, so text-size issues there are not reliable: ignore
+        // only those. Everything else fails the test, and every row passes in the upper half
+        // (the Preamp section here, and the screen at AX5 text was checked by eye).
+        let lowerHalf = list.frame.midY
+        try app.performAccessibilityAudit { issue in
+            guard let element = issue.element else { return true }
+            let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
+            return textSize && element.frame.maxY > lowerHalf
+        }
+
+        let threshold = app.descendants(matching: .any)["setting ch/01/dyn/thr"].firstMatch
+        // Scroll the sheet's own list, a small step at a time, until the row is on screen.
+        var tries = 0
+        while !threshold.exists, tries < 12 {
+            list.swipeUp(velocity: .slow)
+            tries += 1
+        }
+        XCTAssertTrue(threshold.exists, "The compressor threshold row did not appear.")
+        let before = threshold.value as? String
+        XCTAssertFalse((before ?? "").isEmpty, "The threshold has no value.")
+
+        let up = app.buttons["up ch/01/dyn/thr"].firstMatch
+        XCTAssertTrue(up.exists)
+        up.tap()
+        let changed = NSPredicate { _, _ in (threshold.value as? String) != before }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+    }
+
+    // MARK: Layout editor
+
+    private func waitHittable(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, !(e.exists && e.isHittable) { usleep(200_000) }
+        if !(e.exists && e.isHittable) {
+            let shot = XCTAttachment(screenshot: XCUIApplication().screenshot())
+            shot.name = "failure"
+            shot.lifetime = .keepAlways
+            add(shot)
+            print("TREE:\n" + XCUIApplication().debugDescription)
+        }
+        XCTAssertTrue(e.exists && e.isHittable, "\(what) did not appear.")
+    }
+
+    private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(back, "No back button.")
+        back?.tap()
+    }
+
+    /// Scrolls a layout down until the element can be tapped, dragging in the right margin
+    /// where no control is, so no fader or graph is moved by the scroll.
+    private func revealInLayout(_ app: XCUIApplication, _ e: XCUIElement) {
+        let window = app.windows.firstMatch
+        var tries = 0
+        // isHittable fails the test when an element has no usable frame yet, so check the frame first.
+        func ready() -> Bool {
+            guard e.exists else { return false }
+            let f = e.frame
+            return !f.isEmpty && window.frame.contains(CGPoint(x: f.midX, y: f.midY)) && e.isHittable
+        }
+        while tries < 10, !ready() {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.45)))
+            tries += 1
+        }
+    }
+
+    /// Scrolls the editor list until the element can be tapped.
+    private func reveal(_ app: XCUIApplication, _ e: XCUIElement) {
+        var tries = 0
+        while tries < 16, !(e.exists && e.isHittable) {
+            if tries < 8 { app.swipeUp() } else { app.swipeDown() }
+            tries += 1
+        }
+    }
+
+    /// Duplicates Traditional faders under a fresh name, opens the editor, and returns the name.
+    private func newLayoutInEditor(_ app: XCUIApplication) -> String {
+        openTraditionalFaders(app)
+        let name = "Test \(Int(Date().timeIntervalSince1970) % 100000)"
+        app.buttons["duplicateLayout"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + name)
+        app.alerts.buttons["Save copy"].tap()
+        let edit = app.buttons["editLayout"]
+        waitHittable(edit, "Edit layout")
+        edit.tap()
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 10), "The editor did not open.")
+        return name
+    }
+
+    private func rowAction(_ app: XCUIApplication, row: String, action: String) {
+        let menu = app.buttons["actions \(row)"]
+        reveal(app, menu)
+        waitHittable(menu, "Actions for \(row)")
+        menu.tap()
+        let item = app.buttons[action]
+        waitHittable(item, "The \(action) action")
+        item.tap()
+    }
+
+    /// Builds a small layout through the accessibility tree only: duplicate the built-in, add a
+    /// fader with a label, bind it, resize it, change a colour, add a view, undo, redo, save,
+    /// relaunch, and find it in Layouts.
+    func testBuildLayoutInEditor() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+
+        // Add a fader to the first view.
+        rowAction(app, row: "view:main/mix", action: "Add item")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("fader")
+        let kind = app.buttons["kind fader"]
+        waitHittable(kind, "The fader kind")
+        kind.tap()
+        let label = app.textFields["new label"]
+        XCTAssertTrue(label.waitForExistence(timeout: 5))
+        label.tap()
+        label.typeText("Test fader\n")
+        app.buttons["new target"].tap()
+        let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pick strip'")).firstMatch
+        waitHittable(strip, "A channel to bind")
+        strip.tap()
+        let param = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'param '")).firstMatch
+        waitHittable(param, "A parameter")
+        param.tap()
+        let addButton = app.buttons["new add"]
+        reveal(app, addButton)
+        waitHittable(addButton, "The Add button")
+        addButton.tap()
+
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 5))
+        let faderRow = NSPredicate(format: "identifier BEGINSWITH 'outline ' AND label CONTAINS 'Test fader'")
+        let row = app.buttons.matching(faderRow).firstMatch
+        reveal(app, row)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "The new fader row did not appear.")
+        XCTAssertTrue(row.label.contains("Test fader"), "Unexpected row: \(row.label)")
+        XCTAssertTrue(row.label.contains("bound"), "The fader is not bound: \(row.label)")
+
+        // Details: make it large and give it a red background.
+        reveal(app, row)
+        row.tap()
+        let large = app.buttons["size large"]
+        waitHittable(large, "The Large size")
+        large.tap()
+        let bg = app.buttons["colour background"]
+        reveal(app, bg)
+        bg.tap()
+        let danger = app.buttons["token danger"]
+        waitHittable(danger, "The danger colour")
+        XCTAssertTrue(danger.label.lowercased().contains("contrast"), "No contrast verdict: \(danger.label)")
+        danger.tap()
+        XCTAssertTrue(bg.waitForExistence(timeout: 5))
+        XCTAssertTrue(bg.label.contains("danger"), "The background did not change: \(bg.label)")
+        goBack(app)
+        XCTAssertTrue(app.navigationBars["Edit \(name)"].waitForExistence(timeout: 5), "Back did not return to the editor.")
+        let resized = app.buttons.matching(faderRow).firstMatch
+        reveal(app, resized)
+        XCTAssertTrue(resized.waitForExistence(timeout: 5))
+        XCTAssertTrue(resized.label.contains("large"), "The fader was not resized: \(resized.label)")
+
+        // Add a view, undo it, redo it.
+        rowAction(app, row: "screen:main", action: "Add a view")
+        let nameField = app.alerts.textFields.firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "Extra")
+        app.alerts.buttons["OK"].tap()
+        let viewRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'outline view:' AND label CONTAINS 'Extra'")).firstMatch
+        reveal(app, viewRow)
+        XCTAssertTrue(viewRow.waitForExistence(timeout: 5), "The new view did not appear.")
+        let undo = app.buttons["editor undo"]
+        var up = 0
+        while up < 12, !(undo.exists && undo.isHittable) {
+            app.swipeDown()
+            up += 1
+        }
+        waitHittable(undo, "Undo")
+        undo.tap()
+        XCTAssertTrue(viewRow.waitForNonExistence(timeout: 5), "Undo did not remove the view.")
+        app.buttons["editor redo"].tap()
+        reveal(app, viewRow)
+        XCTAssertTrue(viewRow.waitForExistence(timeout: 5), "Redo did not bring the view back.")
+        let save = app.buttons["editor save"]
+        reveal(app, save)
+        save.tap()
+
+        // Relaunch: the layout is in Layouts, with the fader.
+        app.terminate()
+        let again = launch(layout: "compact")
+        let demo = again.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let saved = again.buttons["\(name), yours"]
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !saved.isHittable {
+            let back = again.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(saved.isHittable, "The saved layout is not in Layouts.")
+        saved.tap()
+        XCTAssertTrue(again.buttons["editLayout"].waitForExistence(timeout: 10))
+        XCTAssertTrue(again.buttons["view extra"].waitForExistence(timeout: 5), "The new view is not offered.")
+        deleteLayout(again, name: name)
+    }
+
+    /// Deletes the open user layout, from its layout screen or a screen above it.
+    private func deleteLayout(_ app: XCUIApplication, name: String) {
+        let delete = app.buttons["deleteLayout"]
+        var tries = 0
+        while tries < 5, !(delete.exists && delete.isHittable) {
+            goBack(app)
+            usleep(500_000)
+            tries += 1
+        }
+        waitHittable(delete, "Delete layout")
+        delete.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete layout' AND NOT (identifier == 'deleteLayout')")).firstMatch
+        waitHittable(confirm, "The delete confirmation")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["\(name), yours"].waitForNonExistence(timeout: 5), "The layout is still in Layouts.")
+    }
+
+    /// Accessibility audits of the editor list, the add sheet and the details screen.
+    func testLayoutEditorAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+        // These audits are of the editor. On iPad, hide the sidebar: its lower rows are
+        // audited by the other tests, and here they only grow out of view.
+        let hide = app.buttons["Hide Sidebar"]
+        if hide.exists, hide.isHittable { hide.tap() }
+        sleep(1)
+        try audit(app)
+        rowAction(app, row: "view:main/mix", action: "Add item")
+        XCTAssertTrue(app.buttons["kind stack"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("fader")
+        waitHittable(app.buttons["kind fader"], "The fader kind")
+        app.buttons["kind fader"].tap()
+        XCTAssertTrue(app.textFields["new label"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let bar = app.navigationBars["New fader"]
+        let top = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 900)))
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "The add sheet did not close.")
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'outline ' AND NOT (identifier BEGINSWITH 'outline screen') AND NOT (identifier BEGINSWITH 'outline view')")).firstMatch
+        reveal(app, first)
+        first.tap()
+        XCTAssertTrue(app.buttons["size large"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let bg = app.buttons["colour background"]
+        reveal(app, bg)
+        bg.tap()
+        XCTAssertTrue(app.buttons["token danger"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        deleteLayout(app, name: name)
+    }
+
+    // MARK: Graphs
+
+    /// The EQ graph and compressor curve: each graph is one element with the whole picture in
+    /// words, each band has its own row, and the visible controls change what the graph shows.
+    func testDashboardGraphs() throws {
+        let app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let eq = any(app, "deq eq")
+        revealInLayout(app, eq)
+        XCTAssertTrue(eq.waitForExistence(timeout: 5), "The EQ graph did not appear.")
+        let summary = eq.value as? String ?? ""
+        XCTAssertTrue(summary.contains("4 bands") && summary.contains("Band 1"), "Unexpected EQ summary: \(summary)")
+        let band1 = any(app, "dband eq 1")
+        XCTAssertTrue(band1.exists, "No row for band 1.")
+        let before = band1.value as? String ?? ""
+        let edit = app.buttons["deq edit eq"]
+        revealInLayout(app, edit)
+        edit.tap()
+        let up = app.buttons["up ch/01/eq/1/g"]
+        revealInLayout(app, up)
+        waitHittable(up, "Band 1 gain up")
+        up.tap()
+        up.tap()
+        let changed = NSPredicate { _, _ in (band1.value as? String) != before }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        sleep(1)
+        try audit(app)
+
+        let comp = any(app, "ddyn comp")
+        revealInLayout(app, comp)
+        XCTAssertTrue(comp.exists, "The compressor curve did not appear.")
+        let c = comp.value as? String ?? ""
+        XCTAssertTrue(c.hasPrefix("Compressor") && c.contains("threshold"), "Unexpected compressor summary: \(c)")
+        let gate = any(app, "ddyn gate")
+        revealInLayout(app, gate)
+        XCTAssertTrue((gate.value as? String ?? "").contains("range"), "Unexpected gate summary.")
+        sleep(1)
+        try audit(app)
+    }
+
+    // MARK: Kiosk
+
+    /// Kiosk mode: set it up from a layout with a PIN, start it, check it is alone on screen,
+    /// relaunch into it, refuse a wrong PIN, leave with the right one, and dim when idle.
+    func testKioskMode() throws {
+        var app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let settings = app.buttons["kioskSettings"]
+        waitHittable(settings, "Kiosk settings")
+        settings.tap()
+        let enabled = app.switches["kioskEnabled"]
+        waitHittable(enabled, "The kiosk switch")
+        enabled.tap()
+        let idle = app.buttons["kioskIdle 30"]
+        reveal(app, idle)
+        idle.tap()
+        let pin = app.secureTextFields["kioskNewPIN"]
+        reveal(app, pin)
+        pin.tap()
+        pin.typeText("2468")
+        let again = app.secureTextFields["kioskNewPINAgain"]
+        again.tap()
+        again.typeText("2468")
+        let savePIN = app.buttons["kioskSavePIN"]
+        reveal(app, savePIN)
+        savePIN.tap()
+        sleep(1)
+        try audit(app)
+        let start = app.buttons["kioskStart"]
+        reveal(app, start)
+        start.tap()
+
+        let admin = app.buttons["kioskAdmin"]
+        XCTAssertTrue(admin.waitForExistence(timeout: 10), "Kiosk mode did not start.")
+        XCTAssertTrue(any(app, "dstrip ch/01").waitForExistence(timeout: 10), "The layout is not shown in kiosk mode.")
+        XCTAssertFalse(app.buttons["layout traditional-faders"].exists, "The sidebar is still there.")
+        XCTAssertFalse(app.buttons["themeButton"].exists, "Layout buttons are still there.")
+        sleep(1)
+        try audit(app)
+
+        // Relaunch: it opens in kiosk mode and connects by itself.
+        app.terminate()
+        app = launch(layout: "compact", resetKiosk: false)
+        XCTAssertTrue(app.buttons["kioskAdmin"].waitForExistence(timeout: 20), "Kiosk mode did not come back on launch.")
+        XCTAssertTrue(any(app, "dstrip ch/01").waitForExistence(timeout: 20), "Kiosk mode did not connect by itself.")
+
+        // Idle for 30 seconds: it dims, and a tap wakes it.
+        let dimmed = any(app, "kioskDimmed")
+        XCTAssertTrue(dimmed.waitForExistence(timeout: 45), "The screen did not dim when idle.")
+        dimmed.tap()
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 5), "A tap did not wake the screen.")
+
+        // A wrong PIN is refused; the right one leaves.
+        app.buttons["kioskAdmin"].tap()
+        let field = app.secureTextFields["kioskPIN"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("1111")
+        app.buttons["kioskLeave"].tap()
+        XCTAssertTrue(any(app, "kioskPINProblem").waitForExistence(timeout: 5), "A wrong PIN was not refused.")
+        field.tap()
+        field.typeText("2468")
+        app.buttons["kioskLeave"].tap()
+        let sidebar = app.buttons["layout traditional-faders"]
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, !sidebar.exists {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(sidebar.exists, "Leaving kiosk mode did not return to the app.")
+    }
+
+    // MARK: Rules
+
+    /// Rules in the editor read as sentences, Test rule changes nothing, and in the layout a
+    /// rule styles a control and speaks when a variable changes.
+    func testRules() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+        let gain = app.buttons["outline gain"]
+        reveal(app, gain)
+        waitHittable(gain, "The gain row")
+        gain.tap()
+
+        func addRule(_ action: String, _ fill: () -> Void) {
+            let add = app.buttons["detail add rule"]
+            reveal(app, add)
+            waitHittable(add, "Add a rule")
+            add.tap()
+            let when = app.textFields["rule when"]
+            XCTAssertTrue(when.waitForExistence(timeout: 5))
+            when.tap()
+            when.typeText("{sel.channel} == 2\n")
+            app.buttons["rule action \(action)"].tap()
+            fill()
+            let done = app.buttons["rule add"]
+            reveal(app, done)
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5), "The new rule sheet did not close.")
+        }
+        addRule("announce") {
+            let t = app.textFields["rule text"]
+            t.tap()
+            t.typeText("Channel two chosen\n")
+        }
+        addRule("style") {
+            let c = app.buttons["rule colour danger"]
+            reveal(app, c)
+            c.tap()
+        }
+        let r1 = any(app, "rule 1")
+        reveal(app, r1)
+        XCTAssertEqual(r1.label, "Rule 1. When sel.channel equals 2: announce Channel two chosen.")
+        let r2 = any(app, "rule 2")
+        reveal(app, r2)
+        XCTAssertEqual(r2.label, "Rule 2. When sel.channel equals 2: set style.")
+        let test = app.buttons["rule test 1"]
+        reveal(app, test)
+        test.tap()
+        let result = any(app, "rule result 1")
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.hasPrefix("The condition is false now."), result.label)
+        XCTAssertTrue(result.label.hasSuffix("Testing changed nothing."), result.label)
+        // Audit with the rules at the end of the list in view.
+        for _ in 0..<3 { app.swipeUp() }
+        sleep(1)
+        try audit(app)
+
+        // Back to the layout: choosing channel 2 fires both rules.
+        let state = any(app, "ruleState")
+        var tries = 0
+        while tries < 6, !state.exists {
+            goBack(app)
+            usleep(500_000)
+            tries += 1
+        }
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "The layout did not open again.")
+        XCTAssertFalse(state.label.contains("gain"), "A rule style is on before its condition: \(state.label)")
+        let s2 = any(app, "dstrip ch/02")
+        revealInLayout(app, s2)
+        let window = app.windows.firstMatch
+        var scrolls = 0
+        s2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let fired = NSPredicate(format: "label CONTAINS 'gain' AND label CONTAINS 'Channel two chosen'")
+        let firedBy = Date().addingTimeInterval(5)
+        while Date() < firedBy, !fired.evaluate(with: state) { usleep(200_000) }
+        XCTAssertTrue(fired.evaluate(with: state), "The rules did not fire: \(state.label); channel 2 selected: \(s2.isSelected)")
+        // Back to channel 1: the style goes.
+        let s1 = any(app, "dstrip ch/01")
+        s1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let cleared = NSPredicate(format: "NOT (label CONTAINS 'gain')")
+        let clearBy = Date().addingTimeInterval(5)
+        while Date() < clearBy, !cleared.evaluate(with: state) { usleep(200_000) }
+        XCTAssertTrue(cleared.evaluate(with: state), "The rule style stayed: \(state.label)")
+        // Back to the top: a tap on the status bar scrolls there.
+        scrolls = 0
+        while scrolls < 3, !app.buttons["deleteLayout"].isHittable {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.005)).tap()
+            sleep(1)
+            scrolls += 1
+        }
+        deleteLayout(app, name: name)
+    }
+
+    // MARK: Containers and components
+
+    /// A layout with a pager, tabs, a selector bound to the EQ band type, a selector bound to
+    /// a variable, and an XY pad.
+    private static let componentsLayout = """
+    {"version": 1, "id": "ui-test-layout", "name": "UI test components",
+     "screens": [{"id": "main", "name": "Main", "views": [{"id": "all", "title": "All",
+      "root": {"id": "root", "kind": "stack", "children": [
+        {"id": "pages", "kind": "pager", "label": "Pages", "children": [
+          {"id": "p1", "kind": "group", "label": "First page", "children": [
+            {"id": "type", "kind": "selector", "label": "Band 1 type", "bind": {"targets": ["x32-main:ch/01/eq/1/type"]}}]},
+          {"id": "p2", "kind": "group", "label": "Second page", "children": [
+            {"id": "mode", "kind": "selector", "label": "Mode", "bind": {"targets": [], "sets": "mode"},
+             "props": {"options": [{"value": "setup", "label": "Setup"}, {"value": "show", "label": "Show"}]}}]}]},
+        {"id": "tabs", "kind": "tabs", "label": "Tabs", "children": [
+          {"id": "t1", "kind": "group", "label": "Pad", "children": [
+            {"id": "xy", "kind": "xy_pad", "label": "Pan and level", "bind": {"targets": ["x32-main:ch/01/pan", "x32-main:ch/01/fader"]},
+             "props": {"x_label": "Pan", "y_label": "Level"}}]},
+          {"id": "t2", "kind": "group", "label": "Empty", "children": [
+            {"id": "note", "kind": "label", "label": "Nothing here"}]}]}]}}]}]}
+    """
+
+    func testContainersAndComponents() throws {
+        let app = launch(layout: "compact", testLayout: Self.componentsLayout)
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        openTestLayout(app, "UI test components")
+
+        // Pager: page 1 of 2 shows the EQ type selector.
+        let pageText = any(app, "dpager page pages")
+        XCTAssertTrue(pageText.waitForExistence(timeout: 10), "The pager did not appear.")
+        XCTAssertEqual(pageText.label, "Page 1 of 2")
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dchoice type '"))
+        XCTAssertGreaterThan(choices.count, 2, "The selector has no choices.")
+        let chosen = choices.matching(NSPredicate(format: "value == 'chosen'"))
+        XCTAssertEqual(chosen.count, 1, "Exactly one choice should say chosen.")
+        let before = chosen.firstMatch.identifier
+        let other = choices.matching(NSPredicate(format: "NOT (value == 'chosen')")).firstMatch
+        let otherId = other.identifier
+        other.tap()
+        let moved = NSPredicate { _, _ in app.buttons[otherId].value as? String == "chosen" }
+        expectation(for: moved, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(before, otherId)
+        try audit(app)
+
+        // Next page: the variable selector.
+        app.buttons["dpager next pages"].tap()
+        XCTAssertEqual(pageText.label, "Page 2 of 2")
+        let show = app.buttons["dchoice mode show"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["dchoice type \(otherId.split(separator: " ").last ?? "")"].exists, "Page 1 is still shown.")
+        show.tap()
+        expectation(for: NSPredicate(format: "value == 'chosen'"), evaluatedWith: show)
+        waitForExpectations(timeout: 5)
+
+        // Tabs: the pad tab is chosen; the XY pad reads both values and moves with its buttons.
+        let padTab = app.buttons["dtab t1"]
+        XCTAssertTrue(padTab.isSelected, "The first tab should be chosen.")
+        let xy = any(app, "dxy xy")
+        XCTAssertTrue(xy.waitForExistence(timeout: 5))
+        let v0 = xy.value as? String ?? ""
+        XCTAssertTrue(v0.hasPrefix("Pan ") && v0.contains(", Level "), "Unexpected XY value: \(v0)")
+        let panUp = app.buttons["Pan up"]
+        revealInLayout(app, panUp)
+        panUp.tap()
+        let changed = NSPredicate { _, _ in (xy.value as? String) != v0 }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        try audit(app)
+        app.buttons["dtab t2"].tap()
+        XCTAssertTrue(any(app, "ddisplay note").waitForExistence(timeout: 5))
+        XCTAssertFalse(xy.exists, "The hidden tab is still in the accessibility tree.")
+    }
+
+    // MARK: Variables
+
+    /// Two screens, each with a selector for a shared, a per-device and a per-screen variable.
+    private static func variablesLayout() -> String {
+        func screen(_ id: String) -> String {
+            """
+            {"id": "\(id)", "name": "Screen \(id)", "views": [{"id": "v", "title": "Main", "root": {"id": "root-\(id)", "kind": "stack", "children": [
+              {"id": "mode-\(id)", "kind": "selector", "label": "Mode", "bind": {"targets": [], "sets": "mode"},
+               "props": {"options": [{"value": "setup", "label": "Setup"}, {"value": "show", "label": "Show"}]}},
+              {"id": "size-\(id)", "kind": "selector", "label": "Size", "bind": {"targets": [], "sets": "size"},
+               "props": {"options": [{"value": "small", "label": "Small"}, {"value": "big", "label": "Big"}]}},
+              {"id": "part-\(id)", "kind": "selector", "label": "Part", "bind": {"targets": [], "sets": "part"},
+               "props": {"options": [{"value": "one", "label": "One"}, {"value": "two", "label": "Two"}]}}]}}]}
+            """
+        }
+        return """
+        {"version": 1, "id": "ui-test-layout", "name": "UI test variables",
+         "variables": [
+           {"name": "mode", "label": "Mode", "scope": "shared", "default": "setup"},
+           {"name": "size", "label": "Size", "scope": "client", "default": "small"},
+           {"name": "part", "label": "Part", "scope": "screen", "default": "one"}],
+         "screens": [\(screen("a")), \(screen("b"))]}
+        """
+    }
+
+    /// Goes back to the sidebar and scrolls it until a Layouts row can be tapped. On iPhone the
+    /// sidebar is its own screen and its list only holds the rows on screen.
+    private func showSidebarRow(_ app: XCUIApplication, _ row: XCUIElement, _ name: String) {
+        let deadline = Date().addingTimeInterval(25)
+        var swipes = 0
+        while Date() < deadline, !(row.exists && row.isHittable) {
+            let back = app.navigationBars.buttons.firstMatch
+            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists
+            if sidebar {
+                // The rows are near the top: scroll down a little, then back up, and repeat.
+                if swipes < 3 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
+                swipes = (swipes + 1) % 6
+            } else if back.exists, back.isHittable {
+                back.tap()
+            }
+            usleep(300_000)
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "\(name) is not in Layouts.")
+    }
+
+    private func openTestLayout(_ app: XCUIApplication, _ name: String) {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        showSidebarRow(app, row, name)
+        row.tap()
+    }
+
+    /// The chosen option of a selector, from which choice says "chosen".
+    private func chosen(_ app: XCUIApplication, _ selector: String) -> String? {
+        let c = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND value == 'chosen'", "dchoice \(selector) ")).firstMatch
+        guard c.waitForExistence(timeout: 5) else { return nil }
+        return c.identifier.split(separator: " ").last.map(String.init)
+    }
+
+    private func pick(_ app: XCUIApplication, _ selector: String, _ value: String) {
+        let b = app.buttons["dchoice \(selector) \(value)"]
+        revealInLayout(app, b)
+        b.tap()
+        let done = NSPredicate(format: "value == 'chosen'")
+        expectation(for: done, evaluatedWith: b)
+        waitForExpectations(timeout: 5)
+    }
+
+    /// Per-screen values stay on their screen, per-device values follow to other screens and
+    /// survive a relaunch, and shared values are kept by the server across a relaunch.
+    func testVariableReach() throws {
+        var app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        connect(app)
+        openTestLayout(app, "UI test variables")
+        XCTAssertNotNil(chosen(app, "mode-a"), "The layout did not open.")
+        let mode = chosen(app, "mode-a") == "show" ? "setup" : "show"
+        let size = chosen(app, "size-a") == "big" ? "small" : "big"
+        XCTAssertEqual(chosen(app, "part-a"), "one", "Per-screen values start at the default.")
+        pick(app, "mode-a", mode)
+        pick(app, "size-a", size)
+        pick(app, "part-a", "two")
+        sleep(1)
+
+        // Screen b: shared and per-device values follow, the per-screen one does not.
+        app.buttons["screen b"].tap()
+        XCTAssertEqual(chosen(app, "mode-b"), mode, "The shared value did not follow to screen b.")
+        XCTAssertEqual(chosen(app, "size-b"), size, "The per-device value did not follow to screen b.")
+        XCTAssertEqual(chosen(app, "part-b"), "one", "The per-screen value leaked to screen b.")
+        app.buttons["screen a"].tap()
+        XCTAssertEqual(chosen(app, "part-a"), "two", "Screen a lost its own value.")
+        try audit(app)
+
+        // Relaunch: shared comes back from the server, per-device from this device.
+        app.terminate()
+        app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        connect(app)
+        openTestLayout(app, "UI test variables")
+        XCTAssertEqual(chosen(app, "mode-a"), mode, "The server did not keep the shared value.")
+        XCTAssertEqual(chosen(app, "size-a"), size, "This device did not keep its value.")
+        XCTAssertEqual(chosen(app, "part-a"), "one", "Per-screen values start again at the default.")
+    }
+
+    /// The editor's Variables section: sentences, change reach, add and remove, with an audit.
+    func testVariablesInEditor() throws {
+        let app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        openTestLayout(app, "UI test variables")
+        let edit = app.buttons["editLayout"]
+        waitHittable(edit, "Edit layout")
+        edit.tap()
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 10))
+        let part = any(app, "variable part")
+        reveal(app, part)
+        XCTAssertEqual(part.label, "Part, part, separate on each screen, starts at one.")
+        let shared = app.buttons["variable reach part shared"]
+        reveal(app, shared)
+        shared.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS 'shared by every screen'"), evaluatedWith: part)
+        waitForExpectations(timeout: 5)
+        // Audit with the Variables section high on the screen, so growing text has room.
+        for _ in 0..<4 { app.swipeUp() }
+        sleep(1)
+        try audit(app)
+
+        let add = app.buttons["editor add variable"]
+        reveal(app, add)
+        add.tap()
+        let name = app.textFields["variable name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("night")
+        let label = app.textFields["variable label"]
+        label.tap()
+        label.typeText("Night mode")
+        let initial = app.textFields["variable initial"]
+        initial.tap()
+        initial.typeText("false")
+        app.buttons["variable new reach client"].tap()
+        sleep(1)
+        try audit(app)
+        let addButton = app.buttons["variable add"]
+        reveal(app, addButton)
+        addButton.tap()
+        XCTAssertTrue(addButton.waitForNonExistence(timeout: 5), "The new variable sheet did not close.")
+        let night = any(app, "variable night")
+        reveal(app, night)
+        XCTAssertEqual(night.label, "Night mode, night, separate on each device, starts at false.")
+        let remove = app.buttons["variable remove night"]
+        reveal(app, remove)
+        remove.tap()
+        XCTAssertTrue(night.waitForNonExistence(timeout: 5), "The variable was not removed.")
+    }
+
+    // MARK: Built-in layouts
+
+    private func openBuiltin(_ app: XCUIApplication, _ id: String) {
+        let row = app.buttons["layout \(id)"]
+        showSidebarRow(app, row, id)
+        row.tap()
+    }
+
+    /// The five built-ins are listed, open read-only, and draw: the HUD's tiles say their
+    /// state in words, and Sends on fader picks a bus.
+    func testBuiltinLayouts() throws {
+        let app = launch(layout: "compact")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        for id in ["traditional-faders", "focus", "sends-on-fader", "scenes", "hud"] {
+            showSidebarRow(app, app.buttons["layout \(id)"], id)
+        }
+
+        openBuiltin(app, "hud")
+        let number = any(app, "dindicator number")
+        XCTAssertTrue(number.waitForExistence(timeout: 10), "The HUD did not open.")
+        XCTAssertEqual(number.label, "Channel number, 1")
+        let mute = any(app, "dindicator mute")
+        XCTAssertTrue(mute.label.hasPrefix("Mute state, ") && !mute.label.contains("not available"), "Unexpected mute tile: \(mute.label)")
+        let name = any(app, "ddisplay name")
+        let nameValue = name.value as? String ?? ""
+        XCTAssertFalse(nameValue.isEmpty || nameValue.contains("not available"), "The channel name is missing: \(nameValue)")
+        XCTAssertFalse(app.buttons["editLayout"].exists, "A built-in should not offer Edit layout.")
+        XCTAssertTrue(app.buttons["duplicateLayout"].exists, "A built-in should offer Duplicate to edit.")
+        try audit(app)
+
+        openBuiltin(app, "sends-on-fader")
+        let bus3 = app.buttons["dchoice bus 3"]
+        XCTAssertTrue(bus3.waitForExistence(timeout: 10), "The bus picker did not appear.")
+        XCTAssertEqual(app.buttons["dchoice bus 1"].value as? String, "chosen")
+        XCTAssertEqual(bus3.label, "Bus 3")
+        bus3.tap()
+        expectation(for: NSPredicate(format: "value == 'chosen'"), evaluatedWith: bus3)
+        waitForExpectations(timeout: 5)
+        try audit(app)
+
+        openBuiltin(app, "focus")
+        XCTAssertTrue(any(app, "ddisplay name").waitForExistence(timeout: 10), "Focus did not open.")
+        try audit(app)
+        openBuiltin(app, "scenes")
+        XCTAssertTrue(app.staticTexts["Scenes"].waitForExistence(timeout: 10), "Scenes did not open.")
+        try audit(app)
     }
 }

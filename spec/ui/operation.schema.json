@@ -1,0 +1,1478 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Op",
+  "description": "One edit.",
+  "oneOf": [
+    {
+      "description": "Adds a node inside a container, at a position (end when none).",
+      "type": "object",
+      "properties": {
+        "index": {
+          "description": "Position among its children.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "default": null,
+          "minimum": 0
+        },
+        "node": {
+          "description": "The node.",
+          "$ref": "#/$defs/Node"
+        },
+        "op": {
+          "type": "string",
+          "const": "add_node"
+        },
+        "parent": {
+          "description": "Container ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "parent",
+        "node"
+      ]
+    },
+    {
+      "description": "Removes a node and everything in it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "remove"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Moves a node to another container or position.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Position among its children (end when none).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "default": null,
+          "minimum": 0
+        },
+        "op": {
+          "type": "string",
+          "const": "move_node"
+        },
+        "parent": {
+          "description": "New container ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "parent"
+      ]
+    },
+    {
+      "description": "Moves a node one place earlier (-1) or later (1) among its siblings.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "description": "-1 or 1.",
+          "type": "integer",
+          "format": "int32"
+        },
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "nudge"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "by"
+      ]
+    },
+    {
+      "description": "Copies a node after itself, with new IDs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "duplicate"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Sets or clears the label.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "label": {
+          "description": "New label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "type": "string",
+          "const": "set_label"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Sets or clears the binding.",
+      "type": "object",
+      "properties": {
+        "bind": {
+          "description": "New binding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_bind"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Sets or clears the visibility condition.",
+      "type": "object",
+      "properties": {
+        "expr": {
+          "description": "Expression.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_visible"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Sets or clears the size.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_size"
+        },
+        "size": {
+          "description": "Size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Lays style properties over the node's own style.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_style"
+        },
+        "patch": {
+          "description": "Properties to set.",
+          "$ref": "#/$defs/Style"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "patch"
+      ]
+    },
+    {
+      "description": "Replaces the node's own style as a whole, for example to clear one property so it\nfollows the theme again.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "replace_style"
+        },
+        "style": {
+          "description": "The new style.",
+          "$ref": "#/$defs/Style"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "style"
+      ]
+    },
+    {
+      "description": "Clears the node's own style.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "clear_style"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Adds a selector rule to a container (or the view root); the newest rule is updated when\nit has the same selector.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Container ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "style_rule"
+        },
+        "patch": {
+          "description": "Properties to set.",
+          "$ref": "#/$defs/Style"
+        },
+        "selector": {
+          "description": "Which descendants.",
+          "$ref": "#/$defs/Selector"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "selector",
+        "patch"
+      ]
+    },
+    {
+      "description": "Sets or clears one kind-specific setting (columns, direction, scale, and so on).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Setting name.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_prop"
+        },
+        "value": {
+          "description": "Value, or none to clear."
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "key"
+      ]
+    },
+    {
+      "description": "Sets the tags.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_tags"
+        },
+        "tags": {
+          "description": "Tags.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "tags"
+      ]
+    },
+    {
+      "description": "Adds a rule to a node.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "add_rule"
+        },
+        "rule": {
+          "description": "The rule.",
+          "$ref": "#/$defs/Rule"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "rule"
+      ]
+    },
+    {
+      "description": "Removes a rule by position, from 1.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node ID.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Position, from 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "op": {
+          "type": "string",
+          "const": "remove_rule"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "number"
+      ]
+    },
+    {
+      "description": "Adds a screen.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "add_screen"
+        },
+        "screen": {
+          "description": "The screen.",
+          "$ref": "#/$defs/Screen"
+        }
+      },
+      "required": [
+        "op",
+        "screen"
+      ]
+    },
+    {
+      "description": "Removes a screen.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Screen ID.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "remove_screen"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ]
+    },
+    {
+      "description": "Adds a view to a screen.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "add_view"
+        },
+        "screen": {
+          "description": "Screen ID.",
+          "type": "string"
+        },
+        "view": {
+          "description": "The view.",
+          "$ref": "#/$defs/View"
+        }
+      },
+      "required": [
+        "op",
+        "screen",
+        "view"
+      ]
+    },
+    {
+      "description": "Removes a view.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "remove_view"
+        },
+        "screen": {
+          "description": "Screen ID.",
+          "type": "string"
+        },
+        "view": {
+          "description": "View ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "screen",
+        "view"
+      ]
+    },
+    {
+      "description": "Renames a screen or a view (title).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "New name or title.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "rename"
+        },
+        "screen": {
+          "description": "Screen ID.",
+          "type": "string"
+        },
+        "view": {
+          "description": "View ID, or none to rename the screen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "screen",
+        "name"
+      ]
+    },
+    {
+      "description": "Declares a variable.",
+      "type": "object",
+      "properties": {
+        "decl": {
+          "description": "The variable.",
+          "$ref": "#/$defs/VarDecl"
+        },
+        "op": {
+          "type": "string",
+          "const": "add_variable"
+        }
+      },
+      "required": [
+        "op",
+        "decl"
+      ]
+    },
+    {
+      "description": "Removes a variable declaration.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "remove_variable"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ]
+    },
+    {
+      "description": "Changes how far a variable reaches.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_variable_scope"
+        },
+        "scope": {
+          "description": "New scope.",
+          "$ref": "#/$defs/VarScope"
+        }
+      },
+      "required": [
+        "op",
+        "name",
+        "scope"
+      ]
+    },
+    {
+      "description": "Sets the theme for a screen, or the whole dashboard when no screen is given.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "set_theme"
+        },
+        "screen": {
+          "description": "Screen ID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "theme": {
+          "description": "Theme ID, or none to inherit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op"
+      ]
+    }
+  ],
+  "$defs": {
+    "Bind": {
+      "description": "What a control writes to or reads from.",
+      "type": "object",
+      "properties": {
+        "coarse": {
+          "description": "Coarse step.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fine": {
+          "description": "Fine and coarse steps.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max": {
+          "description": "Highest value a person can set.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min": {
+          "description": "Lowest value a person can set (display units).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sets": {
+          "description": "A local variable to set when the control is used (for example `sel.channel`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "description": "Parameter IDs, or templates such as \"x32-main:ch/{sel.channel:02}/mix/fader\". Several\ntargets are set together.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "targets"
+      ]
+    },
+    "NamedSize": {
+      "description": "A named size step.",
+      "oneOf": [
+        {
+          "description": "Small.",
+          "type": "string",
+          "const": "small"
+        },
+        {
+          "description": "Medium.",
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "description": "Large.",
+          "type": "string",
+          "const": "large"
+        },
+        {
+          "description": "Huge.",
+          "type": "string",
+          "const": "huge"
+        },
+        {
+          "description": "Fill the space given.",
+          "type": "string",
+          "const": "fill"
+        }
+      ]
+    },
+    "Node": {
+      "description": "A node.",
+      "type": "object",
+      "properties": {
+        "bind": {
+          "description": "Binding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "description": "Children, in reading order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Node"
+          }
+        },
+        "id": {
+          "description": "ID, unique in the dashboard.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What it is.",
+          "$ref": "#/$defs/NodeKind"
+        },
+        "label": {
+          "description": "Spoken and shown name. Required for anything a person uses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Free comment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "props": {
+          "description": "Kind-specific settings (orientation, columns, bands, and so on).",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "repeat": {
+          "description": "Repeat over a group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repeat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rules": {
+          "description": "State rules.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          }
+        },
+        "size": {
+          "description": "Size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Own style.",
+          "$ref": "#/$defs/Style"
+        },
+        "styles": {
+          "description": "Selector rules for descendants.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "tags": {
+          "description": "Tags for selector rules.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "visible": {
+          "description": "Visible only while this expression is true. Hidden nodes leave the accessibility tree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "NodeKind": {
+      "description": "What a node is: a container that arranges children, or a component from the fixed palette.",
+      "oneOf": [
+        {
+          "description": "Row or column.",
+          "type": "string",
+          "const": "stack"
+        },
+        {
+          "description": "Columns and rows.",
+          "type": "string",
+          "const": "grid"
+        },
+        {
+          "description": "Wraps to the next line.",
+          "type": "string",
+          "const": "flow"
+        },
+        {
+          "description": "Free positions.",
+          "type": "string",
+          "const": "canvas"
+        },
+        {
+          "description": "Scrolls.",
+          "type": "string",
+          "const": "scroll"
+        },
+        {
+          "description": "Swipeable pages.",
+          "type": "string",
+          "const": "pager"
+        },
+        {
+          "description": "Tab bar over one visible child.",
+          "type": "string",
+          "const": "tabs"
+        },
+        {
+          "description": "Overlays.",
+          "type": "string",
+          "const": "layer"
+        },
+        {
+          "description": "Labelled group, a heading for screen readers.",
+          "type": "string",
+          "const": "group"
+        },
+        {
+          "description": "Fader, vertical or horizontal.",
+          "type": "string",
+          "const": "fader"
+        },
+        {
+          "description": "Rotary control.",
+          "type": "string",
+          "const": "knob"
+        },
+        {
+          "description": "Button.",
+          "type": "string",
+          "const": "button"
+        },
+        {
+          "description": "On/off.",
+          "type": "string",
+          "const": "toggle"
+        },
+        {
+          "description": "Choice of one.",
+          "type": "string",
+          "const": "selector"
+        },
+        {
+          "description": "Live number or text readout.",
+          "type": "string",
+          "const": "display"
+        },
+        {
+          "description": "Large state tile.",
+          "type": "string",
+          "const": "indicator"
+        },
+        {
+          "description": "Level meter.",
+          "type": "string",
+          "const": "meter"
+        },
+        {
+          "description": "Equaliser graph.",
+          "type": "string",
+          "const": "eq_graph"
+        },
+        {
+          "description": "Compressor or gate curve.",
+          "type": "string",
+          "const": "dynamics_curve"
+        },
+        {
+          "description": "Two parameters at once.",
+          "type": "string",
+          "const": "xy_pad"
+        },
+        {
+          "description": "Scenes or cues.",
+          "type": "string",
+          "const": "scene_list"
+        },
+        {
+          "description": "Compound channel strip.",
+          "type": "string",
+          "const": "strip"
+        },
+        {
+          "description": "Static or live text.",
+          "type": "string",
+          "const": "label"
+        },
+        {
+          "description": "Picture.",
+          "type": "string",
+          "const": "image"
+        },
+        {
+          "description": "Empty cell, ignored by screen readers.",
+          "type": "string",
+          "const": "spacer"
+        },
+        {
+          "description": "Divider line, ignored by screen readers.",
+          "type": "string",
+          "const": "divider"
+        }
+      ]
+    },
+    "Outline": {
+      "description": "An outline.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "radius": {
+          "description": "Corner radius in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "description": "Width in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PartStyle": {
+      "description": "Style for one named part of a component (thumb, track, scale, mute, and so on).",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Repeat": {
+      "description": "Repeat a node over a group.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Optional filter expression using `{item.name}`, `{item.tag}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "over": {
+          "description": "Group ID, such as \"x32-main:group/inputs\", or a list expression.",
+          "type": "string"
+        },
+        "per_page": {
+          "description": "Items per page. None scrolls or lays out all.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "over"
+      ]
+    },
+    "Rule": {
+      "description": "A rule: when something becomes true, do things.",
+      "type": "object",
+      "properties": {
+        "cooldown_ms": {
+          "description": "Do not fire again within this many ms.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "for_ms": {
+          "description": "Hold time in ms before it fires.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "then": {
+          "description": "Actions, such as `{\"style\": {...}}`, `{\"announce\": \"...\"}`, `{\"set\": {\"mode\": \"show\"}}`.",
+          "type": "array",
+          "items": true
+        },
+        "when": {
+          "description": "Condition expression.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "when",
+        "then"
+      ]
+    },
+    "Screen": {
+      "description": "A screen: what one display shows.",
+      "type": "object",
+      "properties": {
+        "clients": {
+          "description": "Clients that show it (empty means chosen at launch).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "description": "ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name.",
+          "type": "string"
+        },
+        "styles": {
+          "description": "Selector rules for this screen.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "theme": {
+          "description": "Theme for this screen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "views": {
+          "description": "Views in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "views"
+      ]
+    },
+    "Selector": {
+      "description": "Which nodes a rule applies to (from the keyboard project's selectors, adapted).",
+      "oneOf": [
+        {
+          "description": "Every node.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "Nodes of this kind, such as \"fader\".",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Nodes with this tag, such as \"mute\".",
+          "type": "object",
+          "properties": {
+            "tag": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tag"
+          ]
+        },
+        {
+          "description": "The node with this ID.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "description": "Nodes in this row of their parent grid, counting from 1.",
+          "type": "object",
+          "properties": {
+            "row": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "row"
+          ]
+        },
+        {
+          "description": "Nodes in this column of their parent grid, counting from 1.",
+          "type": "object",
+          "properties": {
+            "column": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "column"
+          ]
+        },
+        {
+          "description": "Every other row. `odd: false` starts with the first.",
+          "type": "object",
+          "properties": {
+            "alternating_rows": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Odd rows (2, 4, ...) when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "alternating_rows"
+          ]
+        },
+        {
+          "description": "Every other column.",
+          "type": "object",
+          "properties": {
+            "alternating_columns": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Odd columns (2, 4, ...) when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "alternating_columns"
+          ]
+        },
+        {
+          "description": "Like a chessboard. `odd: false` includes the first cell.",
+          "type": "object",
+          "properties": {
+            "checkerboard": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Opposite colour of the first cell when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "checkerboard"
+          ]
+        }
+      ]
+    },
+    "SizeSpec": {
+      "description": "A size: a name, or exact points.",
+      "anyOf": [
+        {
+          "description": "A named step.",
+          "$ref": "#/$defs/NamedSize"
+        },
+        {
+          "description": "Exact points.",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Style": {
+      "description": "A partial style. Anything left out falls through to the next layer of the cascade.",
+      "type": "object",
+      "properties": {
+        "background": {
+          "description": "Background colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outline": {
+          "description": "Outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Outline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parts": {
+          "description": "Per-part styles.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartStyle"
+          }
+        },
+        "size": {
+          "description": "Overall size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "Text.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleRule": {
+      "description": "A selector and the style it applies. Later rules win.",
+      "type": "object",
+      "properties": {
+        "match": {
+          "description": "Which nodes.",
+          "$ref": "#/$defs/Selector"
+        },
+        "style": {
+          "description": "What to apply.",
+          "$ref": "#/$defs/Style"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "match",
+        "style"
+      ]
+    },
+    "TextStyle": {
+      "description": "Text style.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Size in points, or a step such as \"xl\".",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "Weight: regular, medium, semibold, bold, heavy, black.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "VarDecl": {
+      "description": "A local variable the dashboard uses (selection, mode, page, anything).",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Starting value."
+        },
+        "label": {
+          "description": "Spoken name, for the editor.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name used in expressions, such as `sel.channel`.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "How far it reaches.",
+          "$ref": "#/$defs/VarScope",
+          "default": "screen"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "label",
+        "default"
+      ]
+    },
+    "VarScope": {
+      "description": "How far a variable reaches.",
+      "oneOf": [
+        {
+          "description": "Every screen and surface that uses this dashboard shares one value.",
+          "type": "string",
+          "const": "shared"
+        },
+        {
+          "description": "Each screen keeps its own value.",
+          "type": "string",
+          "const": "screen"
+        },
+        {
+          "description": "Each client device keeps its own value, across screens.",
+          "type": "string",
+          "const": "client"
+        }
+      ]
+    },
+    "View": {
+      "description": "A view: one page of a screen.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID.",
+          "type": "string"
+        },
+        "root": {
+          "description": "The tree.",
+          "$ref": "#/$defs/Node"
+        },
+        "styles": {
+          "description": "Selector rules for this view.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "title": {
+          "description": "Title, spoken on arrival.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "root"
+      ]
+    }
+  }
+}

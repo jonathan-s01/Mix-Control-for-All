@@ -70,6 +70,7 @@ pub fn speak_value(def: &ParamDef, value: &Value, opts: FormatOptions) -> String
             Unit::Pan => speak_pan(*n),
             Unit::Db => speak_db(*n, opts),
             Unit::Percent => format!("{} percent", one_decimal(*n)),
+            Unit::Hz if n.abs() >= 1000.0 => format!("{} kilohertz", one_decimal(n / 1000.0)),
             Unit::Hz => format!("{} hertz", one_decimal(*n)),
             Unit::Ms => format!("{} milliseconds", one_decimal(*n)),
             Unit::None => one_decimal(*n),
