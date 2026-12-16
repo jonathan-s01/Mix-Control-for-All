@@ -10,3 +10,6 @@ xcuserdata/
 /apple/Switchboard.xcodeproj/
 /apple/Support/
 switchboard-data/
+/web/node_modules/
+/web/test-results/
+/web/playwright-report/

@@ -448,6 +448,10 @@ async fn main() -> anyhow::Result<()> {
     let listener = sb_sync::transport::listen(&args.listen).await?;
     let port = listener.local_addr()?.port();
     println!("{name} is listening on port {port}.");
+    println!(
+        "In a web browser, open http://{}:{port}",
+        browser_host(&listener, &host_name)
+    );
 
     let _mdns = if args.no_mdns {
         None
@@ -459,6 +463,18 @@ async fn main() -> anyhow::Result<()> {
         _ = tokio::signal::ctrl_c() => println!("Stopped."),
     }
     Ok(())
+}
+
+/// The name or address a browser on this network can use to reach the server.
+fn browser_host(listener: &tokio::net::TcpListener, host_name: &str) -> String {
+    match listener.local_addr() {
+        Ok(a) if a.ip().is_loopback() => "localhost".into(),
+        Ok(a) if !a.ip().is_unspecified() => match a.ip() {
+            std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+            ip => ip.to_string(),
+        },
+        _ => format!("{}.local", host_name.trim_end_matches(".local")),
+    }
 }
 
 fn advertise(name: &str, host: &str, port: u16, server_id: &str) -> Option<mdns_sd::ServiceDaemon> {

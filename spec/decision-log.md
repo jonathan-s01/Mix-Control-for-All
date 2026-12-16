@@ -219,3 +219,23 @@ Reason: Jonathan wants hardware mapped to the dashboard, independent or synced w
 ## 2026-12-16: Five built-in dashboards
 Traditional faders, Focus (one channel, everything, very large), Sends on fader (every input's send to the bus chosen by bus.n), Scenes and cues, and Surface HUD (large readout of the channel a surface publishes). All are ordinary dashboards that pass the checker; copy one to change it. sb-ffi lists them with builtin_dashboards().
 Reason: spec/dashboards.md section 10.
+
+## 2026-12-13: The web client is plain JavaScript, built into the server
+web holds a page of plain HTML, CSS and JavaScript modules with no framework, no dependencies and no build step. sb-server builds the files in and serves them on the sync port: a request to upgrade to WebSocket goes to the sync server, and anything else gets a file or an error. Only the listed files can be fetched, so no path reaches the disk. Node packages are used for tests only.
+Reason: spec M9 and line 66. One address to remember, nothing to install, and nothing to keep up to date.
+
+## 2026-12-13: Other websites cannot connect to the server
+A WebSocket request that says it comes from a web page is accepted only if that page came from this server. Apps and sb send no origin and are not affected. The page itself may load only its own files and cannot be put in a frame.
+Reason: spec 14.4. Without this, any website open in a browser on the network could try pairing codes. It does not stop a site that points its own name at the server's address (DNS rebinding); there the pairing code, with its five tries, is the protection.
+
+## 2026-12-13: The web client has its own copy of the value rules, checked against the core
+Spec 8.3 puts parsing in the core so every platform behaves the same. The web client cannot link the core without WebAssembly and a build step, so js/values.js repeats the rules for speaking, reading and stepping values. A Rust test writes spec/vectors/values.json from the core and fails if it is out of date, and the web tests run every case in it. Other clients that cannot link the core can use the same file.
+Reason: spec 8.3. Typing errors are spoken at once, and the copies cannot drift apart unnoticed.
+
+## 2026-12-13: Full strips are the web client's default
+Compact strips, the iPad default for screen reader users (spec 8.2), depend on custom actions, which browsers do not have. On the web they need a keyboard, so full strips are the default and compact is a setting. A browser also cannot tell whether a screen reader is running, so speaking aloud is a setting, off at first, rather than automatic (spec 13.3). Home and End do nothing on a level, because one key should not send a channel to full.
+Reason: spec 8.2 and 13.3.
+
+## 2026-12-13: A number with no range is refused with "Enter a number."
+Before this, typing a wrong value for a number with no range named the largest number a computer can hold, which is 309 digits read aloud. Found while making the shared value cases.
+Reason: spec 8.3.
