@@ -344,6 +344,7 @@ struct KioskSettingsView: View {
     @State private var pinAgain = ""
     @State private var meta: DashboardMeta?
     @FocusState private var typing: Bool
+    @State private var pinSet = KioskPIN.isSet
 
     private var forThis: Bool { s.enabled && s.layout == key }
     private static let idleChoices = [(0, "Never"), (30, "After 30 seconds"), (60, "After 1 minute"), (120, "After 2 minutes"),
@@ -403,7 +404,7 @@ struct KioskSettingsView: View {
             }
             Section {
                 Text("Admin PIN").font(.headline).accessibilityAddTraits(.isHeader)
-                Text(KioskPIN.isSet ? "A PIN is set. Type a new one to change it." : "No PIN is set yet. Without one, anyone can leave kiosk mode.")
+                Text(pinSet ? "A PIN is set. Type a new one to change it." : "No PIN is set yet. Without one, anyone can leave kiosk mode.")
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("kioskPINState")
                 SecureField("New PIN, 4 to 8 digits", text: $pin)
@@ -414,8 +415,12 @@ struct KioskSettingsView: View {
                     .keyboardType(.numberPad)
                     .focused($typing)
                     .accessibilityIdentifier("kioskNewPINAgain")
+            }
+            Section {
                 Button("Save PIN") { savePIN() }
                     .accessibilityIdentifier("kioskSavePIN")
+                Text("The PIN is kept only on this device, in the keychain.")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 Text("Connection").font(.headline).accessibilityAddTraits(.isHeader)
@@ -463,6 +468,7 @@ struct KioskSettingsView: View {
             return model.announcer.say("The two PINs are different. Type them again.", priority: .high)
         }
         KioskPIN.set(pin)
+        pinSet = true
         pin = ""
         pinAgain = ""
         model.announcer.say("Saved the admin PIN.", priority: .high)

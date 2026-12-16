@@ -187,8 +187,9 @@ final class SwitchboardUITests: XCTestCase {
         add(shot)
         let screen = app.windows.firstMatch.frame
         let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
-        // Rows scrolled under a navigation bar are seen through its blur, not measured clean.
-        let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame)
+        // Rows scrolled under a navigation bar, or into the soft scroll-edge fade just below
+        // it, are seen through a blur, not measured clean.
+        let bars = app.navigationBars.allElementsBoundByIndex.map { $0.frame.union($0.frame.offsetBy(dx: 0, dy: 80)) }
         try app.performAccessibilityAudit { issue in
             let e = issue.element
             let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
@@ -210,7 +211,7 @@ final class SwitchboardUITests: XCTestCase {
             if (outOfSight && Self.loggedWhenOutOfSight.contains(issue.auditType)) || (nearBottom && textSize) || unmeasurable {
                 logged.append(line)
             } else {
-                found.append(line)
+                found.append(line + " (" + issue.detailedDescription + ")")
             }
             return true
         }
@@ -311,6 +312,24 @@ final class SwitchboardUITests: XCTestCase {
         let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
         XCTAssertNotNil(back, "No back button.")
         back?.tap()
+    }
+
+    /// Scrolls a layout down until the element can be tapped, dragging in the right margin
+    /// where no control is, so no fader or graph is moved by the scroll.
+    private func revealInLayout(_ app: XCUIApplication, _ e: XCUIElement) {
+        let window = app.windows.firstMatch
+        var tries = 0
+        // isHittable fails the test when an element has no usable frame yet, so check the frame first.
+        func ready() -> Bool {
+            guard e.exists else { return false }
+            let f = e.frame
+            return !f.isEmpty && window.frame.contains(CGPoint(x: f.midX, y: f.midY)) && e.isHittable
+        }
+        while tries < 10, !ready() {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.45)))
+            tries += 1
+        }
     }
 
     /// Scrolls the editor list until the element can be tapped.
@@ -523,7 +542,7 @@ final class SwitchboardUITests: XCTestCase {
         let app = launch(layout: "compact")
         openTraditionalFaders(app)
         let eq = any(app, "deq eq")
-        reveal(app, eq)
+        revealInLayout(app, eq)
         XCTAssertTrue(eq.waitForExistence(timeout: 5), "The EQ graph did not appear.")
         let summary = eq.value as? String ?? ""
         XCTAssertTrue(summary.contains("4 bands") && summary.contains("Band 1"), "Unexpected EQ summary: \(summary)")
@@ -531,10 +550,10 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(band1.exists, "No row for band 1.")
         let before = band1.value as? String ?? ""
         let edit = app.buttons["deq edit eq"]
-        reveal(app, edit)
+        revealInLayout(app, edit)
         edit.tap()
         let up = app.buttons["up ch/01/eq/1/g"]
-        reveal(app, up)
+        revealInLayout(app, up)
         waitHittable(up, "Band 1 gain up")
         up.tap()
         up.tap()
@@ -545,12 +564,12 @@ final class SwitchboardUITests: XCTestCase {
         try audit(app)
 
         let comp = any(app, "ddyn comp")
-        reveal(app, comp)
+        revealInLayout(app, comp)
         XCTAssertTrue(comp.exists, "The compressor curve did not appear.")
         let c = comp.value as? String ?? ""
         XCTAssertTrue(c.hasPrefix("Compressor") && c.contains("threshold"), "Unexpected compressor summary: \(c)")
         let gate = any(app, "ddyn gate")
-        reveal(app, gate)
+        revealInLayout(app, gate)
         XCTAssertTrue((gate.value as? String ?? "").contains("range"), "Unexpected gate summary.")
         sleep(1)
         try audit(app)
@@ -695,21 +714,17 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(state.waitForExistence(timeout: 5), "The layout did not open again.")
         XCTAssertFalse(state.label.contains("gain"), "A rule style is on before its condition: \(state.label)")
         let s2 = any(app, "dstrip ch/02")
-        // Scroll in the layout's right margin, where no control is, so nothing is dragged.
+        revealInLayout(app, s2)
         let window = app.windows.firstMatch
         var scrolls = 0
-        while scrolls < 10, !s2.isHittable {
-            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.8))
-            from.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.35)))
-            scrolls += 1
-        }
         s2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
         let fired = NSPredicate(format: "label CONTAINS 'gain' AND label CONTAINS 'Channel two chosen'")
         let firedBy = Date().addingTimeInterval(5)
         while Date() < firedBy, !fired.evaluate(with: state) { usleep(200_000) }
         XCTAssertTrue(fired.evaluate(with: state), "The rules did not fire: \(state.label); channel 2 selected: \(s2.isSelected)")
         // Back to channel 1: the style goes.
-        any(app, "dstrip ch/01").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let s1 = any(app, "dstrip ch/01")
+        s1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
         let cleared = NSPredicate(format: "NOT (label CONTAINS 'gain')")
         let clearBy = Date().addingTimeInterval(5)
         while Date() < clearBy, !cleared.evaluate(with: state) { usleep(200_000) }

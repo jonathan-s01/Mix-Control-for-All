@@ -622,8 +622,15 @@ struct StackNode: View {
 
     var body: some View {
         if node.props["direction"]?.string == "row" {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(node.children) { NodeView(node: $0) }
+            // A row that does not fit the width, as on a phone or with large text, becomes a
+            // column instead of running off both edges of the screen.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(node.children) { NodeView(node: $0) }
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(node.children) { NodeView(node: $0) }
+                }
             }
         } else {
             VStack(alignment: .leading, spacing: 16) {
