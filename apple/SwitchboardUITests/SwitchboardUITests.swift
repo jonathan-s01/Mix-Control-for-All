@@ -190,13 +190,22 @@ final class SwitchboardUITests: XCTestCase {
         let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
         // Rows scrolled under a navigation bar, or into the soft scroll-edge fade just below
         // it, are seen through a blur, not measured clean.
-        let bars = app.navigationBars.allElementsBoundByIndex.map { $0.frame.union($0.frame.offsetBy(dx: 0, dy: 80)) }
+        // The band runs from the top of the screen, so the status bar area above it counts too.
+        let bars = app.navigationBars.allElementsBoundByIndex.map {
+            CGRect(x: $0.frame.minX, y: 0, width: $0.frame.width, height: $0.frame.maxY + 80)
+        }
         try app.performAccessibilityAudit { issue in
             let e = issue.element
-            let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
+            // An element can leave the screen while the audit runs; then it has no frame to read.
+            let snap = e.flatMap { try? $0.snapshot() }
+            guard e == nil || snap != nil else {
+                logged.append("\(issue.compactDescription): gone before it could be read")
+                return true
+            }
+            let line = "\(issue.compactDescription): \(snap?.identifier ?? "") \(snap?.label ?? "") \(snap.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
             let outOfSight: Bool
-            if let e {
-                let f = e.frame
+            if let e, let snap {
+                let f = snap.frame
                 let cut = clips.contains { $0.intersects(f) && !$0.contains(f) } || bars.contains { $0.intersects(f) }
                 outOfSight = !screen.contains(f) || !e.isHittable || cut
             } else {
@@ -204,7 +213,7 @@ final class SwitchboardUITests: XCTestCase {
             }
             // When the audit grows the text, rows in the bottom fifth of the screen are pushed
             // out of view before they are measured, so text-size issues there are not reliable.
-            let nearBottom = e.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
+            let nearBottom = snap.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
             let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
             // A text-size issue with no element is in a row scrolled out of view: it cannot be
             // measured, so it is logged like the rows near the bottom.
@@ -767,14 +776,7 @@ final class SwitchboardUITests: XCTestCase {
         let demo = app.buttons["demo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 10))
         demo.tap()
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'UI test components'")).firstMatch
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !row.isHittable {
-            let back = app.navigationBars.buttons.firstMatch
-            if back.exists, back.isHittable { back.tap() }
-            usleep(300_000)
-        }
-        row.tap()
+        openTestLayout(app, "UI test components")
 
         // Pager: page 1 of 2 shows the EQ type selector.
         let pageText = any(app, "dpager page pages")
@@ -848,15 +850,29 @@ final class SwitchboardUITests: XCTestCase {
         """
     }
 
-    private func openTestLayout(_ app: XCUIApplication, _ name: String) {
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !row.isHittable {
+    /// Goes back to the sidebar and scrolls it until a Layouts row can be tapped. On iPhone the
+    /// sidebar is its own screen and its list only holds the rows on screen.
+    private func showSidebarRow(_ app: XCUIApplication, _ row: XCUIElement, _ name: String) {
+        let deadline = Date().addingTimeInterval(25)
+        var swipes = 0
+        while Date() < deadline, !(row.exists && row.isHittable) {
             let back = app.navigationBars.buttons.firstMatch
-            if back.exists, back.isHittable { back.tap() }
+            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists
+            if sidebar {
+                // The rows are near the top: scroll down a little, then back up, and repeat.
+                if swipes < 3 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
+                swipes = (swipes + 1) % 6
+            } else if back.exists, back.isHittable {
+                back.tap()
+            }
             usleep(300_000)
         }
-        XCTAssertTrue(row.isHittable, "\(name) is not in Layouts.")
+        XCTAssertTrue(row.exists && row.isHittable, "\(name) is not in Layouts.")
+    }
+
+    private func openTestLayout(_ app: XCUIApplication, _ name: String) {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        showSidebarRow(app, row, name)
         row.tap()
     }
 
@@ -967,13 +983,7 @@ final class SwitchboardUITests: XCTestCase {
 
     private func openBuiltin(_ app: XCUIApplication, _ id: String) {
         let row = app.buttons["layout \(id)"]
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !row.isHittable {
-            let back = app.navigationBars.buttons.firstMatch
-            if back.exists, back.isHittable { back.tap() } else { app.swipeUp() }
-            usleep(300_000)
-        }
-        XCTAssertTrue(row.isHittable, "The \(id) layout is not in Layouts.")
+        showSidebarRow(app, row, id)
         row.tap()
     }
 
@@ -985,7 +995,7 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(demo.waitForExistence(timeout: 10))
         demo.tap()
         for id in ["traditional-faders", "focus", "sends-on-fader", "scenes", "hud"] {
-            XCTAssertTrue(app.buttons["layout \(id)"].waitForExistence(timeout: 10), "\(id) is not listed.")
+            showSidebarRow(app, app.buttons["layout \(id)"], id)
         }
 
         openBuiltin(app, "hud")
