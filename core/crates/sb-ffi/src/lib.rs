@@ -758,9 +758,11 @@ impl Drop for SwitchboardClient {
 mod custom;
 mod direct;
 mod surface;
+mod ump;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
 pub use direct::{DirectOptions, connect_direct};
 pub use surface::{SurfaceHandle, SurfaceSink, surface_config_json};
+pub use ump::{midi_to_ump, ump_to_midi};
 
 #[cfg(test)]
 mod tests;

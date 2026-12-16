@@ -29,7 +29,7 @@ final class SurfaceManager: @unchecked Sendable {
             MIDIClientCreateWithBlock("Switchboard" as CFString, &midi) { [weak self] note in
                 if note.pointee.messageID == .msgSetupChanged { self?.scan() }
             }
-            MIDIInputPortCreateWithBlock(midi, "Surface in" as CFString, &inPort) { [weak self] list, _ in
+            MIDIInputPortCreateWithProtocol(midi, "Surface in" as CFString, ._1_0, &inPort) { [weak self] list, _ in
                 self?.receive(list)
             }
             MIDIOutputPortCreate(midi, "Surface out" as CFString, &outPort)
@@ -86,15 +86,18 @@ final class SurfaceManager: @unchecked Sendable {
         }
     }
 
-    private func receive(_ list: UnsafePointer<MIDIPacketList>) {
+    /// Surfaces speak MIDI 1.0, delivered as Universal MIDI Packets. The core wants plain bytes.
+    private func receive(_ list: UnsafePointer<MIDIEventList>) {
         lock.lock()
         let h = handle
         lock.unlock()
         guard let h else { return }
-        // Walk the packets in place: MIDIPacketNext on a copy would read the wrong memory.
+        var words: [UInt32] = []
         for packet in list.unsafeSequence() {
-            h.feed(bytes: Data(packet.sequence()))
+            words.append(contentsOf: packet.words())
         }
+        let bytes = umpToMidi(words: words)
+        if !bytes.isEmpty { h.feed(bytes: Data(bytes)) }
     }
 
     private static func name(of endpoint: MIDIEndpointRef) -> String {
@@ -121,16 +124,15 @@ private final class Sink: SurfaceSink, @unchecked Sendable {
     }
 
     func send(bytes: Data) {
-        guard !bytes.isEmpty else { return }
-        var buffer = [UInt8](repeating: 0, count: bytes.count + 256)
+        let words = midiToUmp(bytes: bytes)
+        guard !words.isEmpty else { return }
+        var buffer = [UInt8](repeating: 0, count: words.count * 4 + 256)
         buffer.withUnsafeMutableBytes { raw in
-            let list = raw.baseAddress!.assumingMemoryBound(to: MIDIPacketList.self)
-            let first = MIDIPacketListInit(list)
-            let added = bytes.withUnsafeBytes { src in
-                MIDIPacketListAdd(list, raw.count, first, 0, bytes.count, src.baseAddress!.assumingMemoryBound(to: UInt8.self))
-            }
-            // MIDIPacketListAdd returns a null pointer when the bytes do not fit.
-            if UInt(bitPattern: added) != 0 { MIDISend(port, destination, list) }
+            let list = raw.baseAddress!.assumingMemoryBound(to: MIDIEventList.self)
+            var packet = MIDIEventListInit(list, ._1_0)
+            packet = MIDIEventListAdd(list, raw.count, packet, 0, words.count, words)
+            // MIDIEventListAdd returns a null pointer when the words do not fit.
+            if UInt(bitPattern: packet) != 0 { MIDISendEventList(port, destination, list) }
         }
     }
 }
