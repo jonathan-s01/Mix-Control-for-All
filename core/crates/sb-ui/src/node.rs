@@ -298,6 +298,34 @@ pub struct Screen {
     pub styles: Vec<StyleRule>,
 }
 
+/// How far a variable reaches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VarScope {
+    /// Every screen and surface that uses this dashboard shares one value.
+    Shared,
+    /// Each screen keeps its own value.
+    #[default]
+    Screen,
+    /// Each client device keeps its own value, across screens.
+    Client,
+}
+
+/// A local variable the dashboard uses (selection, mode, page, anything).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VarDecl {
+    /// Name used in expressions, such as `sel.channel`.
+    pub name: String,
+    /// Spoken name, for the editor.
+    pub label: String,
+    /// How far it reaches.
+    #[serde(default)]
+    pub scope: VarScope,
+    /// Starting value.
+    pub default: Json,
+}
+
 /// A dashboard file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -317,6 +345,9 @@ pub struct Dashboard {
     /// Selector rules for everything.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub styles: Vec<StyleRule>,
+    /// Variables the dashboard uses, and how far each reaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variables: Vec<VarDecl>,
     /// Screens.
     pub screens: Vec<Screen>,
     /// Free comment.
@@ -334,6 +365,7 @@ impl Dashboard {
             theme: None,
             themes: vec![],
             styles: vec![],
+            variables: vec![],
             screens: vec![],
             note: None,
         }

@@ -21,7 +21,7 @@ pub use check::{Issue, Severity, check};
 pub use color::{ContrastVerdict, Rgba, contrast_words};
 pub use edit::{EditError, Editor, HISTORY_KEPT, Op, unique_id};
 pub use expr::{Env, Expr, ExprError, Value, interpolate};
-pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, View};
+pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, VarDecl, VarScope, View};
 pub use render::{Item, RNode, ROutline, RPart, RText, Source, resolve_view, resolve_view_with_state};
 pub use rules::{Action, Effect, RuleEngine, Tick, parse_action};
 pub use style::{

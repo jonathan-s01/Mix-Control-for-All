@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use crate::node::{Bind, Dashboard, Node, NodeKind, Repeat, Screen, View};
+use crate::node::{Bind, Dashboard, Node, NodeKind, Repeat, Screen, VarDecl, VarScope, View};
 use crate::style::{NamedSize, Outline, SizeSpec, Style};
 
 fn bind(target: &str) -> Bind {
@@ -128,6 +128,12 @@ pub fn traditional_faders(device: &str) -> Dashboard {
         theme: Some("high-contrast-dark".into()),
         themes: vec![],
         styles: vec![],
+        variables: vec![VarDecl {
+            name: "sel.channel".into(),
+            label: "Selected channel".into(),
+            scope: VarScope::Screen,
+            default: json!(1),
+        }],
         screens: vec![Screen {
             id: "main".into(),
             name: "Mixer".into(),

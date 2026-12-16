@@ -49,6 +49,7 @@ pub const MIN_TOUCH: f64 = 44.0;
 pub const MIN_TEXT: f64 = 17.0;
 
 struct Ctx<'a> {
+    declared: Vec<String>,
     themes: &'a ThemeSet,
     theme: String,
     out: Vec<Issue>,
@@ -150,6 +151,7 @@ pub fn check(d: &Dashboard, themes: &ThemeSet) -> Vec<Issue> {
         set.insert(t.clone());
     }
     let mut ctx = Ctx {
+        declared: d.variables.iter().map(|v| v.name.clone()).collect(),
         themes: &set,
         theme: "system-dark".into(),
         out: vec![],
@@ -191,6 +193,26 @@ pub fn check(d: &Dashboard, themes: &ThemeSet) -> Vec<Issue> {
         ctx.theme = t.to_string();
     }
     ctx.rules(&d.name, &d.styles);
+    let mut seen = BTreeSet::new();
+    for v in &d.variables {
+        if !seen.insert(v.name.clone()) {
+            ctx.push(
+                Severity::Error,
+                &d.name,
+                format!("The variable {} is declared twice. Remove one.", v.name),
+            );
+        }
+        if !(v.default.is_number() || v.default.is_boolean() || v.default.is_string()) {
+            ctx.push(
+                Severity::Error,
+                &d.name,
+                format!(
+                    "The variable {} needs a starting value that is a number, true or false, or text.",
+                    v.name
+                ),
+            );
+        }
+    }
     if d.screens.is_empty() {
         ctx.push(
             Severity::Error,
@@ -226,7 +248,64 @@ pub fn check(d: &Dashboard, themes: &ThemeSet) -> Vec<Issue> {
     ctx.out
 }
 
+/// Local variable names (no device prefix, not an item field) read by an expression.
+fn local_vars_in_expr(src: &str) -> Vec<String> {
+    Expr::parse(src)
+        .map(|e| e.variables())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|v| is_local(v))
+        .collect()
+}
+
+fn is_local(name: &str) -> bool {
+    !name.contains(':') && !name.starts_with("item.")
+}
+
+/// Local variable names inside `{...}` of a template such as "x32:ch/{sel.channel:02}/fader".
+fn local_vars_in_template(t: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut rest = t;
+    while let Some(a) = rest.find('{') {
+        let Some(b) = rest[a..].find('}') else { break };
+        let inner = &rest[a + 1..a + b];
+        let name = match inner.rsplit_once(':') {
+            Some((n, pad)) if !pad.is_empty() && pad.chars().all(|c| c.is_ascii_digit()) => n,
+            _ => inner,
+        };
+        if is_local(name.trim()) {
+            out.push(name.trim().to_string());
+        }
+        rest = &rest[a + b + 1..];
+    }
+    out
+}
+
 fn node(ctx: &mut Ctx<'_>, ids: &mut BTreeSet<String>, path: &str, n: &Node) {
+    let mut used: Vec<String> = vec![];
+    used.extend(n.visible.iter().flat_map(|v| local_vars_in_expr(v)));
+    used.extend(n.rules.iter().flat_map(|r| local_vars_in_expr(&r.when)));
+    used.extend(
+        n.repeat
+            .iter()
+            .flat_map(|r| r.filter.iter().flat_map(|f| local_vars_in_expr(f))),
+    );
+    if let Some(b) = &n.bind {
+        used.extend(b.targets.iter().flat_map(|t| local_vars_in_template(t)));
+        used.extend(b.sets.iter().cloned());
+    }
+    used.extend(n.label.iter().flat_map(|l| local_vars_in_template(l)));
+    used.sort();
+    used.dedup();
+    for v in used {
+        if !ctx.declared.contains(&v) {
+            ctx.push(
+                Severity::Warning,
+                path,
+                format!("This uses the variable {v}, which is not declared. Add it under variables so you can choose how far it reaches."),
+            );
+        }
+    }
     if n.id.trim().is_empty() {
         ctx.push(Severity::Error, path, "A node has no ID. Give it one.".into());
     } else if !ids.insert(n.id.clone()) {

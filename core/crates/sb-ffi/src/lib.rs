@@ -712,7 +712,13 @@ impl SwitchboardClient {
     /// None if the strip has none.
     pub fn dynamics_view(&self, device: String, strip: String, section: String) -> Option<DynamicsView> {
         let tree = self.inner.tree(&device)?;
-        panel::dynamics_view(&tree, &strip, &section, &|p: &str| self.value_of(&device, p), self.fmt())
+        panel::dynamics_view(
+            &tree,
+            &strip,
+            &section,
+            &|p: &str| self.value_of(&device, p),
+            self.fmt(),
+        )
     }
 
     /// Starts delivering events to the app. Call once.

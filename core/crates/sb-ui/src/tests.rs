@@ -312,6 +312,7 @@ fn dash(root: Node) -> Dashboard {
         theme: Some("high-contrast-dark".into()),
         themes: vec![],
         styles: vec![],
+        variables: vec![],
         screens: vec![Screen {
             id: "s".into(),
             name: "Main".into(),
@@ -921,4 +922,85 @@ fn actions_parse_and_bad_ones_are_errors() {
         then: vec![serde_json::json!({"explode": 1})],
     });
     assert!(errors(&d).iter().any(|m| m.contains("no action called explode")));
+}
+
+#[test]
+fn variables_are_declared_scoped_and_checked() {
+    let d = traditional_faders("x32-main");
+    assert!(check(&d, &ThemeSet::builtin()).is_empty());
+    // A rule that reads an undeclared variable is a warning, not an error.
+    let mut e = Editor::new(d);
+    e.apply(Op::AddRule {
+        id: "gain".into(),
+        rule: Rule {
+            when: "{mode} == 'show'".into(),
+            for_ms: None,
+            cooldown_ms: None,
+            then: vec![serde_json::json!({"announce": "Show"})],
+        },
+    })
+    .unwrap();
+    let w = check(e.dashboard(), &ThemeSet::builtin());
+    assert!(
+        w.iter()
+            .any(|i| i.severity == Severity::Warning && i.message.contains("variable mode"))
+    );
+    assert!(w.iter().all(|i| i.severity != Severity::Error));
+    let said = e
+        .apply(Op::AddVariable {
+            decl: VarDecl {
+                name: "mode".into(),
+                label: "Mode".into(),
+                scope: VarScope::Shared,
+                default: serde_json::json!("setup"),
+            },
+        })
+        .unwrap();
+    assert!(said.contains("shared by every screen"), "{said}");
+    assert!(check(e.dashboard(), &ThemeSet::builtin()).is_empty());
+    assert!(
+        e.apply(Op::SetVariableScope {
+            name: "sel.channel".into(),
+            scope: VarScope::Shared
+        })
+        .unwrap()
+        .contains("shared")
+    );
+    assert!(
+        e.apply(Op::AddVariable {
+            decl: VarDecl {
+                name: "mode".into(),
+                label: "x".into(),
+                scope: VarScope::Screen,
+                default: serde_json::json!(1)
+            }
+        })
+        .is_err()
+    );
+    assert!(
+        e.apply(Op::AddVariable {
+            decl: VarDecl {
+                name: "bad name".into(),
+                label: "x".into(),
+                scope: VarScope::Screen,
+                default: serde_json::json!(1)
+            }
+        })
+        .is_err()
+    );
+    assert!(e.apply(Op::RemoveVariable { name: "nope".into() }).is_err());
+    // Bad defaults and duplicates are errors in files.
+    let mut d = e.dashboard().clone();
+    d.variables.push(VarDecl {
+        name: "mode".into(),
+        label: "Again".into(),
+        scope: VarScope::Screen,
+        default: serde_json::json!([1]),
+    });
+    let errs = errors(&d);
+    assert!(errs.iter().any(|m| m.contains("declared twice")) && errs.iter().any(|m| m.contains("starting value")));
+    // Old files with no variables still load.
+    let mut j = serde_json::to_value(e.dashboard()).unwrap();
+    j.as_object_mut().unwrap().remove("variables");
+    assert!(serde_json::from_value::<Dashboard>(j).unwrap().variables.is_empty());
 }

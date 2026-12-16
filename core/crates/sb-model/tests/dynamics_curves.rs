@@ -10,7 +10,12 @@ fn close(a: f64, b: f64) -> bool {
 
 #[test]
 fn compressor_hard_knee() {
-    let c = Compressor { threshold: -20.0, ratio: 4.0, knee: 0.0, makeup: 0.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 4.0,
+        knee: 0.0,
+        makeup: 0.0,
+    };
     assert!(close(compressor_out_db(&c, -40.0), -40.0));
     assert!(close(compressor_out_db(&c, -20.0), -20.0));
     assert!(close(compressor_out_db(&c, 0.0), -15.0));
@@ -18,14 +23,24 @@ fn compressor_hard_knee() {
 
 #[test]
 fn compressor_makeup_adds_everywhere() {
-    let c = Compressor { threshold: -20.0, ratio: 2.0, knee: 0.0, makeup: 6.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 2.0,
+        knee: 0.0,
+        makeup: 6.0,
+    };
     assert!(close(compressor_out_db(&c, -40.0), -34.0));
     assert!(close(compressor_out_db(&c, 0.0), -4.0));
 }
 
 #[test]
 fn compressor_soft_knee_is_continuous_and_between() {
-    let c = Compressor { threshold: -20.0, ratio: 4.0, knee: 10.0, makeup: 0.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 4.0,
+        knee: 10.0,
+        makeup: 0.0,
+    };
     // Outside the knee it matches the hard knee.
     assert!(close(compressor_out_db(&c, -40.0), -40.0));
     assert!(close(compressor_out_db(&c, 0.0), -15.0));
@@ -43,28 +58,49 @@ fn compressor_soft_knee_is_continuous_and_between() {
 
 #[test]
 fn compressor_ratio_one_or_less_is_unity() {
-    let c = Compressor { threshold: -20.0, ratio: 1.0, knee: 6.0, makeup: 0.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 1.0,
+        knee: 6.0,
+        makeup: 0.0,
+    };
     for x in [-60.0, -20.0, 0.0] {
         assert!(close(compressor_out_db(&c, x), x));
     }
-    let c = Compressor { threshold: -20.0, ratio: 0.5, knee: 0.0, makeup: 0.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 0.5,
+        knee: 0.0,
+        makeup: 0.0,
+    };
     assert!(close(compressor_out_db(&c, 0.0), 0.0));
 }
 
 #[test]
 fn gate_attenuates_below_threshold_by_range() {
-    let g = Gate { threshold: -40.0, range: 30.0 };
+    let g = Gate {
+        threshold: -40.0,
+        range: 30.0,
+    };
     assert!(close(gate_out_db(&g, -50.0), -80.0));
     assert!(close(gate_out_db(&g, -40.0), -40.0));
     assert!(close(gate_out_db(&g, -10.0), -10.0));
     // A negative range means the same attenuation.
-    let g = Gate { threshold: -40.0, range: -30.0 };
+    let g = Gate {
+        threshold: -40.0,
+        range: -30.0,
+    };
     assert!(close(gate_out_db(&g, -50.0), -80.0));
 }
 
 #[test]
 fn transfer_curve_spans_the_input_range() {
-    let c = Compressor { threshold: -20.0, ratio: 4.0, knee: 0.0, makeup: 0.0 };
+    let c = Compressor {
+        threshold: -20.0,
+        ratio: 4.0,
+        knee: 0.0,
+        makeup: 0.0,
+    };
     let pts = transfer_curve(|x| compressor_out_db(&c, x), -60.0, 0.0, 61);
     assert_eq!(pts.len(), 61);
     assert!(close(pts[0].0, -60.0) && close(pts[60].0, 0.0));

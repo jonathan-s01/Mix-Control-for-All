@@ -175,6 +175,23 @@ pub enum Op {
         /// New name or title.
         name: String,
     },
+    /// Declares a variable.
+    AddVariable {
+        /// The variable.
+        decl: crate::node::VarDecl,
+    },
+    /// Removes a variable declaration.
+    RemoveVariable {
+        /// Name.
+        name: String,
+    },
+    /// Changes how far a variable reaches.
+    SetVariableScope {
+        /// Name.
+        name: String,
+        /// New scope.
+        scope: crate::node::VarScope,
+    },
     /// Sets the theme for a screen, or the whole dashboard when no screen is given.
     SetTheme {
         /// Screen ID.
@@ -624,6 +641,33 @@ fn run(d: &mut Dashboard, op: Op) -> Result<String, EditError> {
             }
             Ok(format!("Renamed to {name}."))
         }
+        Op::AddVariable { decl } => {
+            if d.variables.iter().any(|v| v.name == decl.name) {
+                return fail(format!("There is already a variable called {}.", decl.name));
+            }
+            if decl.name.trim().is_empty() || decl.name.contains(['{', '}', ':', ' ']) {
+                return fail(
+                    "A variable name cannot be empty or contain spaces, braces or colons. Use letters and dots, such as sel.channel.",
+                );
+            }
+            let said = format!("Added variable {}, {}.", decl.label, scope_words(decl.scope));
+            d.variables.push(decl);
+            Ok(said)
+        }
+        Op::RemoveVariable { name } => {
+            let Some(i) = d.variables.iter().position(|v| v.name == name) else {
+                return fail(format!("There is no variable {name}."));
+            };
+            d.variables.remove(i);
+            Ok(format!("Removed variable {name}."))
+        }
+        Op::SetVariableScope { name, scope } => {
+            let Some(v) = d.variables.iter_mut().find(|v| v.name == name) else {
+                return fail(format!("There is no variable {name}."));
+            };
+            v.scope = scope;
+            Ok(format!("{} is now {}.", v.label, scope_words(scope)))
+        }
         Op::SetTheme { screen, theme } => match screen {
             None => {
                 d.theme = theme.clone();
@@ -644,6 +688,14 @@ fn run(d: &mut Dashboard, op: Op) -> Result<String, EditError> {
                 ))
             }
         },
+    }
+}
+
+fn scope_words(s: crate::node::VarScope) -> &'static str {
+    match s {
+        crate::node::VarScope::Shared => "shared by every screen and surface",
+        crate::node::VarScope::Screen => "separate on each screen",
+        crate::node::VarScope::Client => "separate on each device",
     }
 }
 

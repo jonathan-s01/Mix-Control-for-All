@@ -554,7 +554,12 @@ pub fn dynamics_view(
     };
     let mut parts = vec![format!("{title} {}", if on { "on" } else { "off" })];
     let leaves: &[(&str, &str)] = if section == "dyn" {
-        &[("thr", "threshold"), ("ratio", "ratio"), ("knee", "knee"), ("mgain", "make-up gain")]
+        &[
+            ("thr", "threshold"),
+            ("ratio", "ratio"),
+            ("knee", "knee"),
+            ("mgain", "make-up gain"),
+        ]
     } else {
         &[("thr", "threshold"), ("range", "range")]
     };

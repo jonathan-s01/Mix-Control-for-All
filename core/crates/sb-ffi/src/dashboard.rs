@@ -546,7 +546,14 @@ fn rule_words(r: &sb_ui::Rule) -> String {
         s.push_str(&format!(" for {ms} milliseconds"));
     }
     let then: Vec<String> = r.then.iter().map(speak_action).collect();
-    format!("{s}: {}.", if then.is_empty() { "nothing".into() } else { then.join("; ") })
+    format!(
+        "{s}: {}.",
+        if then.is_empty() {
+            "nothing".into()
+        } else {
+            then.join("; ")
+        }
+    )
 }
 
 /// One rule as a sentence, such as "When sel.channel equals 3 for 200 milliseconds: announce
@@ -593,7 +600,11 @@ impl SwitchboardClient {
             Ok(false) => "The condition is false now".to_string(),
             Err(e) => format!("The condition cannot be read now: {e}"),
         };
-        Ok(format!("{}. {} Testing changed nothing.", now, rule_words(&rule).replacen("When", "The rule says: when", 1)))
+        Ok(format!(
+            "{}. {} Testing changed nothing.",
+            now,
+            rule_words(&rule).replacen("When", "The rule says: when", 1)
+        ))
     }
 }
 
