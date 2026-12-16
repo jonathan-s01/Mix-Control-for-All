@@ -4,6 +4,7 @@
 //! operation with a spoken result, and every operation can be undone and redone. The visual
 //! canvas, when there is one, only produces these same operations.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -14,7 +15,7 @@ use crate::style::{Selector, SizeSpec, Style, update_newest_rule};
 pub const HISTORY_KEPT: usize = 200;
 
 /// One edit.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "op")]
 pub enum Op {
     /// Adds a node inside a container, at a position (end when none).

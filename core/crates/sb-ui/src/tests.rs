@@ -1046,3 +1046,40 @@ fn every_builtin_dashboard_checks_clean_and_resolves() {
     let first = &tree.children[1].children[0];
     assert_eq!(first.targets, ["x32-main:ch/01/send/03/level"]);
 }
+
+fn snapshot(name: &str, fresh: String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../spec/ui")
+        .join(name);
+    if std::env::var("SB_UPDATE_SCHEMAS").is_ok() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, fresh).unwrap();
+        return;
+    }
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(
+        saved, fresh,
+        "{name} is out of date. Run: SB_UPDATE_SCHEMAS=1 cargo test -p sb-ui schema"
+    );
+}
+
+#[test]
+fn schemas_match_the_saved_snapshots() {
+    snapshot("dashboard.schema.json", dashboard_schema());
+    snapshot("operation.schema.json", operation_schema());
+}
+
+#[test]
+fn builtin_dashboards_validate_against_the_schema() {
+    let schema: serde_json::Value = serde_json::from_str(&dashboard_schema()).unwrap();
+    let v = jsonschema::validator_for(&schema).expect("schema compiles");
+    for (id, name, _) in builtin_list() {
+        let json = serde_json::to_value(builtin(id, "x32-main").unwrap()).unwrap();
+        let errs: Vec<String> = v.iter_errors(&json).map(|e| e.to_string()).collect();
+        assert!(errs.is_empty(), "{name}: {errs:?}");
+    }
+    // And the schema rejects an unknown field, as the app does.
+    let mut bad = serde_json::to_value(traditional_faders("x")).unwrap();
+    bad["colour"] = serde_json::json!("red");
+    assert!(!v.is_valid(&bad));
+}

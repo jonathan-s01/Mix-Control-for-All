@@ -1,0 +1,1020 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dashboard",
+  "description": "A dashboard file.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "ID.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Name.",
+      "type": "string"
+    },
+    "note": {
+      "description": "Free comment.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "screens": {
+      "description": "Screens.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Screen"
+      }
+    },
+    "styles": {
+      "description": "Selector rules for everything.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/StyleRule"
+      }
+    },
+    "theme": {
+      "description": "Default theme.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "themes": {
+      "description": "Extra themes defined in this file.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Theme"
+      }
+    },
+    "variables": {
+      "description": "Variables the dashboard uses, and how far each reaches.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/VarDecl"
+      }
+    },
+    "version": {
+      "description": "Format version.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "name",
+    "screens"
+  ],
+  "$defs": {
+    "Bind": {
+      "description": "What a control writes to or reads from.",
+      "type": "object",
+      "properties": {
+        "coarse": {
+          "description": "Coarse step.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fine": {
+          "description": "Fine and coarse steps.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max": {
+          "description": "Highest value a person can set.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min": {
+          "description": "Lowest value a person can set (display units).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sets": {
+          "description": "A local variable to set when the control is used (for example `sel.channel`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "description": "Parameter IDs, or templates such as \"x32-main:ch/{sel.channel:02}/mix/fader\". Several\ntargets are set together.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "targets"
+      ]
+    },
+    "NamedSize": {
+      "description": "A named size step.",
+      "oneOf": [
+        {
+          "description": "Small.",
+          "type": "string",
+          "const": "small"
+        },
+        {
+          "description": "Medium.",
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "description": "Large.",
+          "type": "string",
+          "const": "large"
+        },
+        {
+          "description": "Huge.",
+          "type": "string",
+          "const": "huge"
+        },
+        {
+          "description": "Fill the space given.",
+          "type": "string",
+          "const": "fill"
+        }
+      ]
+    },
+    "Node": {
+      "description": "A node.",
+      "type": "object",
+      "properties": {
+        "bind": {
+          "description": "Binding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "description": "Children, in reading order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Node"
+          }
+        },
+        "id": {
+          "description": "ID, unique in the dashboard.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What it is.",
+          "$ref": "#/$defs/NodeKind"
+        },
+        "label": {
+          "description": "Spoken and shown name. Required for anything a person uses.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Free comment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "props": {
+          "description": "Kind-specific settings (orientation, columns, bands, and so on).",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "repeat": {
+          "description": "Repeat over a group.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Repeat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rules": {
+          "description": "State rules.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          }
+        },
+        "size": {
+          "description": "Size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "description": "Own style.",
+          "$ref": "#/$defs/Style"
+        },
+        "styles": {
+          "description": "Selector rules for descendants.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "tags": {
+          "description": "Tags for selector rules.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "visible": {
+          "description": "Visible only while this expression is true. Hidden nodes leave the accessibility tree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "NodeKind": {
+      "description": "What a node is: a container that arranges children, or a component from the fixed palette.",
+      "oneOf": [
+        {
+          "description": "Row or column.",
+          "type": "string",
+          "const": "stack"
+        },
+        {
+          "description": "Columns and rows.",
+          "type": "string",
+          "const": "grid"
+        },
+        {
+          "description": "Wraps to the next line.",
+          "type": "string",
+          "const": "flow"
+        },
+        {
+          "description": "Free positions.",
+          "type": "string",
+          "const": "canvas"
+        },
+        {
+          "description": "Scrolls.",
+          "type": "string",
+          "const": "scroll"
+        },
+        {
+          "description": "Swipeable pages.",
+          "type": "string",
+          "const": "pager"
+        },
+        {
+          "description": "Tab bar over one visible child.",
+          "type": "string",
+          "const": "tabs"
+        },
+        {
+          "description": "Overlays.",
+          "type": "string",
+          "const": "layer"
+        },
+        {
+          "description": "Labelled group, a heading for screen readers.",
+          "type": "string",
+          "const": "group"
+        },
+        {
+          "description": "Fader, vertical or horizontal.",
+          "type": "string",
+          "const": "fader"
+        },
+        {
+          "description": "Rotary control.",
+          "type": "string",
+          "const": "knob"
+        },
+        {
+          "description": "Button.",
+          "type": "string",
+          "const": "button"
+        },
+        {
+          "description": "On/off.",
+          "type": "string",
+          "const": "toggle"
+        },
+        {
+          "description": "Choice of one.",
+          "type": "string",
+          "const": "selector"
+        },
+        {
+          "description": "Live number or text readout.",
+          "type": "string",
+          "const": "display"
+        },
+        {
+          "description": "Large state tile.",
+          "type": "string",
+          "const": "indicator"
+        },
+        {
+          "description": "Level meter.",
+          "type": "string",
+          "const": "meter"
+        },
+        {
+          "description": "Equaliser graph.",
+          "type": "string",
+          "const": "eq_graph"
+        },
+        {
+          "description": "Compressor or gate curve.",
+          "type": "string",
+          "const": "dynamics_curve"
+        },
+        {
+          "description": "Two parameters at once.",
+          "type": "string",
+          "const": "xy_pad"
+        },
+        {
+          "description": "Scenes or cues.",
+          "type": "string",
+          "const": "scene_list"
+        },
+        {
+          "description": "Compound channel strip.",
+          "type": "string",
+          "const": "strip"
+        },
+        {
+          "description": "Static or live text.",
+          "type": "string",
+          "const": "label"
+        },
+        {
+          "description": "Picture.",
+          "type": "string",
+          "const": "image"
+        },
+        {
+          "description": "Empty cell, ignored by screen readers.",
+          "type": "string",
+          "const": "spacer"
+        },
+        {
+          "description": "Divider line, ignored by screen readers.",
+          "type": "string",
+          "const": "divider"
+        }
+      ]
+    },
+    "Outline": {
+      "description": "An outline.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "radius": {
+          "description": "Corner radius in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "description": "Width in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PartStyle": {
+      "description": "Style for one named part of a component (thumb, track, scale, mute, and so on).",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Repeat": {
+      "description": "Repeat a node over a group.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Optional filter expression using `{item.name}`, `{item.tag}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "over": {
+          "description": "Group ID, such as \"x32-main:group/inputs\", or a list expression.",
+          "type": "string"
+        },
+        "per_page": {
+          "description": "Items per page. None scrolls or lays out all.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "over"
+      ]
+    },
+    "Rule": {
+      "description": "A rule: when something becomes true, do things.",
+      "type": "object",
+      "properties": {
+        "cooldown_ms": {
+          "description": "Do not fire again within this many ms.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "for_ms": {
+          "description": "Hold time in ms before it fires.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "then": {
+          "description": "Actions, such as `{\"style\": {...}}`, `{\"announce\": \"...\"}`, `{\"set\": {\"mode\": \"show\"}}`.",
+          "type": "array",
+          "items": true
+        },
+        "when": {
+          "description": "Condition expression.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "when",
+        "then"
+      ]
+    },
+    "Screen": {
+      "description": "A screen: what one display shows.",
+      "type": "object",
+      "properties": {
+        "clients": {
+          "description": "Clients that show it (empty means chosen at launch).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "description": "ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name.",
+          "type": "string"
+        },
+        "styles": {
+          "description": "Selector rules for this screen.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "theme": {
+          "description": "Theme for this screen.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "views": {
+          "description": "Views in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "views"
+      ]
+    },
+    "Selector": {
+      "description": "Which nodes a rule applies to (from the keyboard project's selectors, adapted).",
+      "oneOf": [
+        {
+          "description": "Every node.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "Nodes of this kind, such as \"fader\".",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Nodes with this tag, such as \"mute\".",
+          "type": "object",
+          "properties": {
+            "tag": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tag"
+          ]
+        },
+        {
+          "description": "The node with this ID.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "description": "Nodes in this row of their parent grid, counting from 1.",
+          "type": "object",
+          "properties": {
+            "row": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "row"
+          ]
+        },
+        {
+          "description": "Nodes in this column of their parent grid, counting from 1.",
+          "type": "object",
+          "properties": {
+            "column": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "column"
+          ]
+        },
+        {
+          "description": "Every other row. `odd: false` starts with the first.",
+          "type": "object",
+          "properties": {
+            "alternating_rows": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Odd rows (2, 4, ...) when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "alternating_rows"
+          ]
+        },
+        {
+          "description": "Every other column.",
+          "type": "object",
+          "properties": {
+            "alternating_columns": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Odd columns (2, 4, ...) when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "alternating_columns"
+          ]
+        },
+        {
+          "description": "Like a chessboard. `odd: false` includes the first cell.",
+          "type": "object",
+          "properties": {
+            "checkerboard": {
+              "type": "object",
+              "properties": {
+                "odd": {
+                  "description": "Opposite colour of the first cell when true.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "odd"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "checkerboard"
+          ]
+        }
+      ]
+    },
+    "SizeSpec": {
+      "description": "A size: a name, or exact points.",
+      "anyOf": [
+        {
+          "description": "A named step.",
+          "$ref": "#/$defs/NamedSize"
+        },
+        {
+          "description": "Exact points.",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Style": {
+      "description": "A partial style. Anything left out falls through to the next layer of the cascade.",
+      "type": "object",
+      "properties": {
+        "background": {
+          "description": "Background colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outline": {
+          "description": "Outline.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Outline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parts": {
+          "description": "Per-part styles.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartStyle"
+          }
+        },
+        "size": {
+          "description": "Overall size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SizeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "Text.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleRule": {
+      "description": "A selector and the style it applies. Later rules win.",
+      "type": "object",
+      "properties": {
+        "match": {
+          "description": "Which nodes.",
+          "$ref": "#/$defs/Selector"
+        },
+        "style": {
+          "description": "What to apply.",
+          "$ref": "#/$defs/Style"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "match",
+        "style"
+      ]
+    },
+    "TextStyle": {
+      "description": "Text style.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Colour token or \"#RRGGBB\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "Size in points, or a step such as \"xl\".",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weight": {
+          "description": "Weight: regular, medium, semibold, bold, heavy, black.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Theme": {
+      "description": "A theme. Anything left out is inherited from `extends`.",
+      "type": "object",
+      "properties": {
+        "animations": {
+          "description": "False turns animation, smoothing and flashing off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "appearance": {
+          "description": "\"light\" or \"dark\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "description": "Colour tokens to \"#RRGGBB\".",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "contrast_target": {
+          "description": "Contrast ratio the theme aims for.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "extends": {
+          "description": "Theme this one builds on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Slug.",
+          "type": "string"
+        },
+        "min_text": {
+          "description": "Smallest text, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min_touch": {
+          "description": "Smallest touch target, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "name": {
+          "description": "Name, spoken in lists.",
+          "type": "string"
+        },
+        "note": {
+          "description": "Free comment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outline_width": {
+          "description": "Default outline width.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "description": "Default corner radius.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "text_scale": {
+          "description": "Multiplies all text sizes.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "VarDecl": {
+      "description": "A local variable the dashboard uses (selection, mode, page, anything).",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Starting value."
+        },
+        "label": {
+          "description": "Spoken name, for the editor.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name used in expressions, such as `sel.channel`.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "How far it reaches.",
+          "$ref": "#/$defs/VarScope",
+          "default": "screen"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "label",
+        "default"
+      ]
+    },
+    "VarScope": {
+      "description": "How far a variable reaches.",
+      "oneOf": [
+        {
+          "description": "Every screen and surface that uses this dashboard shares one value.",
+          "type": "string",
+          "const": "shared"
+        },
+        {
+          "description": "Each screen keeps its own value.",
+          "type": "string",
+          "const": "screen"
+        },
+        {
+          "description": "Each client device keeps its own value, across screens.",
+          "type": "string",
+          "const": "client"
+        }
+      ]
+    },
+    "View": {
+      "description": "A view: one page of a screen.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID.",
+          "type": "string"
+        },
+        "root": {
+          "description": "The tree.",
+          "$ref": "#/$defs/Node"
+        },
+        "styles": {
+          "description": "Selector rules for this view.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StyleRule"
+          }
+        },
+        "title": {
+          "description": "Title, spoken on arrival.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "root"
+      ]
+    }
+  }
+}

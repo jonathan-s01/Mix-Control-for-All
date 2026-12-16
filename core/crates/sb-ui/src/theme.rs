@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::color::{ContrastVerdict, Rgba, contrast_words};
@@ -22,7 +23,7 @@ pub const REQUIRED_TOKENS: [&str; 9] = [
 ];
 
 /// A theme. Anything left out is inherited from `extends`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
     /// Slug.

@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A named size step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NamedSize {
     /// Small.
@@ -23,7 +24,7 @@ pub enum NamedSize {
 }
 
 /// A size: a name, or exact points.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SizeSpec {
     /// A named step.
@@ -33,7 +34,7 @@ pub enum SizeSpec {
 }
 
 /// An outline.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Outline {
     /// Colour token or "#RRGGBB".
@@ -48,7 +49,7 @@ pub struct Outline {
 }
 
 /// Text style.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TextStyle {
     /// Size in points, or a step such as "xl".
@@ -63,7 +64,7 @@ pub struct TextStyle {
 }
 
 /// Style for one named part of a component (thumb, track, scale, mute, and so on).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartStyle {
     /// Colour token or "#RRGGBB".
@@ -75,7 +76,7 @@ pub struct PartStyle {
 }
 
 /// A partial style. Anything left out falls through to the next layer of the cascade.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
     /// Background colour token or "#RRGGBB".
@@ -151,7 +152,7 @@ impl Style {
 }
 
 /// Which nodes a rule applies to (from the keyboard project's selectors, adapted).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Selector {
     /// Every node.
@@ -216,7 +217,7 @@ impl Selector {
 }
 
 /// A selector and the style it applies. Later rules win.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StyleRule {
     /// Which nodes.

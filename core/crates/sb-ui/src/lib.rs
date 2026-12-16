@@ -30,5 +30,18 @@ pub use style::{
 };
 pub use theme::{ContrastReport, Theme, ThemeError, ThemeSet, builtin_themes};
 
+/// The JSON Schema for dashboard files, pretty printed. Generated from the model, so it cannot
+/// drift from what the app reads. A snapshot lives in spec/ui/dashboard.schema.json.
+pub fn dashboard_schema() -> String {
+    let s = schemars::schema_for!(Dashboard);
+    serde_json::to_string_pretty(&s).expect("schema serialises") + "\n"
+}
+
+/// The JSON Schema for edit operations (what the editor, and an AI, can send).
+pub fn operation_schema() -> String {
+    let s = schemars::schema_for!(Op);
+    serde_json::to_string_pretty(&s).expect("schema serialises") + "\n"
+}
+
 #[cfg(test)]
 mod tests;
