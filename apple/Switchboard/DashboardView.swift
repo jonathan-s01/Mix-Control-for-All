@@ -198,70 +198,194 @@ final class DashContext: ObservableObject {
 
 // MARK: The screen
 
-/// A dashboard drawn from the tree the core resolves. Swift only draws and operates.
+/// A layout drawn from the tree the core resolves. Swift only draws and operates.
 struct DashboardView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let dashboardId: String
-    let title: String
+    let key: String
+    /// Opens another layout, such as a new copy, in the sidebar.
+    var onOpen: (String) -> Void = { _ in }
+    /// Leaves this layout after it is deleted.
+    var onDeleted: () -> Void = {}
     @StateObject private var ctx = DashContext()
-    @AppStorage("dashboardTheme") private var themeId = "high-contrast-dark"
+    /// The theme chosen on this device for this layout; empty means the layout's own theme.
+    @AppStorage private var themeOverride: String
     @State private var themePicker = false
     /// The resolved tree. Re-resolved only when its inputs change (selection, page, theme,
-    /// device, pages of the device), not on every value change: leaves read live values
-    /// themselves, so the tree stays stable for VoiceOver and for drawing.
+    /// device, pages of the device, the file), not on every value change: leaves read live
+    /// values themselves, so the tree stays stable for VoiceOver and for drawing.
     @State private var resolved: Resolved = .failure("Loading.")
+    @State private var meta: DashboardMeta?
+    @State private var screenId = ""
+    @State private var viewId = ""
+    @State private var askName = false
+    @State private var copyName = ""
+    @State private var editing = false
+    @State private var confirmDelete = false
 
+    init(key: String, onOpen: @escaping (String) -> Void = { _ in }, onDeleted: @escaping () -> Void = {}) {
+        self.key = key
+        self.onOpen = onOpen
+        self.onDeleted = onDeleted
+        _themeOverride = AppStorage(wrappedValue: "", "dashboardTheme.\(key)")
+    }
+
+    private var store: DashboardStore { DashboardStore.shared }
     private var themes: [ThemeInfo] { dashboardThemes() }
+    private var entry: DashboardStore.Entry? { store.entry(key) }
+    private var screen: DashboardMeta.ScreenMeta? { meta?.screens.first { $0.id == screenId } ?? meta?.screens.first }
+
+    /// The theme in use: this device's choice, else the screen's, else the layout's.
+    private var themeId: String {
+        if !themeOverride.isEmpty { return themeOverride }
+        return screen?.theme ?? meta?.theme ?? "system-dark"
+    }
 
     var body: some View {
         let theme = DashTheme(info: themes.first { $0.id == themeId })
+        return decorated(content(theme), theme)
+    }
+
+    private func content(_ theme: DashTheme) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Button { themePicker = true } label: {
-                    Text("Theme: \(theme.info?.name ?? themeId)")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(theme.text)
-                        .frame(minHeight: 56)
-                        .padding(.horizontal, 14)
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.outline, lineWidth: 2))
+                FlowLayout(spacing: 10) {
+                    ChromeButton(title: "Theme: \(theme.info?.name ?? themeId)", theme: theme, id: "themeButton") { themePicker = true }
+                        .accessibilityHint("Choose colours and text size for this layout on this device.")
+                    if entry?.isBuiltin == false {
+                        ChromeButton(title: "Edit layout", theme: theme, id: "editLayout") { editing = true }
+                            .accessibilityHint("Change what is on this layout, item by item, in a list.")
+                    }
+                    ChromeButton(title: "Duplicate to edit", theme: theme, id: "duplicateLayout") {
+                        copyName = "\(entry?.name ?? "Layout") copy"
+                        askName = true
+                    }
+                    .accessibilityHint("Saves a copy under a new name that you can change.")
+                    if let u = store.url(key) {
+                        ShareLink(item: u) {
+                            ChromeLabel(title: "Export file", theme: theme)
+                        }
+                        .accessibilityIdentifier("exportLayout")
+                        ChromeButton(title: "Delete layout", theme: theme, id: "deleteLayout") { confirmDelete = true }
+                            .accessibilityHint("Moves the file to the Deleted folder inside Dashboards, in the Files app.")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Choose colours and text size for this layout.")
-                .accessibilityIdentifier("themeButton")
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if let meta, meta.screens.count > 1 {
+                    picker(title: "Screen", items: meta.screens.map { ($0.id, $0.name) }, current: screen?.id ?? "", theme: theme) { id in
+                        screenId = id
+                        viewId = meta.screens.first { $0.id == id }?.views.first?.id ?? ""
+                    }
+                }
+                if let views = screen?.views, views.count > 1 {
+                    picker(title: "View", items: views.map { ($0.id, $0.title) }, current: currentView, theme: theme) { viewId = $0 }
+                }
                 switch resolved {
                 case let .success(root):
                     NodeView(node: root)
                 case let .failure(text):
                     Text(text).font(.title3).foregroundStyle(theme.text).padding()
+                        .accessibilityIdentifier("layoutProblem")
                 }
             }
             .padding(12)
         }
+    }
+
+    private func decorated(_ v: some View, _ theme: DashTheme) -> some View {
+        v
         .background(theme.surface.ignoresSafeArea())
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .environmentObject(ctx)
-        .onAppear {
-            ctx.theme = theme
-            resolved = resolve()
-        }
-        .onChange(of: themeId) { _, _ in
-            ctx.theme = DashTheme(info: themes.first { $0.id == themeId })
-            resolved = resolve()
-        }
+        .onAppear { load() }
+        .onChange(of: themeOverride) { _, _ in refresh() }
+        .onChange(of: screenId) { _, _ in refresh() }
+        .onChange(of: viewId) { _, _ in refresh() }
         .onChange(of: ctx.variables) { _, _ in resolved = resolve() }
         .onChange(of: ctx.pages) { _, _ in resolved = resolve() }
-        .onChange(of: model.deviceId) { _, _ in resolved = resolve() }
+        .onChange(of: model.deviceId) { _, _ in load() }
         .onChange(of: model.pages.map(\.id)) { _, _ in resolved = resolve() }
-        .navigationTitle(title)
-        .toolbarBackground(theme.surface, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(theme.isLight ? .light : .dark, for: .navigationBar)
+        .onChange(of: store.revision) { _, _ in load() }
+        .modifier(DashboardChrome(title: entry?.name ?? meta?.name ?? "Layout", theme: theme))
         .sheet(isPresented: $themePicker) {
-            ThemePicker(themes: themes, current: $themeId)
+            ThemePicker(themes: themes, current: $themeOverride, ownName: ownThemeName)
         }
-        .accessibilityIdentifier("dashboard")
+        .alert("Name the copy", isPresented: $askName) {
+            TextField("Name", text: $copyName)
+                .accessibilityIdentifier("copyName")
+            Button("Save copy") { duplicate() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The copy is saved on this device, and you can edit it.")
+        }
+        .navigationDestination(isPresented: $editing) { DashboardEditorView(key: key) }
+        .confirmationDialog("Delete this layout?", isPresented: $confirmDelete) {
+            Button("Delete layout", role: .destructive) { deleteLayout() }
+            Button("Keep it", role: .cancel) {}
+        } message: {
+            Text("The file moves to the Deleted folder inside Dashboards, so you can bring it back with the Files app.")
+        }
+    }
+
+    private var ownThemeName: String? {
+        guard let id = screen?.theme ?? meta?.theme else { return nil }
+        return themes.first { $0.id == id }?.name
+    }
+
+    private var currentView: String {
+        guard let screen else { return "" }
+        return screen.views.contains { $0.id == viewId } ? viewId : screen.views.first?.id ?? ""
+    }
+
+    /// A row of buttons, one per screen or view, the current one marked in words.
+    private func picker(title: String, items: [(String, String)], current: String, theme: DashTheme, pick: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
+            FlowLayout(spacing: 8) {
+                ForEach(items, id: \.0) { id, name in
+                    ChromeButton(title: id == current ? "\(name), showing" : name, theme: theme, id: "\(title.lowercased()) \(id)") {
+                        pick(id)
+                        model.announcer.say("Showing \(title.lowercased()) \(name).")
+                    }
+                    .accessibilityAddTraits(id == current ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func load() {
+        guard let device = model.deviceId, let json = try? store.json(key, device: device) else {
+            resolved = resolve()
+            return
+        }
+        meta = DashboardMeta.of(json)
+        if !(meta?.screens.contains { $0.id == screenId } ?? false) { screenId = meta?.screens.first?.id ?? "" }
+        refresh()
+    }
+
+    private func refresh() {
+        ctx.theme = DashTheme(info: themes.first { $0.id == themeId })
+        resolved = resolve()
+    }
+
+    private func deleteLayout() {
+        let name = entry?.name ?? "The layout"
+        do {
+            try store.delete(key)
+            model.announcer.say("Deleted \(name). It is in the Deleted folder in Files.", priority: .high)
+            onDeleted()
+        } catch {
+            model.announcer.say(AppModel.message(error), priority: .high)
+        }
+    }
+
+    private func duplicate() {
+        guard let device = model.deviceId else { return }
+        do {
+            let newKey = try store.duplicate(key, name: copyName, device: device)
+            model.announcer.say("Saved a copy called \(copyName). It is open now; choose Edit layout to change it.", priority: .high)
+            onOpen(newKey)
+        } catch {
+            model.announcer.say(AppModel.message(error), priority: .high)
+        }
     }
 
     enum Resolved: Equatable { case success(RNode), failure(String) }
@@ -269,8 +393,10 @@ struct DashboardView: View {
     private func resolve() -> Resolved {
         guard let client = model.client, let device = model.deviceId else { return .failure("Not connected.") }
         do {
-            let json = try builtinDashboard(id: dashboardId, device: device)
-            let out = try client.resolveDashboard(json: json, theme: themeId, screen: "main", view: "mix", variables: ctx.variables, pages: ctx.pages)
+            let json = try store.json(key, device: device)
+            guard let screen else { return .failure("This layout has no screens. Choose Edit layout to add one.") }
+            let out = try client.resolveDashboard(json: json, theme: themeOverride.isEmpty ? nil : themeOverride,
+                                                  screen: screen.id, view: currentView, variables: ctx.variables, pages: ctx.pages)
             return .success(try JSONDecoder().decode(RNode.self, from: Data(out.utf8)))
         } catch {
             return .failure(AppModel.message(error))
@@ -278,35 +404,82 @@ struct DashboardView: View {
     }
 }
 
+/// The navigation bar in the theme's colours.
+struct DashboardChrome: ViewModifier {
+    let title: String
+    let theme: DashTheme
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .toolbarBackground(theme.surface, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(theme.isLight ? .light : .dark, for: .navigationBar)
+    }
+}
+
+/// A bordered button in the theme's colours, for the controls above a layout.
+struct ChromeButton: View {
+    let title: String
+    let theme: DashTheme
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ChromeLabel(title: title, theme: theme) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(id)
+    }
+}
+
+struct ChromeLabel: View {
+    let title: String
+    let theme: DashTheme
+
+    var body: some View {
+        Text(title)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(theme.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 56)
+            .padding(.horizontal, 14)
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.outline, lineWidth: 2))
+    }
+}
+
 /// A list of the built-in themes. Picking one closes it; swipe down or the VoiceOver escape
-/// gesture closes it without a change.
+/// gesture closes it without a change. An empty choice means the layout's own theme.
 struct ThemePicker: View {
     let themes: [ThemeInfo]
     @Binding var current: String
+    var ownName: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(themes, id: \.id) { t in
-                    Button {
-                        current = t.id
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(t.name)
-                            Spacer(minLength: 12)
-                            if t.id == current { Text("Current").font(.body.weight(.semibold)) }
-                        }
-                        .foregroundStyle(Color(uiColor: .label))
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityAddTraits(t.id == current ? .isSelected : [])
-                    .accessibilityIdentifier("theme \(t.id)")
-                }
+                row(id: "", name: "The layout's own theme" + (ownName.map { ", \($0)" } ?? ""))
+                ForEach(themes, id: \.id) { t in row(id: t.id, name: t.name) }
             }
             .navigationTitle("Theme")
         }
+    }
+
+    private func row(id: String, name: String) -> some View {
+        Button {
+            current = id
+            dismiss()
+        } label: {
+            HStack {
+                Text(name)
+                Spacer(minLength: 12)
+                if id == current { Text("Current").font(.body.weight(.semibold)) }
+            }
+            .foregroundStyle(Color(uiColor: .label))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityAddTraits(id == current ? .isSelected : [])
+        .accessibilityIdentifier(id.isEmpty ? "theme own" : "theme \(id)")
     }
 }
 

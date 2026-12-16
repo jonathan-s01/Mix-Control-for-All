@@ -189,5 +189,6 @@ struct SectionNote: View {
     var body: some View {
         Text(text)
             .foregroundStyle(Color(uiColor: .label))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

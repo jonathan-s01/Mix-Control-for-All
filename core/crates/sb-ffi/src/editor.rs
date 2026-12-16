@@ -348,6 +348,14 @@ fn walk(n: &sb_ui::Node, depth: u32, pos: usize, of: usize, screen: &str, view: 
         Some(l) if !l.is_empty() => format!("{kind} {l}"),
         _ => format!("{kind}, no label"),
     }];
+    match &n.size {
+        Some(sb_ui::SizeSpec::Named(s)) => parts.push(format!("{s:?}").to_lowercase()),
+        Some(sb_ui::SizeSpec::Points(p)) => parts.push(format!("{p} points")),
+        None => {}
+    }
+    if n.style != sb_ui::Style::default() {
+        parts.push("own style".into());
+    }
     if n.repeat.is_some() {
         parts.push("repeats over a group".into());
     }
@@ -404,7 +412,7 @@ mod tests {
         assert_eq!(rows[1].spoken, "View Mix");
         let gain = rows.iter().find(|r| r.id == "gain").unwrap();
         assert!(
-            gain.spoken.starts_with("knob Gain, bound to 1 target, position 2 of 9"),
+            gain.spoken.starts_with("knob Gain, large, bound to 1 target, position 2 of 9"),
             "{}",
             gain.spoken
         );
@@ -468,6 +476,11 @@ mod tests {
             .unwrap();
         let n = e.node_json("gain".into()).unwrap();
         assert!(n.contains("accent") && !n.contains("#FFFFFF"), "{n}");
+        let gain = e.outline().into_iter().find(|r| r.id == "gain").unwrap();
+        assert!(gain.spoken.contains("large, own style"), "{}", gain.spoken);
+        e.apply(r#"{"op":"set_size","id":"gain","size":120}"#.into()).unwrap();
+        let gain = e.outline().into_iter().find(|r| r.id == "gain").unwrap();
+        assert!(gain.spoken.contains("120 points"), "{}", gain.spoken);
         assert!(!e.has_errors(), "{:?}", e.check());
         assert_eq!(e.name(), "Traditional faders");
     }

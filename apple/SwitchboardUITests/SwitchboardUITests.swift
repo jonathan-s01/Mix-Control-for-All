@@ -187,7 +187,7 @@ final class SwitchboardUITests: XCTestCase {
         let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
         try app.performAccessibilityAudit { issue in
             let e = issue.element
-            let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element")"
+            let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
             let outOfSight: Bool
             if let e {
                 let f = e.frame
@@ -196,7 +196,14 @@ final class SwitchboardUITests: XCTestCase {
             } else {
                 outOfSight = true
             }
-            if outOfSight, Self.loggedWhenOutOfSight.contains(issue.auditType) {
+            // When the audit grows the text, rows in the bottom fifth of the screen are pushed
+            // out of view before they are measured, so text-size issues there are not reliable.
+            let nearBottom = e.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
+            let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
+            // A text-size issue with no element is in a row scrolled out of view: it cannot be
+            // measured, so it is logged like the rows near the bottom.
+            let unmeasurable = e == nil && textSize
+            if (outOfSight && Self.loggedWhenOutOfSight.contains(issue.auditType)) || (nearBottom && textSize) || unmeasurable {
                 logged.append(line)
             } else {
                 found.append(line)
@@ -275,5 +282,228 @@ final class SwitchboardUITests: XCTestCase {
         let changed = NSPredicate { _, _ in (threshold.value as? String) != before }
         expectation(for: changed, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
+    }
+
+    // MARK: Layout editor
+
+    private func waitHittable(_ e: XCUIElement, _ what: String, timeout: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, !(e.exists && e.isHittable) { usleep(200_000) }
+        if !(e.exists && e.isHittable) {
+            let shot = XCTAttachment(screenshot: XCUIApplication().screenshot())
+            shot.name = "failure"
+            shot.lifetime = .keepAlways
+            add(shot)
+            print("TREE:\n" + XCUIApplication().debugDescription)
+        }
+        XCTAssertTrue(e.exists && e.isHittable, "\(what) did not appear.")
+    }
+
+    private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(back, "No back button.")
+        back?.tap()
+    }
+
+    /// Scrolls the editor list until the element can be tapped.
+    private func reveal(_ app: XCUIApplication, _ e: XCUIElement) {
+        var tries = 0
+        while tries < 16, !(e.exists && e.isHittable) {
+            if tries < 8 { app.swipeUp() } else { app.swipeDown() }
+            tries += 1
+        }
+    }
+
+    /// Duplicates Traditional faders under a fresh name, opens the editor, and returns the name.
+    private func newLayoutInEditor(_ app: XCUIApplication) -> String {
+        openTraditionalFaders(app)
+        let name = "Test \(Int(Date().timeIntervalSince1970) % 100000)"
+        app.buttons["duplicateLayout"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + name)
+        app.alerts.buttons["Save copy"].tap()
+        let edit = app.buttons["editLayout"]
+        waitHittable(edit, "Edit layout")
+        edit.tap()
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 10), "The editor did not open.")
+        return name
+    }
+
+    private func rowAction(_ app: XCUIApplication, row: String, action: String) {
+        let menu = app.buttons["actions \(row)"]
+        reveal(app, menu)
+        waitHittable(menu, "Actions for \(row)")
+        menu.tap()
+        let item = app.buttons[action]
+        waitHittable(item, "The \(action) action")
+        item.tap()
+    }
+
+    /// Builds a small layout through the accessibility tree only: duplicate the built-in, add a
+    /// fader with a label, bind it, resize it, change a colour, add a view, undo, redo, save,
+    /// relaunch, and find it in Layouts.
+    func testBuildLayoutInEditor() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+
+        // Add a fader to the first view.
+        rowAction(app, row: "view:main/mix", action: "Add item")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("fader")
+        let kind = app.buttons["kind fader"]
+        waitHittable(kind, "The fader kind")
+        kind.tap()
+        let label = app.textFields["new label"]
+        XCTAssertTrue(label.waitForExistence(timeout: 5))
+        label.tap()
+        label.typeText("Test fader")
+        app.buttons["new target"].tap()
+        let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pick strip'")).firstMatch
+        waitHittable(strip, "A channel to bind")
+        strip.tap()
+        let param = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'param '")).firstMatch
+        waitHittable(param, "A parameter")
+        param.tap()
+        let addButton = app.buttons["new add"]
+        waitHittable(addButton, "The Add button")
+        addButton.tap()
+
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 5))
+        let faderRow = NSPredicate(format: "identifier BEGINSWITH 'outline ' AND label CONTAINS 'Test fader'")
+        let row = app.buttons.matching(faderRow).firstMatch
+        reveal(app, row)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "The new fader row did not appear.")
+        XCTAssertTrue(row.label.contains("Test fader"), "Unexpected row: \(row.label)")
+        XCTAssertTrue(row.label.contains("bound"), "The fader is not bound: \(row.label)")
+
+        // Details: make it large and give it a red background.
+        reveal(app, row)
+        row.tap()
+        let large = app.buttons["size large"]
+        waitHittable(large, "The Large size")
+        large.tap()
+        let bg = app.buttons["colour background"]
+        reveal(app, bg)
+        bg.tap()
+        let danger = app.buttons["token danger"]
+        waitHittable(danger, "The danger colour")
+        XCTAssertTrue(danger.label.lowercased().contains("contrast"), "No contrast verdict: \(danger.label)")
+        danger.tap()
+        XCTAssertTrue(bg.waitForExistence(timeout: 5))
+        XCTAssertTrue(bg.label.contains("danger"), "The background did not change: \(bg.label)")
+        goBack(app)
+        XCTAssertTrue(app.navigationBars["Edit \(name)"].waitForExistence(timeout: 5), "Back did not return to the editor.")
+        let resized = app.buttons.matching(faderRow).firstMatch
+        reveal(app, resized)
+        XCTAssertTrue(resized.waitForExistence(timeout: 5))
+        XCTAssertTrue(resized.label.contains("large"), "The fader was not resized: \(resized.label)")
+
+        // Add a view, undo it, redo it.
+        rowAction(app, row: "screen:main", action: "Add a view")
+        let nameField = app.alerts.textFields.firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "Extra")
+        app.alerts.buttons["OK"].tap()
+        let viewRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'outline view:' AND label CONTAINS 'Extra'")).firstMatch
+        reveal(app, viewRow)
+        XCTAssertTrue(viewRow.waitForExistence(timeout: 5), "The new view did not appear.")
+        let undo = app.buttons["editor undo"]
+        app.swipeDown()
+        app.swipeDown()
+        waitHittable(undo, "Undo")
+        undo.tap()
+        XCTAssertTrue(viewRow.waitForNonExistence(timeout: 5), "Undo did not remove the view.")
+        app.buttons["editor redo"].tap()
+        reveal(app, viewRow)
+        XCTAssertTrue(viewRow.waitForExistence(timeout: 5), "Redo did not bring the view back.")
+        let save = app.buttons["editor save"]
+        reveal(app, save)
+        save.tap()
+
+        // Relaunch: the layout is in Layouts, with the fader.
+        app.terminate()
+        let again = launch(layout: "compact")
+        let demo = again.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let saved = again.buttons["\(name), yours"]
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !saved.isHittable {
+            let back = again.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(saved.isHittable, "The saved layout is not in Layouts.")
+        saved.tap()
+        XCTAssertTrue(again.buttons["editLayout"].waitForExistence(timeout: 10))
+        XCTAssertTrue(again.buttons["view extra"].waitForExistence(timeout: 5), "The new view is not offered.")
+        deleteLayout(again, name: name)
+    }
+
+    /// Deletes the open user layout, from its layout screen or a screen above it.
+    private func deleteLayout(_ app: XCUIApplication, name: String) {
+        let delete = app.buttons["deleteLayout"]
+        var tries = 0
+        while tries < 5, !(delete.exists && delete.isHittable) {
+            goBack(app)
+            usleep(500_000)
+            tries += 1
+        }
+        waitHittable(delete, "Delete layout")
+        delete.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete layout' AND NOT (identifier == 'deleteLayout')")).firstMatch
+        waitHittable(confirm, "The delete confirmation")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["\(name), yours"].waitForNonExistence(timeout: 5), "The layout is still in Layouts.")
+    }
+
+    /// Accessibility audits of the editor list, the add sheet and the details screen.
+    func testLayoutEditorAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+        // These audits are of the editor. On iPad, hide the sidebar: its lower rows are
+        // audited by the other tests, and here they only grow out of view.
+        let hide = app.buttons["Hide Sidebar"]
+        if hide.exists, hide.isHittable { hide.tap() }
+        sleep(1)
+        try audit(app)
+        rowAction(app, row: "view:main/mix", action: "Add item")
+        XCTAssertTrue(app.buttons["kind stack"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("fader")
+        waitHittable(app.buttons["kind fader"], "The fader kind")
+        app.buttons["kind fader"].tap()
+        XCTAssertTrue(app.textFields["new label"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let bar = app.navigationBars["New fader"]
+        let top = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 900)))
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "The add sheet did not close.")
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'outline ' AND NOT (identifier BEGINSWITH 'outline screen') AND NOT (identifier BEGINSWITH 'outline view')")).firstMatch
+        reveal(app, first)
+        first.tap()
+        XCTAssertTrue(app.buttons["size large"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        let bg = app.buttons["colour background"]
+        reveal(app, bg)
+        bg.tap()
+        XCTAssertTrue(app.buttons["token danger"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        deleteLayout(app, name: name)
     }
 }
