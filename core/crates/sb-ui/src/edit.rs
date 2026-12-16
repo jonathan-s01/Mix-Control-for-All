@@ -89,6 +89,14 @@ pub enum Op {
         /// Properties to set.
         patch: Style,
     },
+    /// Replaces the node's own style as a whole, for example to clear one property so it
+    /// follows the theme again.
+    ReplaceStyle {
+        /// Node ID.
+        id: String,
+        /// The new style.
+        style: Style,
+    },
     /// Clears the node's own style.
     ClearStyle {
         /// Node ID.
@@ -494,6 +502,10 @@ fn run(d: &mut Dashboard, op: Op) -> Result<String, EditError> {
         }),
         Op::SetStyle { id, patch } => with(d, &id, |n| {
             n.style = n.style.merged(&patch);
+            format!("Changed the style of {}.", name_of(n))
+        }),
+        Op::ReplaceStyle { id, style } => with(d, &id, |n| {
+            n.style = style;
             format!("Changed the style of {}.", name_of(n))
         }),
         Op::ClearStyle { id } => with(d, &id, |n| {

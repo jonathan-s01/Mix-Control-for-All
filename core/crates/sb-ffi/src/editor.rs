@@ -136,6 +136,33 @@ pub fn dashboard_new_node(kind: String, label: String) -> Result<String, Switchb
     serde_json::to_string(&n).map_err(|e| fail(e.to_string()))
 }
 
+/// A sentence about how readable a text colour is on a background, for example "Contrast 7.2
+/// to 1, easy to read". Colours are theme tokens (resolved in `theme`) or "#RRGGBB".
+#[uniffi::export]
+pub fn color_contrast(foreground: String, background: String, theme: String) -> String {
+    let set = ThemeSet::builtin();
+    match (set.color(&theme, &foreground), set.color(&theme, &background)) {
+        (Some(f), Some(b)) => sb_ui::contrast_words(f.contrast(b)),
+        (None, _) => format!("The colour {foreground} is not known, so contrast cannot be measured."),
+        (_, None) => format!("The colour {background} is not known, so contrast cannot be measured."),
+    }
+}
+
+/// A copy of a dashboard file with a new name, and an ID made from it, ready to save as the
+/// person's own. Pretty printed.
+#[uniffi::export]
+pub fn dashboard_renamed(json: String, name: String) -> Result<String, SwitchboardError> {
+    let mut d: Dashboard =
+        serde_json::from_str(&json).map_err(|e| fail(format!("The dashboard file could not be read: {e}.")))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(fail("A layout needs a name."));
+    }
+    d.name = name.to_string();
+    d.id = sb_ui::unique_id(&Dashboard::empty(), name);
+    serde_json::to_string_pretty(&d).map_err(|e| fail(e.to_string()))
+}
+
 /// An editing session over one dashboard.
 #[derive(uniffi::Object)]
 pub struct DashboardEditor {
@@ -170,6 +197,61 @@ impl DashboardEditor {
     /// Redoes the last undone change.
     pub fn redo(&self) -> Option<String> {
         self.inner.lock().expect("editor lock").redo()
+    }
+
+    /// A new view with this title and an empty column to put items in, as JSON for add_view.
+    /// Its IDs are free in this dashboard.
+    pub fn new_view(&self, title: String) -> String {
+        let g = self.inner.lock().expect("editor lock");
+        let d = g.dashboard();
+        let views: Vec<&str> = d
+            .screens
+            .iter()
+            .flat_map(|s| s.views.iter().map(|v| v.id.as_str()))
+            .collect();
+        let base = sb_ui::unique_id(d, &title);
+        let mut id = base.clone();
+        let mut k = 2;
+        while views.contains(&id.as_str()) {
+            id = format!("{base}-{k}");
+            k += 1;
+        }
+        let mut root = sb_ui::Node::new(&sb_ui::unique_id(d, &format!("{title} items")), NodeKind::Stack);
+        root.props.insert("direction".into(), serde_json::json!("column"));
+        serde_json::to_string(&sb_ui::View {
+            id,
+            title,
+            root,
+            styles: vec![],
+        })
+        .expect("view to JSON")
+    }
+
+    /// A new screen with this name and one view, as JSON for add_screen.
+    pub fn new_screen(&self, name: String) -> String {
+        let view: sb_ui::View = serde_json::from_str(&self.new_view("Main".into())).expect("view");
+        let g = self.inner.lock().expect("editor lock");
+        let d = g.dashboard();
+        let mut id = sb_ui::unique_id(&Dashboard::empty(), &name);
+        let mut k = 2;
+        while d.screens.iter().any(|s| s.id == id) {
+            id = format!("{}-{k}", sb_ui::unique_id(&Dashboard::empty(), &name));
+            k += 1;
+        }
+        serde_json::to_string(&sb_ui::Screen {
+            id,
+            name,
+            theme: None,
+            clients: vec![],
+            views: vec![view],
+            styles: vec![],
+        })
+        .expect("screen to JSON")
+    }
+
+    /// The dashboard's name.
+    pub fn name(&self) -> String {
+        self.inner.lock().expect("editor lock").dashboard().name.clone()
     }
 
     /// Whether there is something to undo.
@@ -349,6 +431,45 @@ mod tests {
         assert!(e.apply("{\"op\":\"nope\"}".into()).is_err());
         assert!(e.apply(r#"{"op":"remove","id":"missing"}"#.into()).is_err());
         assert!(!e.has_errors());
+    }
+
+    #[test]
+    fn contrast_and_copies() {
+        assert!(color_contrast("text".into(), "surface".into(), "high-contrast-dark".into()).contains("easy to read"));
+        assert!(color_contrast("#777777".into(), "#888888".into(), "system-dark".into()).contains("very hard"));
+        assert!(color_contrast("nope".into(), "surface".into(), "system-dark".into()).contains("not known"));
+        let json = crate::dashboard::builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
+        let copy = dashboard_renamed(json.clone(), "My FOH mix".into()).unwrap();
+        assert!(copy.contains("\"id\": \"my-foh-mix\""), "{copy}");
+        assert!(dashboard_renamed(json, " ".into()).is_err());
+    }
+
+    #[test]
+    fn new_screens_and_views_add_cleanly_and_style_can_be_replaced() {
+        let e = editor();
+        let v = e.new_view("Scenes".into());
+        let said = e
+            .apply(format!(r#"{{"op":"add_view","screen":"main","view":{v}}}"#))
+            .unwrap();
+        assert!(said.contains("Scenes"), "{said}");
+        let v2 = e.new_view("Scenes".into());
+        assert!(
+            e.apply(format!(r#"{{"op":"add_view","screen":"main","view":{v2}}}"#))
+                .is_ok()
+        );
+        let s = e.new_screen("Wall".into());
+        assert!(e.apply(format!(r#"{{"op":"add_screen","screen":{s}}}"#)).is_ok());
+        assert_eq!(e.outline().iter().filter(|r| r.row == "screen").count(), 2);
+        e.apply(
+            r##"{"op":"set_style","id":"gain","patch":{"background":"accent","text":{"color":"#FFFFFF"}}}"##.into(),
+        )
+        .unwrap();
+        e.apply(r#"{"op":"replace_style","id":"gain","style":{"background":"accent"}}"#.into())
+            .unwrap();
+        let n = e.node_json("gain".into()).unwrap();
+        assert!(n.contains("accent") && !n.contains("#FFFFFF"), "{n}");
+        assert!(!e.has_errors(), "{:?}", e.check());
+        assert_eq!(e.name(), "Traditional faders");
     }
 
     #[test]
