@@ -37,6 +37,7 @@ export function speakValue(def, value, short = false) {
       return speakDb(value, short);
     case "number":
       if (def.unit === "db") return speakDb(value, short);
+      if (def.unit === "hz" && Math.abs(value) >= 1000) return `${oneDecimal(value / 1000)} kilohertz`;
       return def.unit === "pan" ? speakPan(value) : `${oneDecimal(value)}${UNIT_WORDS[def.unit]}`;
     case "toggle":
       return def.toggle_labels ? def.toggle_labels[value ? "on" : "off"] : value ? "on" : "off";
@@ -159,6 +160,10 @@ export function stepValue(def, value, steps, size = "fine") {
     if (steps < 0) return null;
     const first = Math.min(Math.max(def.off_step_up ?? -60, min), max);
     return Math.min(first + step * (steps - 1), max);
+  }
+  if (def.log && def.kind === "number" && value > 0) {
+    // Log scale: a step is a fraction of an octave.
+    return Math.min(Math.max(value * 2 ** (step * steps), min), max);
   }
   const n = value + step * steps;
   if (def.has_off && n <= min) return null;

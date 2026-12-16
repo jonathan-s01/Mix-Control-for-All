@@ -96,6 +96,12 @@
     },
     {
       "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/var_set"
+    },
+    {
+      "$ref": "#/$defs/vars"
     }
   ],
   "$defs": {
@@ -899,6 +905,56 @@
         },
         "txn": {
           "type": "string"
+        }
+      }
+    },
+    "var_set": {
+      "description": "Client to server: set a shared dashboard variable. The server keeps it and sends vars to every client.",
+      "type": "object",
+      "required": [
+        "type",
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "var_set"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": [
+            "number",
+            "boolean",
+            "string"
+          ]
+        }
+      }
+    },
+    "vars": {
+      "description": "Server to client: shared dashboard variable values. All of them after subscribe, then only those that changed.",
+      "type": "object",
+      "required": [
+        "type",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "vars"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "boolean",
+              "string"
+            ]
+          }
         }
       }
     }

@@ -207,6 +207,7 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, link: impl Into<Lin
     let mut link = link.into();
     let mut surface = Surface::new(config.clone());
     let mut events = server.engine.subscribe();
+    let mut notices = server.notices();
     let Some(w) = world(&server, &config.device) else {
         tracing::warn!("Surface {}: there is no device called {}.", config.name, config.device);
         return;
@@ -251,6 +252,17 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, link: impl Into<Lin
                     return;
                 }
             }
+            n = notices.recv() => {
+                let Ok(sb_sync::Message::Vars { values }) = n else { continue };
+                let Some(name) = config.follow.as_deref() else { continue };
+                let Some(channel) = values.get(name).and_then(|v| v.as_f64()) else { continue };
+                let Some(w) = world(&server, &config.device) else { continue };
+                let effects = surface.follow_channel(channel as u32, &w);
+                drop(w);
+                if !apply(&server, &mut surface, &link, effects).await {
+                    return;
+                }
+            }
             e = events.recv() => {
                 let effects = match e {
                     Ok(EngineEvent::Value { id, .. }) if id.device == config.device => {
@@ -288,6 +300,7 @@ async fn apply(server: &Server, surface: &mut Surface, link: &Link, effects: Vec
         match e {
             Effect::Feedback(f) => open &= link.send(surface, f),
             Effect::Say { text, kind } => say(server, &config, text, kind),
+            Effect::SetVar { name, value } => server.set_var(&name, &value),
             Effect::Set { path, value } => {
                 let Ok(id) = ParamId::new(&config.device, &path) else {
                     continue;
@@ -342,7 +355,8 @@ fn locked(server: &Server, id: &ParamId) -> Option<String> {
     Some(format!("Locked. {name} cannot be changed."))
 }
 
-fn say(server: &Server, config: &SurfaceConfig, text: String, kind: SayKind) {
+/// Speaks a line through a surface's announcer.
+pub fn say(server: &Server, config: &SurfaceConfig, text: String, kind: SayKind) {
     let (category, priority, coalesce) = match kind {
         SayKind::Preview => (Category::Preview, Priority::Normal, true),
         SayKind::Layer => (Category::Layer, Priority::Normal, true),

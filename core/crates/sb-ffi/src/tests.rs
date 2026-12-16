@@ -44,7 +44,7 @@ fn rig() -> Rig {
             .await
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while engine.values("x32-main").len() < 2113 && Instant::now() < deadline {
+        while engine.values("x32-main").len() < 4489 && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let codes = Arc::new(Mutex::new(Vec::new()));
@@ -252,6 +252,7 @@ impl EventListener for Collect {
     fn on_disconnected(&self) {}
     fn on_panels_changed(&self) {}
     fn on_lock_state(&self, _locked: bool) {}
+    fn on_variables(&self, _values: std::collections::HashMap<String, String>) {}
     fn on_learned(&self, _device: String, _path: String, _name: String) {}
 }
 
@@ -264,10 +265,11 @@ fn listener_gets_changes_from_elsewhere() {
     b.set_listener(Box::new(Collect(seen.clone())));
     block(a.set_text("x32-main".into(), "ch/04/fader".into(), "-20".into())).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while seen.lock().unwrap().is_empty() && Instant::now() < deadline {
+    let want = "Bass fader: minus 20 dB true".to_string();
+    while !seen.lock().unwrap().contains(&want) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(seen.lock().unwrap()[0], "Bass fader: minus 20 dB true");
+    assert!(seen.lock().unwrap().contains(&want));
 }
 
 #[test]
@@ -287,10 +289,16 @@ fn meters_are_spoken_on_demand() {
         "first request waits for a second of levels"
     );
     let t = Instant::now();
-    assert_eq!(
-        block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
-        "Vocal 1, peak minus 18"
-    );
+    // The console is still sending thousands of channel strip values in the background, which
+    // can delay the first meter frames on a slow machine, so allow a few tries.
+    let mut said = String::new();
+    for _ in 0..4 {
+        said = block(c.speak_meter("x32-main".into(), ch1.clone())).unwrap();
+        if said == "Vocal 1, peak minus 18" {
+            break;
+        }
+    }
+    assert_eq!(said, "Vocal 1, peak minus 18");
     assert!(t.elapsed() < Duration::from_millis(200), "repeat requests are instant");
     let dca = pages.iter().find(|p| p.id == "dca").unwrap().strips[0].clone();
     assert_eq!(
@@ -331,6 +339,25 @@ fn direct_mode_with_the_demo_console() {
     assert_eq!(
         block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
         "Vocal 1, peak minus 18"
+    );
+
+    // Dashboards resolve against the live model: names from the console, the selected channel.
+    let json = builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
+    let vars = HashMap::from([("sel.channel".to_string(), "1".to_string())]);
+    let out = c
+        .resolve_dashboard(json, None, "main".into(), "mix".into(), vars, HashMap::new())
+        .unwrap();
+    assert!(out.contains("\"Channel 1, Vocal 1\""), "{out}");
+    assert!(out.contains("x32-main:ch/01/gain"));
+    let s = c.strip_for_group("x32-main".into(), "ch/01".into()).unwrap();
+    assert_eq!(s.fader.as_deref(), Some("ch/01/fader"));
+    assert_eq!(
+        c.set_position("x32-main".into(), "ch/01/fader".into(), 0.75).unwrap(),
+        "0 dB"
+    );
+    assert_eq!(
+        c.value_text("x32-main".into(), "ch/01/fader".into()).as_deref(),
+        Some("0 dB")
     );
 }
 
@@ -418,4 +445,189 @@ fn custom_panels_from_a_template_with_limits_and_test_mode() {
     assert_eq!(strip.kind, "strip");
     assert_eq!(strip.strip.as_ref().unwrap().name, "Vocal 1");
     assert_eq!(c.control_value(strip), "0 dB");
+}
+
+struct Bytes(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl SurfaceSink for Bytes {
+    fn send(&self, bytes: Vec<u8>) {
+        self.0.lock().unwrap().push(bytes);
+    }
+}
+
+#[test]
+fn a_midi_surface_in_direct_mode_lights_up_speaks_and_says_goodbye() {
+    let c = block(connect_direct(DirectOptions {
+        console_address: String::new(),
+        demo: true,
+        device_name: "Test iPad".into(),
+        screen_reader_active: true,
+    }))
+    .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    c.set_listener(Box::new(Collect(seen.clone())));
+    wait_until(|| !c.pages("x32-main".into()).is_empty());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let cfg = surface_config_json("nano".into(), "Platform Nano".into());
+    let h = c.attach_surface(cfg, Box::new(Bytes(sent.clone()))).unwrap();
+    // Connecting sends the faders, lights and names to the surface, and announces it.
+    wait_until(|| !sent.lock().unwrap().is_empty());
+    wait_until(|| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.starts_with("Platform Nano ready."))
+    });
+    // A press of an unassigned or any control is answered by speech or feedback, never silence;
+    // here just prove bytes in reach the logic: Mackie fader 1 touch (note 104 on).
+    h.feed(vec![0x90, 104, 127]);
+    wait_until(|| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.starts_with("Fader") || t.contains("Vocal 1"))
+    });
+    h.close();
+    wait_until(|| seen.lock().unwrap().iter().any(|t| t == "Platform Nano disconnected."));
+}
+
+#[test]
+fn a_surface_needs_direct_mode() {
+    let r = rig();
+    let b = paired(&r);
+    let err = b
+        .attach_surface(
+            surface_config_json("n".into(), "N".into()),
+            Box::new(Bytes(Arc::default())),
+        )
+        .err();
+    assert!(err.is_some());
+}
+
+#[test]
+fn channel_strip_sections_read_in_order() {
+    let rig = rig();
+    let c = paired(&rig);
+    let s = c.channel_strip("x32-main".into(), "ch/01".into());
+    let titles: Vec<_> = s.iter().map(|x| x.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Preamp",
+            "High-pass",
+            "Gate",
+            "Compressor",
+            "EQ",
+            "EQ band 1",
+            "EQ band 2",
+            "EQ band 3",
+            "EQ band 4"
+        ]
+    );
+    let comp = s.iter().find(|x| x.title == "Compressor").unwrap();
+    assert_eq!(comp.controls[0].label, "On");
+    assert!(
+        comp.controls
+            .iter()
+            .any(|c| c.label == "Threshold" && c.path == "ch/01/dyn/thr")
+    );
+    assert!(s[0].controls.iter().any(|c| c.label == "Preamp gain"));
+    assert!(c.channel_strip("x32-main".into(), "dca/1".into()).is_empty());
+    assert_eq!(c.channel_strip("x32-main".into(), "bus/01".into()).len(), 8);
+}
+
+#[test]
+fn eq_view_describes_every_band() {
+    let rig = rig();
+    let c = paired(&rig);
+    let v = c.eq_view("x32-main".into(), "ch/01".into()).unwrap();
+    assert_eq!(v.bands.len(), 4);
+    assert_eq!(v.curve.len(), 96);
+    assert!(
+        v.summary.starts_with("Vocal 1 EQ off, 4 bands. Band 1, parametric,"),
+        "{}",
+        v.summary
+    );
+    assert!(c.eq_view("x32-main".into(), "dca/1".into()).is_none());
+    assert_eq!(c.eq_view("x32-main".into(), "bus/01".into()).unwrap().bands.len(), 6);
+}
+
+#[test]
+fn dynamics_view_draws_compressor_and_gate() {
+    let rig = rig();
+    let c = paired(&rig);
+    let comp = c
+        .dynamics_view("x32-main".into(), "ch/01".into(), "dyn".into())
+        .unwrap();
+    assert_eq!(comp.kind, "compressor");
+    assert_eq!(comp.curve_in.len(), 61);
+    assert_eq!(comp.curve_out.len(), 61);
+    assert_eq!(comp.curve_in[0], -60.0);
+    assert!(comp.summary.starts_with("Compressor "), "{}", comp.summary);
+    assert!(
+        comp.summary.contains("threshold") && comp.summary.contains("ratio"),
+        "{}",
+        comp.summary
+    );
+    assert!(comp.controls.iter().any(|k| k.path == "ch/01/dyn/thr"));
+    let gate = c
+        .dynamics_view("x32-main".into(), "ch/01".into(), "gate".into())
+        .unwrap();
+    assert_eq!(gate.kind, "gate");
+    assert!(gate.summary.contains("range"), "{}", gate.summary);
+    assert!(
+        c.dynamics_view("x32-main".into(), "dca/1".into(), "dyn".into())
+            .is_none()
+    );
+    assert!(
+        c.dynamics_view("x32-main".into(), "ch/01".into(), "eq".into())
+            .is_none()
+    );
+}
+
+#[test]
+fn test_rule_says_what_it_would_do() {
+    let rig = rig();
+    let c = paired(&rig);
+    let json = crate::dashboard::builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
+    let mut d: serde_json::Value = serde_json::from_str(&json).unwrap();
+    fn add(n: &mut serde_json::Value) {
+        if n["id"] == "gain" {
+            n["rules"] = serde_json::json!([{"when": "{sel.channel} == 3", "then": [{"announce": "Three"}]}]);
+        }
+        if let Some(cs) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
+            cs.iter_mut().for_each(add);
+        }
+    }
+    for s in d["screens"].as_array_mut().unwrap() {
+        for v in s["views"].as_array_mut().unwrap() {
+            add(&mut v["root"]);
+        }
+    }
+    let json = d.to_string();
+    let vars = |n: &str| std::collections::HashMap::from([("sel.channel".to_string(), n.to_string())]);
+    let yes = c.test_rule(json.clone(), "gain".into(), 1, vars("3")).unwrap();
+    assert_eq!(
+        yes,
+        "The condition is true now. The rule says: when sel.channel equals 3: announce Three. Testing changed nothing."
+    );
+    let no = c.test_rule(json.clone(), "gain".into(), 1, vars("1")).unwrap();
+    assert!(no.starts_with("The condition is false now."), "{no}");
+    assert!(c.test_rule(json, "gain".into(), 2, vars("1")).is_err());
+}
+
+#[test]
+fn control_info_gives_choices_and_positions() {
+    let rig = rig();
+    let c = paired(&rig);
+    let ty = c.control_info("x32-main".into(), "ch/01/eq/1/type".into()).unwrap();
+    assert_eq!(ty.kind, "enum");
+    assert!(ty.choices.len() > 2, "{:?}", ty.choices);
+    let current = ty.current.clone().unwrap();
+    assert!(ty.choices.iter().any(|o| o.key == current));
+    let pan = c.control_info("x32-main".into(), "ch/01/pan".into()).unwrap();
+    let p = pan.position.unwrap();
+    assert!((0.0..=1.0).contains(&p), "{p}");
+    assert!(pan.choices.is_empty());
+    assert!(c.control_info("x32-main".into(), "nothing/here".into()).is_none());
 }

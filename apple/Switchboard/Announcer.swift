@@ -7,11 +7,15 @@ import UIKit
 /// Speaks announcements through VoiceOver, or with built-in speech when VoiceOver is off
 /// (spec 13.3).
 @MainActor
+@Observable
 final class Announcer {
-    private let synth = AVSpeechSynthesizer()
+    @ObservationIgnored private let synth = AVSpeechSynthesizer()
+    /// The last thing said, for UI tests, which cannot hear announcements.
+    private(set) var last = ""
 
     func say(_ text: String, priority: AnnouncementPriority = .normal, interrupt: Bool = false) {
         guard !text.isEmpty else { return }
+        last = text
         let mode = Settings.speech
         let voiceOver = UIAccessibility.isVoiceOverRunning
         switch (mode, voiceOver) {

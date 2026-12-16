@@ -33,9 +33,14 @@ final class AppModel {
     var controlPages: [ControlPage] = []
     /// Bumped whenever values change, so strips re-read their state.
     var revision = 0
+    /// How the app last connected, for kiosk mode to connect the same way.
+    var lastConnection: ConnectionRecipe?
     var confirmation: Confirmation?
     /// The performance lock is on.
     var locked = false
+    /// Shared dashboard variables from the server (the "shared" scope), as text. Merge them
+    /// over the screen's own variables when resolving a dashboard.
+    var sharedVariables: [String: String] = [:]
     /// Bumped when custom panels change.
     var panelsRevision = 0
     /// The last parameter caught by learn mode.
@@ -43,6 +48,9 @@ final class AppModel {
     var layout: StripLayout = Settings.layout ?? (UIAccessibility.isVoiceOverRunning ? .compact : .expanded)
 
     let announcer = Announcer()
+    /// MIDI control surfaces, used in direct mode only.
+    private let surfaces = SurfaceManager()
+    private var direct = false
     private var listener: Listener?
     private var revisionPending = false
 
@@ -55,6 +63,7 @@ final class AppModel {
             return
         }
         Settings.lastAddress = address
+        lastConnection = ConnectionRecipe(kind: .server, address: address)
         error = nil
         phase = .connecting
         status = "Connecting to \(address)."
@@ -91,6 +100,7 @@ final class AppModel {
             return
         }
         if !demo { Settings.lastConsoleAddress = address }
+        lastConnection = ConnectionRecipe(kind: demo ? .demo : .console, address: address)
         error = nil
         phase = .connecting
         status = demo ? "Starting the demo console." : "Connecting to the console at \(address)."
@@ -102,7 +112,9 @@ final class AppModel {
             screenReaderActive: UIAccessibility.isVoiceOverRunning
         )
         do {
-            attach(try await Switchboard.connectDirect(options: options))
+            let client = try await Switchboard.connectDirect(options: options)
+            direct = true
+            attach(client)
         } catch {
             fail(error)
         }
@@ -133,6 +145,8 @@ final class AppModel {
     }
 
     func disconnect() {
+        surfaces.stop()
+        direct = false
         client = nil
         listener = nil
         pages = []
@@ -157,6 +171,7 @@ final class AppModel {
         }
         reloadPages()
         phase = .connected
+        if direct { surfaces.start(client: client) }
         if let d = devices.first(where: { $0.id == deviceId }) {
             status = "Connected. \(d.name), \(d.status)."
         } else {
@@ -222,6 +237,23 @@ final class AppModel {
         _ = revision
         guard let client, let deviceId else { return [] }
         return client.scenes(device: deviceId)
+    }
+
+    func channelStrip(of strip: String) -> [StripSection] {
+        _ = revision
+        guard let client, let deviceId else { return [] }
+        return client.channelStrip(device: deviceId, strip: strip)
+    }
+
+    func eqView(of strip: String) -> EqView? {
+        _ = revision
+        guard let client, let deviceId else { return nil }
+        return client.eqView(device: deviceId, strip: strip)
+    }
+
+    func hasChannelStrip(_ strip: String) -> Bool {
+        guard let client, let deviceId else { return false }
+        return !client.channelStrip(device: deviceId, strip: strip).isEmpty
     }
 
     func sends(of channel: String) -> Page? {
@@ -352,6 +384,17 @@ final class AppModel {
         self.locked = locked
     }
 
+    func onVariables(_ values: [String: String]) {
+        // Whole numbers come back from the server as "3.0"; keep them as "3", as controls
+        // write them, so a selected channel still matches its strip.
+        let tidy = values.mapValues { v in
+            if let d = Double(v), d == d.rounded(), abs(d) < 1e15, v.contains(".") { return String(Int(d)) }
+            return v
+        }
+        sharedVariables.merge(tidy) { _, new in new }
+        panelsRevision += 1
+    }
+
     func onPanelsChanged() {
         panelsRevision += 1
     }
@@ -419,6 +462,8 @@ final class AppModel {
 
     func onDisconnected() {
         guard client != nil else { return }
+        surfaces.stop()
+        direct = false
         client = nil
         listener = nil
         pages = []
@@ -467,6 +512,10 @@ final class Listener: EventListener, @unchecked Sendable {
 
     func onLockState(locked: Bool) {
         Task { @MainActor [weak model] in model?.onLockState(locked) }
+    }
+
+    func onVariables(values: [String: String]) {
+        Task { @MainActor [weak model] in model?.onVariables(values) }
     }
 
     func onLearned(device: String, path: String, name: String) {

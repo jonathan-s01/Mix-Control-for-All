@@ -6,6 +6,7 @@
 //! typed value entry, stepping, auto-panels and the sync protocol, comes from here so all
 //! platforms behave the same.
 
+pub mod editor;
 pub mod panel;
 
 use std::collections::HashMap;
@@ -17,7 +18,10 @@ use sb_sync::client::{ClientEvent, ClientOptions, Handshake, Pairing, Ready, Rep
 use sb_sync::{Caps, ChangeSource, HealthState, Role, value_from_json, value_to_json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub use panel::{ControlPage, ControlSection, ControlStyle, DeviceControl, Page, Strip, StripState, SwitchKind};
+pub use panel::{
+    ControlPage, ControlSection, ControlStyle, DeviceControl, DynamicsView, EqBandView, EqView, Page, Strip,
+    StripControl, StripControlKind, StripSection, StripState, SwitchKind,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -93,6 +97,9 @@ pub trait EventListener: Send + Sync {
     fn on_panels_changed(&self);
     /// The performance lock turned on or off.
     fn on_lock_state(&self, locked: bool);
+    /// Shared dashboard variables arrived: all of them after connecting, then only the changed
+    /// ones. Values are text such as "3", "true" or "show".
+    fn on_variables(&self, values: std::collections::HashMap<String, String>);
     /// Learn mode caught a parameter.
     fn on_learned(&self, device: String, path: String, name: String);
 }
@@ -699,6 +706,33 @@ impl SwitchboardClient {
         panel::channel_sends(&*self.inner.tree(&device)?, &channel)
     }
 
+    /// Preamp, high-pass, gate, compressor and EQ controls of one strip, in sections.
+    pub fn channel_strip(&self, device: String, strip: String) -> Vec<StripSection> {
+        self.inner
+            .tree(&device)
+            .map(|t| panel::channel_strip(&t, &strip))
+            .unwrap_or_default()
+    }
+
+    /// The whole EQ of one strip, the same for every mixer. None if the strip has no EQ.
+    pub fn eq_view(&self, device: String, strip: String) -> Option<EqView> {
+        let tree = self.inner.tree(&device)?;
+        panel::eq_view(&tree, &strip, &|p: &str| self.value_of(&device, p), self.fmt())
+    }
+
+    /// The compressor (`section` "dyn") or gate ("gate") of one strip, with its transfer curve.
+    /// None if the strip has none.
+    pub fn dynamics_view(&self, device: String, strip: String, section: String) -> Option<DynamicsView> {
+        let tree = self.inner.tree(&device)?;
+        panel::dynamics_view(
+            &tree,
+            &strip,
+            &section,
+            &|p: &str| self.value_of(&device, p),
+            self.fmt(),
+        )
+    }
+
     /// Starts delivering events to the app. Call once.
     pub fn set_listener(&self, listener: Box<dyn EventListener>) {
         let listener: Arc<dyn EventListener> = Arc::from(listener);
@@ -739,6 +773,18 @@ impl SwitchboardClient {
                         let _ = inner.send(sb_sync::Message::ConfigGet);
                     }
                     ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
+                    ClientEvent::Vars(values) => listener.on_variables(
+                        values
+                            .into_iter()
+                            .map(|(k, v)| {
+                                let t = match v {
+                                    serde_json::Value::String(s) => s,
+                                    other => other.to_string(),
+                                };
+                                (k, t)
+                            })
+                            .collect(),
+                    ),
                     ClientEvent::Learned { param, name } => {
                         if let Some((d, p)) = param.split_once(':') {
                             listener.on_learned(d.into(), p.into(), name);
@@ -764,9 +810,15 @@ impl Drop for SwitchboardClient {
 }
 
 mod custom;
+mod dashboard;
 mod direct;
+mod surface;
+mod ump;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
+pub use dashboard::{ThemeInfo, builtin_dashboard, check_dashboard, dashboard_themes, fader_position};
 pub use direct::{DirectOptions, connect_direct};
+pub use surface::{SurfaceHandle, SurfaceSink, surface_config_json};
+pub use ump::{midi_to_ump, ump_to_midi};
 
 #[cfg(test)]
 mod tests;

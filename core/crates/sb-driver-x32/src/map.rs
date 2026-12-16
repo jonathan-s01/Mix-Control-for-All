@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use rosc::OscType;
 use sb_model::{
-    Danger, EnumOption, Group, GroupKind, ParamDef, ParamKind, ParamTree, Range, Role, Steps, ToggleLabels, Unit, Value,
+    Danger, DynCaps, EnumOption, EqCaps, EqKind, GateCaps, Group, GroupKind, NumSpec, ParamDef, ParamKind, ParamTree,
+    PreampCaps, Range, Role, Steps, StripCaps, ToggleLabels, Unit, Value,
 };
 
 use crate::fader_law::{MAX_DB, MIN_DB, db_to_wire, float_to_db};
@@ -60,7 +61,7 @@ pub fn decode_meter_blob(blob: &[u8]) -> Vec<Option<f64>> {
 }
 
 /// How a model value maps to OSC arguments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Conv {
     /// Fader float, model in dB.
     Fader,
@@ -74,12 +75,134 @@ pub enum Conv {
     Text,
     /// Colour int 0..15, model enum key.
     Color,
+    /// Float 0..1 on a linear or log scale to a number in display units (channel strip).
+    Num(Scale),
+    /// Int index into a fixed list of options (compressor ratio, EQ band type).
+    Choice(&'static [(&'static str, &'static str)]),
     /// Scene recall: sends `/-action/goscene` with this index. Not readable.
     SceneRecall(u16),
 }
 
+/// How a wire float 0..1 maps to a display number. For `Log`, `a` is the value at 0 and `b`
+/// the value at 1; either may be the larger (Q runs from 10 down to 0.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    /// True for a logarithmic scale.
+    pub log: bool,
+    /// Value at wire 0.
+    pub a: f64,
+    /// Value at wire 1.
+    pub b: f64,
+    /// Display unit.
+    pub unit: Unit,
+    /// Fine step (octave fraction for log scales).
+    pub fine: f64,
+    /// Coarse step (octave fraction for log scales).
+    pub coarse: f64,
+}
+
+impl Scale {
+    const fn lin(a: f64, b: f64, unit: Unit, fine: f64, coarse: f64) -> Self {
+        Self {
+            log: false,
+            a,
+            b,
+            unit,
+            fine,
+            coarse,
+        }
+    }
+    const fn log(a: f64, b: f64, unit: Unit) -> Self {
+        Self {
+            log: true,
+            a,
+            b,
+            unit,
+            fine: 1.0 / 12.0,
+            coarse: 1.0 / 3.0,
+        }
+    }
+
+    /// Display value for a wire float. Linear values are rounded to a tenth, log values to
+    /// three significant figures, so a set and the console's echo agree exactly.
+    pub fn value(&self, x: f64) -> f64 {
+        let x = x.clamp(0.0, 1.0);
+        if self.log {
+            let v = self.a * (self.b / self.a).powf(x);
+            let mag = 10f64.powi(2 - v.abs().log10().floor() as i32);
+            (v * mag).round() / mag
+        } else {
+            ((self.a + (self.b - self.a) * x) * 10.0).round() / 10.0
+        }
+    }
+
+    /// Wire float for a display value, clamped to the range.
+    pub fn wire(&self, v: f64) -> f32 {
+        let x = if self.log {
+            (v.max(f64::MIN_POSITIVE) / self.a).ln() / (self.b / self.a).ln()
+        } else {
+            (v - self.a) / (self.b - self.a)
+        };
+        x.clamp(0.0, 1.0) as f32
+    }
+
+    /// The device-neutral description of this scale.
+    fn spec(&self) -> NumSpec {
+        NumSpec {
+            min: self.a.min(self.b),
+            max: self.a.max(self.b),
+            log: self.log,
+            unit: self.unit,
+            fine: self.fine,
+            coarse: self.coarse,
+        }
+    }
+}
+
+const DB_TRIM: Scale = Scale::lin(-18.0, 18.0, Unit::Db, 0.5, 3.0);
+const DB_GAIN: Scale = Scale::lin(-12.0, 60.0, Unit::Db, 0.5, 3.0);
+const HPF: Scale = Scale::log(20.0, 400.0, Unit::Hz);
+const GATE_THR: Scale = Scale::lin(-80.0, 0.0, Unit::Db, 0.5, 3.0);
+const GATE_RANGE: Scale = Scale::lin(3.0, 60.0, Unit::Db, 1.0, 6.0);
+const ATTACK: Scale = Scale::lin(0.0, 120.0, Unit::Ms, 1.0, 10.0);
+const HOLD: Scale = Scale::log(0.02, 2000.0, Unit::Ms);
+const GATE_RELEASE: Scale = Scale::log(5.0, 4000.0, Unit::Ms);
+const DYN_THR: Scale = Scale::lin(-60.0, 0.0, Unit::Db, 0.5, 3.0);
+const KNEE: Scale = Scale::lin(0.0, 5.0, Unit::None, 0.5, 1.0);
+const MGAIN: Scale = Scale::lin(0.0, 24.0, Unit::Db, 0.5, 3.0);
+const MIX: Scale = Scale::lin(0.0, 100.0, Unit::Percent, 1.0, 10.0);
+const EQ_F: Scale = Scale::log(20.0, 20000.0, Unit::Hz);
+const EQ_G: Scale = Scale::lin(-15.0, 15.0, Unit::Db, 0.5, 3.0);
+const EQ_Q: Scale = Scale::log(10.0, 0.3, Unit::None);
+
+/// Compressor ratios (console index to value). VERIFY.
+pub const RATIOS: &[(&str, &str)] = &[
+    ("1.1", "1.1 to 1"),
+    ("1.3", "1.3 to 1"),
+    ("1.5", "1.5 to 1"),
+    ("2", "2 to 1"),
+    ("2.5", "2.5 to 1"),
+    ("3", "3 to 1"),
+    ("4", "4 to 1"),
+    ("5", "5 to 1"),
+    ("7", "7 to 1"),
+    ("10", "10 to 1"),
+    ("20", "20 to 1"),
+    ("100", "100 to 1, limiting"),
+];
+
+/// EQ band types (console index to type). VERIFY.
+pub const EQ_TYPES: &[(&str, &str)] = &[
+    ("lcut", "low cut"),
+    ("lshv", "low shelf"),
+    ("peq", "parametric"),
+    ("veq", "vowel"),
+    ("hshv", "high shelf"),
+    ("hcut", "high cut"),
+];
+
 /// One mapped parameter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Binding {
     /// Model path.
     pub path: String,
@@ -117,6 +240,8 @@ pub struct AddressMap {
     order: Vec<String>,
     /// Strip group path to its default spoken name, for example `ch/01` to "Channel 1".
     default_names: BTreeMap<String, String>,
+    /// Channel strip capabilities by strip group path.
+    strip_caps: BTreeMap<String, StripCaps>,
 }
 
 /// A strip type: model prefix, OSC prefix, count, default name, group kind, solo index base.
@@ -129,7 +254,22 @@ struct StripType {
     solo_base: usize,
     pan: bool,
     sends: bool,
+    dsp: Dsp,
     category: &'static str,
+}
+
+/// Which channel strip sections a strip type has. VERIFY each against a real console: only
+/// input channels are documented in detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dsp {
+    /// Preamp, high-pass, gate, compressor and four EQ bands.
+    Input,
+    /// Trim, polarity and four EQ bands.
+    Aux,
+    /// Four EQ bands.
+    Eq4,
+    /// Compressor and six EQ bands.
+    Out,
 }
 
 const STRIPS: &[StripType] = &[
@@ -141,6 +281,7 @@ const STRIPS: &[StripType] = &[
         solo_base: 1,
         pan: true,
         sends: true,
+        dsp: Dsp::Input,
         category: "Input channels",
     },
     StripType {
@@ -151,6 +292,7 @@ const STRIPS: &[StripType] = &[
         solo_base: 33,
         pan: true,
         sends: true,
+        dsp: Dsp::Aux,
         category: "Aux ins",
     },
     StripType {
@@ -161,6 +303,7 @@ const STRIPS: &[StripType] = &[
         solo_base: 41,
         pan: true,
         sends: true,
+        dsp: Dsp::Eq4,
         category: "FX returns",
     },
     StripType {
@@ -171,6 +314,7 @@ const STRIPS: &[StripType] = &[
         solo_base: 49,
         pan: true,
         sends: false,
+        dsp: Dsp::Out,
         category: "Mix buses",
     },
     // VERIFY: matrix pan address.
@@ -182,9 +326,62 @@ const STRIPS: &[StripType] = &[
         solo_base: 65,
         pan: true,
         sends: false,
+        dsp: Dsp::Out,
         category: "Matrices",
     },
 ];
+
+/// What each X32 strip type has, in the device-neutral form the apps use. The mapping to
+/// OSC addresses is in `AddressMap::dsp`; a test keeps the two in step.
+fn x32_caps(dsp: Dsp, head_amp: bool) -> StripCaps {
+    let mut c = StripCaps::default();
+    if matches!(dsp, Dsp::Input | Dsp::Aux) {
+        c.preamp = Some(PreampCaps {
+            gain: head_amp.then(|| DB_GAIN.spec()),
+            phantom: head_amp,
+            trim: Some(DB_TRIM.spec()),
+            invert: true,
+        });
+    }
+    if dsp == Dsp::Input {
+        c.hpf = Some(HPF.spec());
+        c.gate = Some(GateCaps {
+            thr: Some(GATE_THR.spec()),
+            range: Some(GATE_RANGE.spec()),
+            attack: Some(ATTACK.spec()),
+            hold: Some(HOLD.spec()),
+            release: Some(GATE_RELEASE.spec()),
+        });
+    }
+    if matches!(dsp, Dsp::Input | Dsp::Out) {
+        c.dynamics = Some(DynCaps {
+            thr: Some(DYN_THR.spec()),
+            ratio: Some(RATIOS.iter().map(|(k, l)| ((*k).into(), (*l).into())).collect()),
+            knee: Some(KNEE.spec()),
+            makeup: Some(MGAIN.spec()),
+            attack: Some(ATTACK.spec()),
+            hold: Some(HOLD.spec()),
+            release: Some(GATE_RELEASE.spec()),
+            mix: Some(MIX.spec()),
+            auto: true,
+        });
+    }
+    c.eq = Some(EqCaps {
+        bands: if dsp == Dsp::Out { 6 } else { 4 },
+        types: vec![
+            EqKind::LowCut,
+            EqKind::LowShelf,
+            EqKind::Peak,
+            EqKind::Vowel,
+            EqKind::HighShelf,
+            EqKind::HighCut,
+        ],
+        freq: EQ_F.spec(),
+        gain: EQ_G.spec(),
+        q: Some(EQ_Q.spec()),
+    });
+    c
+}
 
 impl AddressMap {
     /// Builds the v1 map.
@@ -194,6 +391,7 @@ impl AddressMap {
             by_osc: HashMap::new(),
             order: Vec::new(),
             default_names: BTreeMap::new(),
+            strip_caps: BTreeMap::new(),
         };
         for st in STRIPS {
             for i in 1..=st.count {
@@ -201,6 +399,14 @@ impl AddressMap {
                 let o = format!("{}/{i:02}", st.osc);
                 m.default_names.insert(g.clone(), format!("{} {i}", st.label));
                 m.strip(&g, &o, st.pan, st.solo_base + i - 1);
+                if st.model == "ch" {
+                    // Analogue head amp. Assumes the default patch, where input channel N
+                    // reads local XLR input N. VERIFY: with other routing the head amp index differs.
+                    let h = format!("/headamp/{:03}", i - 1);
+                    m.add(format!("{g}/gain"), format!("{h}/gain"), Conv::Num(DB_GAIN));
+                    m.add(format!("{g}/phantom"), format!("{h}/phantom"), Conv::Bool);
+                }
+                m.dsp(&g, &o, st.dsp);
                 if st.sends {
                     for b in 1..=BUS_COUNT {
                         m.add(
@@ -216,8 +422,10 @@ impl AddressMap {
         // VERIFY: main mono pan does not exist; solo indexes 71 and 72.
         m.default_names.insert("main/st".into(), "Main stereo".into());
         m.strip("main/st", "/main/st", true, 71);
+        m.dsp("main/st", "/main/st", Dsp::Out);
         m.default_names.insert("main/m".into(), "Main mono".into());
         m.strip("main/m", "/main/m", false, 72);
+        m.dsp("main/m", "/main/m", Dsp::Out);
         for n in 1..=8 {
             let g = format!("dca/{n}");
             let o = format!("/dca/{n}");
@@ -256,6 +464,52 @@ impl AddressMap {
         self.add(format!("{g}/name"), format!("{o}/config/name"), Conv::Text);
         self.add(format!("{g}/color"), format!("{o}/config/color"), Conv::Color);
         self.add(format!("{g}/solo"), format!("/-stat/solosw/{solo:02}"), Conv::Bool);
+    }
+
+    /// Channel strip sections: preamp, high-pass, gate, compressor, EQ.
+    fn dsp(&mut self, g: &str, o: &str, dsp: Dsp) {
+        self.strip_caps
+            .insert(g.to_string(), x32_caps(dsp, g.starts_with("ch/")));
+        let n = |m: &mut Self, p: &str, osc: &str, conv: Conv| m.add(format!("{g}/{p}"), format!("{o}/{osc}"), conv);
+        if matches!(dsp, Dsp::Input | Dsp::Aux) {
+            n(self, "trim", "preamp/trim", Conv::Num(DB_TRIM));
+            n(self, "invert", "preamp/invert", Conv::Bool);
+        }
+        if dsp == Dsp::Input {
+            n(self, "hpf/on", "preamp/hpon", Conv::Bool);
+            n(self, "hpf/freq", "preamp/hpf", Conv::Num(HPF));
+            n(self, "gate/on", "gate/on", Conv::Bool);
+            n(self, "gate/thr", "gate/thr", Conv::Num(GATE_THR));
+            n(self, "gate/range", "gate/range", Conv::Num(GATE_RANGE));
+            n(self, "gate/attack", "gate/attack", Conv::Num(ATTACK));
+            n(self, "gate/hold", "gate/hold", Conv::Num(HOLD));
+            n(self, "gate/release", "gate/release", Conv::Num(GATE_RELEASE));
+        }
+        if matches!(dsp, Dsp::Input | Dsp::Out) {
+            n(self, "dyn/on", "dyn/on", Conv::Bool);
+            n(self, "dyn/thr", "dyn/thr", Conv::Num(DYN_THR));
+            n(self, "dyn/ratio", "dyn/ratio", Conv::Choice(RATIOS));
+            n(self, "dyn/knee", "dyn/knee", Conv::Num(KNEE));
+            n(self, "dyn/mgain", "dyn/mgain", Conv::Num(MGAIN));
+            n(self, "dyn/attack", "dyn/attack", Conv::Num(ATTACK));
+            n(self, "dyn/hold", "dyn/hold", Conv::Num(HOLD));
+            n(self, "dyn/release", "dyn/release", Conv::Num(GATE_RELEASE));
+            n(self, "dyn/mix", "dyn/mix", Conv::Num(MIX));
+            n(self, "dyn/auto", "dyn/auto", Conv::Bool);
+        }
+        let bands = if dsp == Dsp::Out { 6 } else { 4 };
+        n(self, "eq/on", "eq/on", Conv::Bool);
+        for b in 1..=bands {
+            n(
+                self,
+                &format!("eq/{b}/type"),
+                &format!("eq/{b}/type"),
+                Conv::Choice(EQ_TYPES),
+            );
+            n(self, &format!("eq/{b}/f"), &format!("eq/{b}/f"), Conv::Num(EQ_F));
+            n(self, &format!("eq/{b}/g"), &format!("eq/{b}/g"), Conv::Num(EQ_G));
+            n(self, &format!("eq/{b}/q"), &format!("eq/{b}/q"), Conv::Num(EQ_Q));
+        }
     }
 
     fn add(&mut self, path: String, osc: String, conv: Conv) {
@@ -365,6 +619,7 @@ impl AddressMap {
                         def.readonly = true;
                     }
                 }
+                _ if is_dsp_path(&b.path) => continue,
                 _ => {
                     let parent = group.split('/').next().unwrap();
                     let kind = strip_kind(parent);
@@ -435,8 +690,18 @@ impl AddressMap {
             }
             t.add_param(def);
         }
+        for (strip, caps) in &self.strip_caps {
+            caps.add_to_tree(&mut t, strip, &strip_name(strip));
+        }
         t
     }
+}
+
+/// True for channel strip parameters (preamp, gate, compressor, EQ, head amp), which sit
+/// below the strip group instead of directly in it.
+fn is_dsp_path(path: &str) -> bool {
+    let segs: Vec<&str> = path.split('/').collect();
+    segs.len() > 3 || (segs.len() == 3 && matches!(segs[2], "trim" | "invert" | "gain" | "phantom"))
 }
 
 fn strip_kind(category: &str) -> GroupKind {
@@ -525,6 +790,11 @@ pub fn from_osc(conv: Conv, args: &[OscType]) -> Option<Value> {
             let i = usize::try_from(arg_i(args)?).ok()?;
             Value::Enum(COLORS.get(i)?.0.to_string())
         }
+        Conv::Num(sc) => Value::Number(sc.value(arg_f(args)?)),
+        Conv::Choice(opts) => {
+            let i = usize::try_from(arg_i(args)?).ok()?;
+            Value::Enum(opts.get(i)?.0.to_string())
+        }
         Conv::SceneRecall(_) => return None,
     })
 }
@@ -551,6 +821,14 @@ pub fn to_osc(conv: Conv, value: &Value) -> Result<(Vec<OscType>, Value), String
             let i = COLORS.iter().position(|(key, _)| key == k).ok_or_else(wrong)?;
             (vec![OscType::Int(i as i32)], value.clone())
         }
+        (Conv::Num(sc), Value::Number(v)) => {
+            let w = sc.wire(*v);
+            (vec![OscType::Float(w)], Value::Number(sc.value(f64::from(w))))
+        }
+        (Conv::Choice(opts), Value::Enum(k)) => {
+            let i = opts.iter().position(|(key, _)| key == k).ok_or_else(wrong)?;
+            (vec![OscType::Int(i as i32)], value.clone())
+        }
         _ => return Err(wrong()),
     })
 }
@@ -558,6 +836,33 @@ pub fn to_osc(conv: Conv, value: &Value) -> Result<(Vec<OscType>, Value), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neutral_caps_and_osc_bindings_agree() {
+        let m = AddressMap::v1();
+        assert!(!m.strip_caps.is_empty());
+        for (strip, caps) in &m.strip_caps {
+            let mut want: Vec<String> = caps.paths().iter().map(|p| format!("{strip}/{p}")).collect();
+            let mut have: Vec<String> = m
+                .bindings()
+                .filter(|b| {
+                    b.path.starts_with(&format!("{strip}/")) && is_dsp_path(&b.path) && !b.path.contains("/send/")
+                })
+                .map(|b| b.path.clone())
+                .collect();
+            want.sort();
+            have.sort();
+            assert_eq!(want, have, "{strip}");
+        }
+    }
+
+    #[test]
+    fn eq_types_use_the_shared_keys() {
+        for (k, l) in EQ_TYPES {
+            let kind = EqKind::from_key(k).expect(k);
+            assert_eq!(kind.label(), *l);
+        }
+    }
 
     #[test]
     fn meter_blob_decodes_to_dbfs() {

@@ -53,6 +53,8 @@ fn surface(strips: u8) -> Surface {
         bank: BankConfig::default(),
         layers: vec![],
         preview_modifier: Some("shift".into()),
+        publish: None,
+        follow: None,
     })
 }
 
@@ -409,4 +411,83 @@ fn every_stream_deck_size_has_sensible_layers() {
     }
     let e = deck(4, 2, 4).handle(&ev("knob3", Input::Turn(2)), &w, 0);
     assert_eq!(sets(&e), vec![("ch/03/fader", &Value::Number(-5.0))]);
+}
+
+fn setvars(e: &[Effect]) -> Vec<(&str, &str)> {
+    e.iter()
+        .filter_map(|e| match e {
+            Effect::SetVar { name, value } => Some((name.as_str(), value.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn surface_publishes_the_channel_it_touches() {
+    let w = world();
+    let mut s = surface(8);
+    s.refresh_all(&w);
+    // Not published unless asked for.
+    assert!(setvars(&s.handle(&ev("fader3", Input::Touch), &w, 0)).is_empty());
+    let mut cfg = s.config().clone();
+    cfg.publish = Some("sel.channel".into());
+    let mut s = Surface::new(cfg);
+    s.refresh_all(&w);
+    assert_eq!(
+        setvars(&s.handle(&ev("fader3", Input::Touch), &w, 0)),
+        vec![("sel.channel", "3")]
+    );
+    s.handle(&ev("bank_right", Input::Press), &w, 0);
+    assert_eq!(
+        setvars(&s.handle(&ev("fader3", Input::Touch), &w, 0)),
+        vec![("sel.channel", "11")]
+    );
+}
+
+#[test]
+fn surface_follows_a_channel_chosen_on_a_screen() {
+    let w = world();
+    let mut s = surface(8);
+    s.refresh_all(&w);
+    // Already on the strips: nothing moves.
+    assert!(s.follow_channel(5, &w).is_empty());
+    assert_eq!(s.bank_start(), 1);
+    // Off the strips: the bank moves to the page that holds it, and says so.
+    let e = s.follow_channel(12, &w);
+    assert_eq!(says(&e), vec!["Channels 9 to 16"]);
+    assert_eq!(s.bank_start(), 9);
+    // Following what it published itself changes nothing.
+    assert!(s.follow_channel(12, &w).is_empty());
+    // Out of range is ignored.
+    assert!(s.follow_channel(0, &w).is_empty() && s.follow_channel(99, &w).is_empty());
+    // One-fader surface moves one channel at a time.
+    let mut one = surface(1);
+    one.refresh_all(&w);
+    assert_eq!(says(&one.follow_channel(7, &w)), vec!["Channel 7"]);
+    assert_eq!(one.bank_start(), 7);
+}
+
+#[test]
+fn a_button_can_set_a_shared_variable() {
+    let w = world();
+    let mut cfg = surface(8).config().clone();
+    cfg.layers = vec![LayerConfig {
+        id: "base".into(),
+        name: "Base".into(),
+        mode: LayerMode::Base,
+        key: None,
+        bank: None,
+        bindings: vec![SurfaceBinding {
+            control: "f1".into(),
+            strip: None,
+            action: Action::SetVar {
+                name: "mode".into(),
+                value: "show".into(),
+            },
+        }],
+    }];
+    let mut s = Surface::new(cfg);
+    s.refresh_all(&w);
+    let e = s.handle(&ev("f1", Input::Press), &w, 0);
+    assert_eq!(setvars(&e), vec![("mode", "show")]);
 }

@@ -177,6 +177,7 @@ struct SectionHeader: View {
             .font(.headline)
             .foregroundStyle(Color(uiColor: .label))
             .textCase(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -189,5 +190,6 @@ struct SectionNote: View {
     var body: some View {
         Text(text)
             .foregroundStyle(Color(uiColor: .label))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

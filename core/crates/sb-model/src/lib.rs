@@ -13,6 +13,7 @@ mod meter;
 mod param;
 mod position;
 mod step;
+mod strip;
 mod tree;
 mod value;
 
@@ -23,5 +24,9 @@ pub use meter::{CLIP_DBFS, MeterHistory, SILENCE_DBFS, speak_meter};
 pub use param::{Danger, EnumOption, ParamDef, ParamKind, Range, Steps, ToggleLabels, Unit};
 pub use position::{law_db, law_position, position_of, value_at};
 pub use step::{StepSize, step_value};
+pub use strip::{
+    Choices, Compressor, DynCaps, EqBand, EqCaps, EqKind, Gate, GateCaps, NumSpec, PreampCaps, StripCaps,
+    band_response_db, compressor_out_db, eq_curve, gate_out_db, transfer_curve,
+};
 pub use tree::{Group, GroupKind, ParamTree, Role};
 pub use value::Value;

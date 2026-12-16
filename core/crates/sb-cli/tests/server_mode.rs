@@ -44,7 +44,7 @@ async fn rig() -> Rig {
         .await
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while engine.values("x32-main").len() < 2113 && Instant::now() < deadline {
+    while engine.values("x32-main").len() < 4489 && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let codes = Arc::new(Mutex::new(Vec::new()));
@@ -129,6 +129,11 @@ async fn two_sb_clients_see_each_others_changes_within_100_ms() {
     let mut a = paired_session(&rig, StateFile::in_memory()).await;
     let mut b = paired_session(&rig, StateFile::in_memory()).await;
     run(&mut b, "watch ch/07").await;
+    // Let the initial read of the channel strip settle, so only the changes below are seen.
+    while tokio::time::timeout(Duration::from_millis(500), b.next_event())
+        .await
+        .is_ok()
+    {}
     for (cmd, expect) in [
         ("set ch/07/fader -12.5", "Snare fader: minus 12.5 dB, from another app"),
         ("mute ch/07", "Snare mute: muted, from another app"),

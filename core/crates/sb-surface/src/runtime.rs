@@ -60,6 +60,13 @@ pub enum Effect {
     },
     /// Update the surface: motor, light or display.
     Feedback(Feedback),
+    /// Set a shared dashboard variable. The value is text: a number, true or false, or words.
+    SetVar {
+        /// Variable name.
+        name: String,
+        /// New value.
+        value: String,
+    },
 }
 
 /// A binding resolved for the current layers and bank.
@@ -261,6 +268,12 @@ impl Surface {
             && let Some(n) = strip_number(id)
         {
             self.focus = Some(n);
+            if let Some(var) = &self.config.publish {
+                out.push(Effect::SetVar {
+                    name: var.clone(),
+                    value: (self.offset(self.top()) + n).to_string(),
+                });
+            }
         }
         let resolved = self.resolve(id, world);
         match &e.input {
@@ -302,6 +315,13 @@ impl Surface {
                 self.move_bank(by, world, out);
             }
             (Action::WhereAmI, Input::Press) => say(out, self.where_am_i(world), SayKind::Layer),
+            (Action::SetVar { name, value }, Input::Press) => {
+                let strip = strip_number(id).unwrap_or(1);
+                out.push(Effect::SetVar {
+                    name: name.clone(),
+                    value: value.replace("${n}", &(self.offset(self.top()) + strip).to_string()),
+                });
+            }
             (Action::Speak { target }, Input::Press) => {
                 let text = self
                     .describe(target, world)
@@ -388,6 +408,29 @@ impl Surface {
         }
         self.confirm = Some((path.to_string(), now_ms));
         false
+    }
+
+    /// A screen moved to this channel: bring it onto the strips if it is not already there.
+    /// Does nothing when the channel is already shown, so a surface that published the channel
+    /// itself is not moved again.
+    pub fn follow_channel(&mut self, channel: u32, world: &dyn World) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if channel == 0 || channel > self.config.bank.count {
+            return out;
+        }
+        let first = self.banks.get(&None).copied().unwrap_or(0) + 1;
+        if channel >= first && channel < first + self.strips {
+            self.focus = Some(channel - self.banks.get(&None).copied().unwrap_or(0));
+            return out;
+        }
+        let strips = self.strips.max(1);
+        let start = ((channel - 1) / strips) * strips;
+        let last = self.config.bank.count.saturating_sub(strips);
+        self.banks.insert(None, start.min(last));
+        self.focus = Some(channel - self.banks.get(&None).copied().unwrap_or(0));
+        say(&mut out, self.bank_text(world), SayKind::Layer);
+        out.extend(self.refresh(world));
+        out
     }
 
     fn move_bank(&mut self, by: i32, world: &dyn World, out: &mut Vec<Effect>) {

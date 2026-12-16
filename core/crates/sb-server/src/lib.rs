@@ -63,6 +63,8 @@ pub struct Server {
     pub editor: Mutex<Editor>,
     /// Messages for every connected client: config changes and lock state.
     notices: tokio::sync::broadcast::Sender<Message>,
+    /// Shared dashboard variables.
+    vars: Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
 impl Server {
@@ -82,6 +84,7 @@ impl Server {
             fixed_code: Mutex::new(None),
             editor: Mutex::new(Editor::default()),
             notices: tokio::sync::broadcast::channel(256).0,
+            vars: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
 
@@ -89,6 +92,29 @@ impl Server {
     /// and lock first. Without this, editing state lives in memory only.
     pub fn set_files(&self, files: Files) {
         *self.editor.lock().unwrap() = Editor::open(files);
+    }
+
+    /// Messages for every client (config, lock and variable changes). Surfaces listen too.
+    pub fn notices(&self) -> tokio::sync::broadcast::Receiver<Message> {
+        self.notices.subscribe()
+    }
+
+    /// Sets a shared dashboard variable and tells every client, if it changed. The value is
+    /// text: a number, true or false, or words.
+    pub fn set_var(&self, name: &str, value: &str) {
+        let v = match value.trim() {
+            "true" => serde_json::json!(true),
+            "false" => serde_json::json!(false),
+            t => t
+                .parse::<f64>()
+                .map_or_else(|_| serde_json::json!(value), |n| serde_json::json!(n)),
+        };
+        let changed = self.vars.lock().unwrap().insert(name.to_string(), v.clone()).as_ref() != Some(&v);
+        if changed {
+            self.notify(Message::Vars {
+                values: std::collections::BTreeMap::from([(name.to_string(), v)]),
+            });
+        }
     }
 
     fn notify(&self, m: Message) {
@@ -668,6 +694,40 @@ impl ClientSession {
                 let (locked, allow) = self.server.editor.lock().unwrap().lock_state();
                 if locked {
                     self.send(Message::LockState { locked, allow });
+                }
+                let values = self.server.vars.lock().unwrap().clone();
+                if !values.is_empty() {
+                    self.send(Message::Vars { values });
+                }
+            }
+            Message::VarSet { name, value } => {
+                if self.role == Role::Viewer {
+                    self.send(Message::error(
+                        "forbidden",
+                        "Viewers cannot change shared variables.",
+                        None,
+                    ));
+                    return;
+                }
+                let ok = !name.trim().is_empty()
+                    && !name.contains([':', '{', '}', ' '])
+                    && (value.is_number() || value.is_boolean() || value.is_string());
+                if !ok {
+                    self.send(Message::error(
+                        "bad_request",
+                        "A shared variable needs a name without spaces, braces or colons, and a value that is a number, true or false, or text.",
+                        None,
+                    ));
+                    return;
+                }
+                let changed = {
+                    let mut v = self.server.vars.lock().unwrap();
+                    v.insert(name.clone(), value.clone()).as_ref() != Some(&value)
+                };
+                if changed {
+                    self.server.notify(Message::Vars {
+                        values: std::collections::BTreeMap::from([(name, value)]),
+                    });
                 }
             }
             Message::Set {

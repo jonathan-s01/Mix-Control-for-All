@@ -23,6 +23,7 @@ sb-sync = { path = "core/crates/sb-sync" }
 sb-engine = { path = "core/crates/sb-engine" }
 sb-server = { path = "core/crates/sb-server" }
 sb-panel = { path = "core/crates/sb-panel" }
+sb-ui = { path = "core/crates/sb-ui" }
 sb-surface = { path = "core/crates/sb-surface" }
 sb-driver-dmx = { path = "core/crates/sb-driver-dmx" }
 sb-driver-ha = { path = "core/crates/sb-driver-ha" }
@@ -40,6 +41,7 @@ async-trait = "0.1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+schemars = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
 anyhow = "1"
 tracing = "0.1"

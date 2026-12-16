@@ -12,6 +12,7 @@ Early development. Milestones M0 (foundations), M1 (core model, X32 driver, comm
 
 ## Where things are
 
+- AGENTS.md is the guide for AI sessions and new contributors, and docs/overview.md is the project overview.
 - spec/switchboard-spec.md is the technical specification and the source of truth.
 - spec/decision-log.md records every deliberate change from, or addition to, the spec.
 - spec/config holds the JSON Schema for configuration files, with examples.

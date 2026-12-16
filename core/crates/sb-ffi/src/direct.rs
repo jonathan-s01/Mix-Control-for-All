@@ -39,7 +39,7 @@ pub struct DirectOptions {
 /// What keeps a direct-mode core alive. Dropping it stops the server and console link.
 pub(crate) struct LocalCore {
     task: JoinHandle<()>,
-    _server: Arc<Server>,
+    pub(crate) server: Arc<Server>,
     _mock: Option<MockX32>,
 }
 
@@ -110,7 +110,7 @@ async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore),
     let task = tokio::spawn(server.clone().serve(listener));
     let core = LocalCore {
         task,
-        _server: server,
+        server,
         _mock: mock,
     };
     let opts = ClientOptions {
