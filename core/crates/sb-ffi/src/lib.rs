@@ -772,8 +772,10 @@ impl Drop for SwitchboardClient {
 }
 
 mod custom;
+mod dashboard;
 mod direct;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
+pub use dashboard::{ThemeInfo, builtin_dashboard, check_dashboard, dashboard_themes, fader_position};
 pub use direct::{DirectOptions, connect_direct};
 
 #[cfg(test)]

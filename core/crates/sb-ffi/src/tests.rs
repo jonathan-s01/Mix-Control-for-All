@@ -338,6 +338,25 @@ fn direct_mode_with_the_demo_console() {
         block(c.speak_meter("x32-main".into(), ch1)).unwrap(),
         "Vocal 1, peak minus 18"
     );
+
+    // Dashboards resolve against the live model: names from the console, the selected channel.
+    let json = builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
+    let vars = HashMap::from([("sel.channel".to_string(), "1".to_string())]);
+    let out = c
+        .resolve_dashboard(json, None, "main".into(), "mix".into(), vars, HashMap::new())
+        .unwrap();
+    assert!(out.contains("\"Channel 1, Vocal 1\""), "{out}");
+    assert!(out.contains("x32-main:ch/01/gain"));
+    let s = c.strip_for_group("x32-main".into(), "ch/01".into()).unwrap();
+    assert_eq!(s.fader.as_deref(), Some("ch/01/fader"));
+    assert_eq!(
+        c.set_position("x32-main".into(), "ch/01/fader".into(), 0.75).unwrap(),
+        "0 dB"
+    );
+    assert_eq!(
+        c.value_text("x32-main".into(), "ch/01/fader".into()).as_deref(),
+        Some("0 dB")
+    );
 }
 
 #[test]
