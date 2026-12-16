@@ -661,7 +661,8 @@ struct NodeView: View {
         case "knob": KnobNode(node: node)
         case "toggle": ToggleNode(node: node)
         case "button": ButtonNode(node: node)
-        case "display", "indicator", "meter", "label": DisplayNode(node: node)
+        case "indicator": IndicatorNode(node: node)
+        case "display", "meter", "label": DisplayNode(node: node)
         case "scene_list": SceneListNode(node: node)
         case "eq_graph": EqNode(node: node)
         case "dynamics_curve": DynamicsNode(node: node)
@@ -769,10 +770,11 @@ struct BanksBar: View {
             .accessibilityIdentifier("bank label")
         let prev = bankButton("Previous bank", enabled: page > 1, id: "bank previous") { go(key, page - 2) }
         let next = bankButton("Next bank", enabled: page < total, id: "bank next") { go(key, page) }
-        // Side by side when there is room, else stacked; the order is the same either way.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { prev; label.layoutPriority(1).frame(maxWidth: .infinity); next }
-            VStack(alignment: .leading, spacing: 8) { label; HStack(spacing: 10) { prev; next } }
+        // The channels shown, then the two buttons, wrapping when there is no room. One
+        // arrangement, so reading order and large text never swap the layout.
+        VStack(alignment: .leading, spacing: 8) {
+            label
+            FlowLayout(spacing: 10) { prev; next }
         }
     }
 
@@ -1163,7 +1165,7 @@ struct DisplayNode: View {
     let node: RNode
 
     var body: some View {
-        let value = node.path.map { model.exists($0) ? model.valueText($0) : "not available yet" }
+        let value = node.literal ?? node.path.map { model.exists($0) ? model.valueText($0) : "not available yet" }
         PanelCard(node: node) {
             if let value {
                 Text(value).dashText(node.text, scale: node.size == .named("huge") ? 1.8 : 1.3).fontWeight(.heavy)

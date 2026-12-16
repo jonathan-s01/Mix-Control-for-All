@@ -962,4 +962,60 @@ final class SwitchboardUITests: XCTestCase {
         remove.tap()
         XCTAssertTrue(night.waitForNonExistence(timeout: 5), "The variable was not removed.")
     }
+
+    // MARK: Built-in layouts
+
+    private func openBuiltin(_ app: XCUIApplication, _ id: String) {
+        let row = app.buttons["layout \(id)"]
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !row.isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() } else { app.swipeUp() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(row.isHittable, "The \(id) layout is not in Layouts.")
+        row.tap()
+    }
+
+    /// The five built-ins are listed, open read-only, and draw: the HUD's tiles say their
+    /// state in words, and Sends on fader picks a bus.
+    func testBuiltinLayouts() throws {
+        let app = launch(layout: "compact")
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        for id in ["traditional-faders", "focus", "sends-on-fader", "scenes", "hud"] {
+            XCTAssertTrue(app.buttons["layout \(id)"].waitForExistence(timeout: 10), "\(id) is not listed.")
+        }
+
+        openBuiltin(app, "hud")
+        let number = any(app, "dindicator number")
+        XCTAssertTrue(number.waitForExistence(timeout: 10), "The HUD did not open.")
+        XCTAssertEqual(number.label, "Channel number, 1")
+        let mute = any(app, "dindicator mute")
+        XCTAssertTrue(mute.label.hasPrefix("Mute state, ") && !mute.label.contains("not available"), "Unexpected mute tile: \(mute.label)")
+        let name = any(app, "ddisplay name")
+        let nameValue = name.value as? String ?? ""
+        XCTAssertFalse(nameValue.isEmpty || nameValue.contains("not available"), "The channel name is missing: \(nameValue)")
+        XCTAssertFalse(app.buttons["editLayout"].exists, "A built-in should not offer Edit layout.")
+        XCTAssertTrue(app.buttons["duplicateLayout"].exists, "A built-in should offer Duplicate to edit.")
+        try audit(app)
+
+        openBuiltin(app, "sends-on-fader")
+        let bus3 = app.buttons["dchoice bus 3"]
+        XCTAssertTrue(bus3.waitForExistence(timeout: 10), "The bus picker did not appear.")
+        XCTAssertEqual(app.buttons["dchoice bus 1"].value as? String, "chosen")
+        XCTAssertEqual(bus3.label, "Bus 3")
+        bus3.tap()
+        expectation(for: NSPredicate(format: "value == 'chosen'"), evaluatedWith: bus3)
+        waitForExpectations(timeout: 5)
+        try audit(app)
+
+        openBuiltin(app, "focus")
+        XCTAssertTrue(any(app, "ddisplay name").waitForExistence(timeout: 10), "Focus did not open.")
+        try audit(app)
+        openBuiltin(app, "scenes")
+        XCTAssertTrue(app.staticTexts["Scenes"].waitForExistence(timeout: 10), "Scenes did not open.")
+        try audit(app)
+    }
 }

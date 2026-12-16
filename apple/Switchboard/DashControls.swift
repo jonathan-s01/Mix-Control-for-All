@@ -8,7 +8,8 @@ import SwiftUI
 //
 // Properties (props) they read:
 //   selector: bound to an enum parameter (targets), or to a local variable (sets) with
-//             "options": [{"value": "show", "label": "Show"}, ...].
+//             "options": [{"value": "show", "label": "Show"}, ...], or with min and max
+//             for a number, and "noun" to name each ("bus" gives "Bus 1" to "Bus 16").
 //   xy_pad:   two targets, X then Y. "x_label" and "y_label" name the axes (default: the
 //             parameters' own names).
 
@@ -27,6 +28,9 @@ extension AppModel {
 }
 
 extension RNode {
+    /// A target with no device, such as "3" from "{sel.channel}": a value to show as it is.
+    var literal: String? { targets.first.flatMap { $0.contains(":") ? nil : $0 } }
+
     /// Every target's path inside the device, in order.
     var paths: [String] {
         targets.map { t in t.firstIndex(of: ":").map { String(t[t.index(after: $0)...]) } ?? t }
@@ -93,6 +97,12 @@ struct SelectorNode: View {
                 guard case let .object(m) = o, let v = m["value"]?.string ?? m["value"]?.number.map({ String(Int($0)) }) else { return nil }
                 return Choice(id: v, label: m["label"]?.string ?? v)
             }
+            return (choices, ctx.variables[name], true)
+        }
+        // A number from min to max, such as a bus from 1 to 16: "Bus 1" to "Bus 16".
+        if let name = node.sets, let lo = node.min, let hi = node.max, hi >= lo, hi - lo <= 200 {
+            let noun = (node.props["noun"]?.string ?? "").capitalized
+            let choices = (Int(lo)...Int(hi)).map { n in Choice(id: String(n), label: noun.isEmpty ? String(n) : "\(noun) \(n)") }
             return (choices, ctx.variables[name], true)
         }
         return ([], nil, false)
@@ -175,5 +185,41 @@ struct XyPadNode: View {
             }
         }
         .sheet(item: $entry) { EntrySheet(target: $0) }
+    }
+}
+
+/// A large state tile: a word or number, readable across a room. Colour is never the only
+/// carrier: the tile always shows the word, such as MUTED or ON.
+struct IndicatorNode: View {
+    @Environment(AppModel.self) private var model
+    @EnvironmentObject private var ctx: DashContext
+    let node: RNode
+
+    var body: some View {
+        let theme = ctx.theme
+        let (word, on) = state
+        VStack(alignment: .leading, spacing: 6) {
+            Text(node.label ?? "").dashText(node.text).fontWeight(.semibold)
+            Text(word.uppercased())
+                .dashText(node.text, scale: node.size == .named("huge") ? 2.4 : 1.8)
+                .fontWeight(.heavy)
+                .foregroundStyle(on == true ? theme.surface : theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(minWidth: node.size?.width ?? 180, maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: CGFloat(node.outline.radius)).fill(on == true ? theme.accent : (Color(hex: node.background) ?? theme.surfaceAlt)))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(node.outline.radius)).strokeBorder(Color(hex: node.outline.color) ?? theme.outline, lineWidth: CGFloat(node.outline.width)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(node.label ?? "Indicator"), \(word)")
+        .accessibilityIdentifier("dindicator \(node.id)")
+    }
+
+    /// The word to show, and whether it is an "on" state to fill.
+    private var state: (String, Bool?) {
+        if let literal = node.literal { return (literal, nil) }
+        guard let path = node.path else { return ("nothing", nil) }
+        guard model.exists(path) else { return ("not available", nil) }
+        return (model.valueText(path), model.switchState(path))
     }
 }

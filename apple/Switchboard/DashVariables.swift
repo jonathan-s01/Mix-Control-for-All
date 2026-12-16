@@ -33,7 +33,9 @@ struct DeclaredVariable: Identifiable, Equatable {
     /// A JSON value as variables carry it: "3", "true", "show".
     static func text(_ v: Any?) -> String {
         switch v {
-        case let b as Bool: return b ? "true" : "false"
+        // JSONSerialization gives NSNumber for both numbers and booleans, and 1 casts to
+        // Bool, so ask which it really is.
+        case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): return n.boolValue ? "true" : "false"
         case let n as NSNumber:
             let d = n.doubleValue
             return d == d.rounded() && abs(d) < 1e15 ? String(Int(d)) : String(d)

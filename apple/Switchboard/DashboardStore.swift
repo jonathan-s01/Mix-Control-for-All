@@ -15,12 +15,15 @@ final class DashboardStore {
         /// "builtin:traditional-faders" or "file:my-foh-mix".
         let key: String
         let name: String
+        /// One sentence about a built-in.
+        var about = ""
         var id: String { key }
         var isBuiltin: Bool { key.hasPrefix("builtin:") }
         var stem: String { String(key.split(separator: ":", maxSplits: 1).last ?? "") }
     }
 
-    let builtins = [Entry(key: "builtin:traditional-faders", name: "Traditional faders")]
+    /// Built-in layouts, from the core. Read-only: Duplicate to edit.
+    let builtins = builtinDashboards().map { Entry(key: "builtin:\($0.id)", name: $0.name, about: $0.about) }
     private(set) var files: [Entry] = []
     /// Bumped on every save, so open layouts reload.
     private(set) var revision = 0

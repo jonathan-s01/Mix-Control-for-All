@@ -36,6 +36,7 @@ struct PanelView: View {
                         }
                         .sidebarRow(selected: selection == .dashboard(e.key))
                         .accessibilityIdentifier(e.isBuiltin ? "layout \(e.stem)" : "userlayout \(e.stem)")
+                        .accessibilityHint(e.about)
                     }
                     NavigationLink(value: Destination.compactList) {
                         Text("Compact list")
