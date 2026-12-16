@@ -162,6 +162,9 @@ pub struct Rule {
     /// Hold time in ms before it fires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_ms: Option<u32>,
+    /// Do not fire again within this many ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown_ms: Option<u32>,
     /// Actions, such as `{"style": {...}}`, `{"announce": "..."}`, `{"set": {"mode": "show"}}`.
     pub then: Vec<Json>,
 }

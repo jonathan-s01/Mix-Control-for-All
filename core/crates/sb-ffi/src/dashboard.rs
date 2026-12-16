@@ -157,6 +157,18 @@ pub(crate) fn resolve_json(
     src: &dyn Source,
     pages: HashMap<String, u32>,
 ) -> Result<String, SwitchboardError> {
+    resolve_json_with(json, theme, screen, view, src, pages, &BTreeMap::new())
+}
+
+pub(crate) fn resolve_json_with(
+    json: &str,
+    theme: Option<String>,
+    screen: &str,
+    view: &str,
+    src: &dyn Source,
+    pages: HashMap<String, u32>,
+    states: &BTreeMap<String, Vec<sb_ui::Style>>,
+) -> Result<String, SwitchboardError> {
     let mut d = parse(json)?;
     let themes = ThemeSet::builtin();
     if let Some(t) = theme {
@@ -169,7 +181,7 @@ pub(crate) fn resolve_json(
         }
     }
     let pages: BTreeMap<String, u32> = pages.into_iter().collect();
-    let r = sb_ui::resolve_view(&d, &themes, screen, view, src, &pages).ok_or_else(|| {
+    let r = sb_ui::resolve_view_with_state(&d, &themes, screen, view, src, &pages, states).ok_or_else(|| {
         fail(format!(
             "The dashboard has no view {view} on screen {screen}, or its theme is broken."
         ))
@@ -200,6 +212,31 @@ impl SwitchboardClient {
             trees: &trees,
         };
         resolve_json(&json, theme, &screen, &view, &src, pages)
+    }
+
+    /// Like resolve_dashboard, with the styles that rules have switched on (the styles_json
+    /// from a RuleRunner tick).
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_dashboard_with_rules(
+        &self,
+        json: String,
+        theme: Option<String>,
+        screen: String,
+        view: String,
+        variables: HashMap<String, String>,
+        pages: HashMap<String, u32>,
+        styles_json: String,
+    ) -> Result<String, SwitchboardError> {
+        let states: BTreeMap<String, Vec<sb_ui::Style>> =
+            serde_json::from_str(&styles_json).map_err(|e| fail(format!("The rule styles could not be read: {e}.")))?;
+        let params = |d: &str, p: &str| self.value_of(d, p);
+        let trees = |d: &str| self.inner.tree(d);
+        let src = ClientSource {
+            vars: variables.iter().map(|(k, v)| (k.clone(), var(v))).collect(),
+            params: &params,
+            trees: &trees,
+        };
+        resolve_json_with(&json, theme, &screen, &view, &src, pages, &states)
     }
 
     /// Moves a control to a position from 0 to 1, as when dragging a fader, and returns the
@@ -235,6 +272,114 @@ impl SwitchboardClient {
     /// it like a strip in the compact list.
     pub fn strip_for_group(&self, device: String, group: String) -> Option<Strip> {
         strip_for(&*self.inner.tree(&device)?, &group)
+    }
+}
+
+/// Something a rule asks the app to do. kind is announce (value is the text), set (name and
+/// value of a variable), go_to_view (value is the view ID), set_theme (value is the theme ID)
+/// or set_param (name is the parameter ID, value the new value). The app carries these out;
+/// set_param must go through the same safety checks as a person's change.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RuleEffect {
+    /// What to do.
+    pub kind: String,
+    /// Variable name or parameter ID, when there is one.
+    pub name: String,
+    /// Text, view or theme ID, or the value as text.
+    pub value: String,
+}
+
+/// What a rule tick produced.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RuleTick {
+    /// JSON: node ID to a list of styles that are on now. Give it to resolve_dashboard_with_rules.
+    pub styles_json: String,
+    /// Things that just fired, in order.
+    pub effects: Vec<RuleEffect>,
+}
+
+/// Runs a dashboard's rules over time. Call tick about ten times a second, and whenever a
+/// value changes, with a steady clock in milliseconds.
+#[derive(uniffi::Object)]
+pub struct RuleRunner {
+    engine: std::sync::Mutex<sb_ui::RuleEngine>,
+}
+
+fn show(v: &sb_ui::Value) -> String {
+    v.show()
+}
+
+pub(crate) fn tick_json(
+    engine: &mut sb_ui::RuleEngine,
+    json: &str,
+    env: &dyn Env,
+    now_ms: u64,
+) -> Result<RuleTick, SwitchboardError> {
+    let d = parse(json)?;
+    let t = engine.tick(&d, env, now_ms);
+    let effects = t
+        .effects
+        .iter()
+        .map(|e| match e {
+            sb_ui::Effect::Announce(x) => RuleEffect {
+                kind: "announce".into(),
+                name: String::new(),
+                value: x.clone(),
+            },
+            sb_ui::Effect::Set { name, value } => RuleEffect {
+                kind: "set".into(),
+                name: name.clone(),
+                value: show(value),
+            },
+            sb_ui::Effect::GoToView(v) => RuleEffect {
+                kind: "go_to_view".into(),
+                name: String::new(),
+                value: v.clone(),
+            },
+            sb_ui::Effect::SetTheme(v) => RuleEffect {
+                kind: "set_theme".into(),
+                name: String::new(),
+                value: v.clone(),
+            },
+            sb_ui::Effect::SetParam { target, value } => RuleEffect {
+                kind: "set_param".into(),
+                name: target.clone(),
+                value: show(value),
+            },
+        })
+        .collect();
+    Ok(RuleTick {
+        styles_json: serde_json::to_string(&t.styles).map_err(|e| fail(e.to_string()))?,
+        effects,
+    })
+}
+
+#[uniffi::export]
+impl RuleRunner {
+    /// A new runner.
+    #[uniffi::constructor]
+    pub fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            engine: std::sync::Mutex::new(sb_ui::RuleEngine::new()),
+        })
+    }
+
+    /// Evaluates the rules now. `variables` are as in resolve_dashboard.
+    pub fn tick(
+        &self,
+        client: std::sync::Arc<SwitchboardClient>,
+        json: String,
+        variables: HashMap<String, String>,
+        now_ms: u64,
+    ) -> Result<RuleTick, SwitchboardError> {
+        let params = |d: &str, p: &str| client.value_of(d, p);
+        let trees = |d: &str| client.inner.tree(d);
+        let src = ClientSource {
+            vars: variables.iter().map(|(k, v)| (k.clone(), var(v))).collect(),
+            params: &params,
+            trees: &trees,
+        };
+        tick_json(&mut self.engine.lock().expect("rule lock"), &json, &src, now_ms)
     }
 }
 
@@ -315,5 +460,35 @@ mod tests {
         let json = builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
         let e = resolve_json(&json, Some("nope".into()), "main", "mix", &Fake, HashMap::new()).unwrap_err();
         assert_eq!(e.to_string(), "There is no theme called nope.");
+    }
+
+    #[test]
+    fn rules_tick_gives_styles_and_effects() {
+        let d = sb_ui::traditional_faders("x32-main");
+        // Add a rule through the editor path instead of raw pointers.
+        let json = serde_json::to_string(&d).unwrap();
+        let ed = crate::editor::DashboardEditor::open(json).unwrap();
+        ed.apply(
+            r#"{"op":"add_rule","id":"gain","rule":{"when":"{sel.channel} == 3","then":[{"announce":"Three"},{"style":{"background":"danger"}}]}}"#
+                .into(),
+        )
+        .unwrap();
+        let json = ed.to_json().unwrap();
+        let mut eng = sb_ui::RuleEngine::new();
+        let t = tick_json(&mut eng, &json, &Fake, 0).unwrap();
+        assert_eq!(
+            t.effects,
+            vec![RuleEffect {
+                kind: "announce".into(),
+                name: String::new(),
+                value: "Three".into()
+            }]
+        );
+        let states: BTreeMap<String, Vec<sb_ui::Style>> = serde_json::from_str(&t.styles_json).unwrap();
+        assert_eq!(states["gain"].len(), 1);
+        let again = tick_json(&mut eng, &json, &Fake, 100).unwrap();
+        assert!(again.effects.is_empty());
+        let view = resolve_json_with(&json, None, "main", "mix", &Fake, HashMap::new(), &states).unwrap();
+        assert!(view.contains("#FF7070"));
     }
 }

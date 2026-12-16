@@ -130,6 +130,7 @@ struct Ctx<'a> {
     themes: &'a ThemeSet,
     theme: crate::theme::Theme,
     src: &'a dyn Source,
+    states: &'a BTreeMap<String, Vec<Style>>,
 }
 
 fn tok(c: &Ctx<'_>, token: &str) -> Option<String> {
@@ -149,6 +150,20 @@ pub fn resolve_view(
     src: &dyn Source,
     pages: &BTreeMap<String, u32>,
 ) -> Option<RNode> {
+    resolve_view_with_state(d, themes, screen, view, src, pages, &BTreeMap::new())
+}
+
+/// Like [`resolve_view`], with styles that rules have switched on, by node ID (see
+/// [`crate::RuleEngine`]). They sit above the node's own style in the cascade.
+pub fn resolve_view_with_state(
+    d: &Dashboard,
+    themes: &ThemeSet,
+    screen: &str,
+    view: &str,
+    src: &dyn Source,
+    pages: &BTreeMap<String, u32>,
+    states: &BTreeMap<String, Vec<Style>>,
+) -> Option<RNode> {
     let mut set = themes.clone();
     for t in &d.themes {
         set.insert(t.clone());
@@ -161,6 +176,7 @@ pub fn resolve_view(
         themes: &set,
         theme,
         src,
+        states,
     };
     let layers: Vec<&[StyleRule]> = vec![&d.styles, &s.styles, &v.styles];
     let _ = c.themes;
@@ -233,7 +249,7 @@ fn resolve_node(
     nctx.id = n.id.clone();
     nctx.kind = n.kind.name();
     nctx.tags = n.tags.clone();
-    let state: Vec<Style> = vec![];
+    let state: Vec<Style> = c.states.get(&n.id).cloned().unwrap_or_default();
     let st = resolve_cascade(layers, &n.style, &state, &nctx);
     let interactive = n.kind.is_interactive();
     let t = &c.theme;
