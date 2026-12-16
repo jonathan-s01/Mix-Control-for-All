@@ -31,6 +31,8 @@ final class AppModel {
     var pages: [Page] = []
     /// Bumped whenever values change, so strips re-read their state.
     var revision = 0
+    /// How the app last connected, for kiosk mode to connect the same way.
+    var lastConnection: ConnectionRecipe?
     var confirmation: Confirmation?
     /// The performance lock is on.
     var locked = false
@@ -53,6 +55,7 @@ final class AppModel {
             return
         }
         Settings.lastAddress = address
+        lastConnection = ConnectionRecipe(kind: .server, address: address)
         error = nil
         phase = .connecting
         status = "Connecting to \(address)."
@@ -89,6 +92,7 @@ final class AppModel {
             return
         }
         if !demo { Settings.lastConsoleAddress = address }
+        lastConnection = ConnectionRecipe(kind: demo ? .demo : .console, address: address)
         error = nil
         phase = .connecting
         status = demo ? "Starting the demo console." : "Connecting to the console at \(address)."

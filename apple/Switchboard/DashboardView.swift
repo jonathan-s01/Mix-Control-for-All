@@ -79,10 +79,10 @@ struct RNode: Decodable, Identifiable, Equatable {
     let text: RText
     let parts: [String: RPart]
     let size: RSize?
-    let minTouch: Double
+    var minTouch: Double
     let props: [String: JSONValue]
     let paging: [UInt32]?
-    let children: [RNode]
+    var children: [RNode]
 
     enum CodingKeys: String, CodingKey {
         case id, kind, label, targets, min, max, fine, coarse, sets, background, outline, text, parts, size
@@ -96,6 +96,14 @@ struct RNode: Decodable, Identifiable, Equatable {
     var baseId: String { id.split(separator: ":", maxSplits: 1).first.map(String.init) ?? id }
     /// The repeat item's path, such as "ch/09".
     var itemPath: String? { id.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) }
+    /// This tree with every touch target at least `m` points, for kiosk mode.
+    func atLeast(_ m: Double) -> RNode {
+        var n = self
+        n.minTouch = Swift.max(n.minTouch, m)
+        n.children = n.children.map { $0.atLeast(m) }
+        return n
+    }
+
     /// The repeat item's number, such as 9 for "ch/09".
     var itemNumber: Int? { itemPath?.split(separator: "/").last.flatMap { Int($0) } }
 }
@@ -222,10 +230,19 @@ struct DashboardView: View {
     @State private var editing = false
     @State private var confirmDelete = false
 
-    init(key: String, onOpen: @escaping (String) -> Void = { _ in }, onDeleted: @escaping () -> Void = {}) {
+    /// Kiosk mode: one fixed screen, no layout buttons, large touch targets.
+    var kiosk: KioskSettings?
+    /// Changes when kiosk idle should return to the home view.
+    var homeToken = 0
+    @State private var kioskSettings = false
+
+    init(key: String, onOpen: @escaping (String) -> Void = { _ in }, onDeleted: @escaping () -> Void = {},
+         kiosk: KioskSettings? = nil, homeToken: Int = 0) {
         self.key = key
         self.onOpen = onOpen
         self.onDeleted = onDeleted
+        self.kiosk = kiosk
+        self.homeToken = homeToken
         _themeOverride = AppStorage(wrappedValue: "", "dashboardTheme.\(key)")
     }
 
@@ -248,28 +265,8 @@ struct DashboardView: View {
     private func content(_ theme: DashTheme) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                FlowLayout(spacing: 10) {
-                    ChromeButton(title: "Theme: \(theme.info?.name ?? themeId)", theme: theme, id: "themeButton") { themePicker = true }
-                        .accessibilityHint("Choose colours and text size for this layout on this device.")
-                    if entry?.isBuiltin == false {
-                        ChromeButton(title: "Edit layout", theme: theme, id: "editLayout") { editing = true }
-                            .accessibilityHint("Change what is on this layout, item by item, in a list.")
-                    }
-                    ChromeButton(title: "Duplicate to edit", theme: theme, id: "duplicateLayout") {
-                        copyName = "\(entry?.name ?? "Layout") copy"
-                        askName = true
-                    }
-                    .accessibilityHint("Saves a copy under a new name that you can change.")
-                    if let u = store.url(key) {
-                        ShareLink(item: u) {
-                            ChromeLabel(title: "Export file", theme: theme)
-                        }
-                        .accessibilityIdentifier("exportLayout")
-                        ChromeButton(title: "Delete layout", theme: theme, id: "deleteLayout") { confirmDelete = true }
-                            .accessibilityHint("Moves the file to the Deleted folder inside Dashboards, in the Files app.")
-                    }
-                }
-                if let meta, meta.screens.count > 1 {
+                if kiosk == nil { chrome(theme) }
+                if let meta, meta.screens.count > 1, kiosk == nil {
                     picker(title: "Screen", items: meta.screens.map { ($0.id, $0.name) }, current: screen?.id ?? "", theme: theme) { id in
                         screenId = id
                         viewId = meta.screens.first { $0.id == id }?.views.first?.id ?? ""
@@ -317,11 +314,42 @@ struct DashboardView: View {
             Text("The copy is saved on this device, and you can edit it.")
         }
         .navigationDestination(isPresented: $editing) { DashboardEditorView(key: key) }
+        .navigationDestination(isPresented: $kioskSettings) { KioskSettingsView(key: key) }
+        .onChange(of: homeToken) { _, _ in
+            guard let k = kiosk else { return }
+            viewId = k.homeView
+        }
         .confirmationDialog("Delete this layout?", isPresented: $confirmDelete) {
             Button("Delete layout", role: .destructive) { deleteLayout() }
             Button("Keep it", role: .cancel) {}
         } message: {
             Text("The file moves to the Deleted folder inside Dashboards, so you can bring it back with the Files app.")
+        }
+    }
+
+    private func chrome(_ theme: DashTheme) -> some View {
+        FlowLayout(spacing: 10) {
+            ChromeButton(title: "Theme: \(theme.info?.name ?? themeId)", theme: theme, id: "themeButton") { themePicker = true }
+                .accessibilityHint("Choose colours and text size for this layout on this device.")
+            if entry?.isBuiltin == false {
+                ChromeButton(title: "Edit layout", theme: theme, id: "editLayout") { editing = true }
+                    .accessibilityHint("Change what is on this layout, item by item, in a list.")
+            }
+            ChromeButton(title: "Duplicate to edit", theme: theme, id: "duplicateLayout") {
+                copyName = "\(entry?.name ?? "Layout") copy"
+                askName = true
+            }
+            .accessibilityHint("Saves a copy under a new name that you can change.")
+            if let u = store.url(key) {
+                ShareLink(item: u) {
+                    ChromeLabel(title: "Export file", theme: theme)
+                }
+                .accessibilityIdentifier("exportLayout")
+                ChromeButton(title: "Delete layout", theme: theme, id: "deleteLayout") { confirmDelete = true }
+                    .accessibilityHint("Moves the file to the Deleted folder inside Dashboards, in the Files app.")
+            }
+            ChromeButton(title: "Kiosk settings", theme: theme, id: "kioskSettings") { kioskSettings = true }
+                .accessibilityHint("Shows this layout alone, full screen, for a permanent install.")
         }
     }
 
@@ -357,6 +385,10 @@ struct DashboardView: View {
             return
         }
         meta = DashboardMeta.of(json)
+        if let k = kiosk, screenId.isEmpty {
+            screenId = k.screen
+            viewId = k.homeView
+        }
         if !(meta?.screens.contains { $0.id == screenId } ?? false) { screenId = meta?.screens.first?.id ?? "" }
         refresh()
     }
@@ -397,7 +429,8 @@ struct DashboardView: View {
             guard let screen else { return .failure("This layout has no screens. Choose Edit layout to add one.") }
             let out = try client.resolveDashboard(json: json, theme: themeOverride.isEmpty ? nil : themeOverride,
                                                   screen: screen.id, view: currentView, variables: ctx.variables, pages: ctx.pages)
-            return .success(try JSONDecoder().decode(RNode.self, from: Data(out.utf8)))
+            let root = try JSONDecoder().decode(RNode.self, from: Data(out.utf8))
+            return .success(kiosk == nil ? root : root.atLeast(KioskSettings.minTouch))
         } catch {
             return .failure(AppModel.message(error))
         }

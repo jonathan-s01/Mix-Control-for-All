@@ -14,9 +14,10 @@ final class SwitchboardUITests: XCTestCase {
     }
 
     /// Launches with a strip layout. "-layout x" sets the layout setting for this run only.
-    private func launch(layout: String) -> XCUIApplication {
+    private func launch(layout: String, resetKiosk: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-layout", layout, "-lastAddress", address]
+        if resetKiosk { app.launchArguments.append("-resetKiosk") }
         app.launch()
         return app
     }
@@ -550,5 +551,77 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue((gate.value as? String ?? "").contains("range"), "Unexpected gate summary.")
         sleep(1)
         try audit(app)
+    }
+
+    // MARK: Kiosk
+
+    /// Kiosk mode: set it up from a layout with a PIN, start it, check it is alone on screen,
+    /// relaunch into it, refuse a wrong PIN, leave with the right one, and dim when idle.
+    func testKioskMode() throws {
+        var app = launch(layout: "compact")
+        openTraditionalFaders(app)
+        let settings = app.buttons["kioskSettings"]
+        waitHittable(settings, "Kiosk settings")
+        settings.tap()
+        let enabled = app.switches["kioskEnabled"]
+        waitHittable(enabled, "The kiosk switch")
+        enabled.tap()
+        let idle = app.buttons["kioskIdle 30"]
+        reveal(app, idle)
+        idle.tap()
+        let pin = app.secureTextFields["kioskNewPIN"]
+        reveal(app, pin)
+        pin.tap()
+        pin.typeText("2468")
+        let again = app.secureTextFields["kioskNewPINAgain"]
+        again.tap()
+        again.typeText("2468")
+        let savePIN = app.buttons["kioskSavePIN"]
+        reveal(app, savePIN)
+        savePIN.tap()
+        sleep(1)
+        try audit(app)
+        let start = app.buttons["kioskStart"]
+        reveal(app, start)
+        start.tap()
+
+        let admin = app.buttons["kioskAdmin"]
+        XCTAssertTrue(admin.waitForExistence(timeout: 10), "Kiosk mode did not start.")
+        XCTAssertTrue(any(app, "dstrip ch/01").waitForExistence(timeout: 10), "The layout is not shown in kiosk mode.")
+        XCTAssertFalse(app.buttons["layout traditional-faders"].exists, "The sidebar is still there.")
+        XCTAssertFalse(app.buttons["themeButton"].exists, "Layout buttons are still there.")
+        sleep(1)
+        try audit(app)
+
+        // Relaunch: it opens in kiosk mode and connects by itself.
+        app.terminate()
+        app = launch(layout: "compact", resetKiosk: false)
+        XCTAssertTrue(app.buttons["kioskAdmin"].waitForExistence(timeout: 20), "Kiosk mode did not come back on launch.")
+        XCTAssertTrue(any(app, "dstrip ch/01").waitForExistence(timeout: 20), "Kiosk mode did not connect by itself.")
+
+        // Idle for 30 seconds: it dims, and a tap wakes it.
+        let dimmed = any(app, "kioskDimmed")
+        XCTAssertTrue(dimmed.waitForExistence(timeout: 45), "The screen did not dim when idle.")
+        dimmed.tap()
+        XCTAssertTrue(dimmed.waitForNonExistence(timeout: 5), "A tap did not wake the screen.")
+
+        // A wrong PIN is refused; the right one leaves.
+        app.buttons["kioskAdmin"].tap()
+        let field = app.secureTextFields["kioskPIN"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("1111")
+        app.buttons["kioskLeave"].tap()
+        XCTAssertTrue(any(app, "kioskPINProblem").waitForExistence(timeout: 5), "A wrong PIN was not refused.")
+        field.tap()
+        field.typeText("2468")
+        app.buttons["kioskLeave"].tap()
+        let sidebar = app.buttons["layout traditional-faders"]
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, !sidebar.exists {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(sidebar.exists, "Leaving kiosk mode did not return to the app.")
     }
 }
