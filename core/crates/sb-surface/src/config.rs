@@ -34,6 +34,14 @@ pub struct SurfaceConfig {
     /// A button that, while held, makes other buttons speak instead of act (spec 10.3).
     #[serde(default)]
     pub preview_modifier: Option<String>,
+    /// A shared dashboard variable the surface sets to the channel number when a strip is
+    /// touched or selected, so screens follow the surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish: Option<String>,
+    /// A shared dashboard variable holding a channel number. When it changes, the bank moves
+    /// to show that channel, so the surface follows a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
 }
 
 /// The MIDI dialect of a surface.
@@ -324,4 +332,11 @@ pub enum Action {
     },
     /// Speaks the active layers and bank.
     WhereAmI,
+    /// Sets a shared dashboard variable when pressed. In `value`, `${n}` is the strip's channel.
+    SetVar {
+        /// Variable name.
+        name: String,
+        /// New value: a number, true or false, or text.
+        value: String,
+    },
 }

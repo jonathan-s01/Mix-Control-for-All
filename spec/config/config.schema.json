@@ -546,6 +546,14 @@
         "preview_modifier": {
           "type": "string",
           "description": "Hold this button and press another to hear it without acting."
+        },
+        "publish": {
+          "type": "string",
+          "description": "A shared dashboard variable the surface sets to the channel number when a strip is touched or selected, so screens follow the surface."
+        },
+        "follow": {
+          "type": "string",
+          "description": "A shared dashboard variable holding a channel number. When it changes the bank moves to show that channel, so the surface follows a screen."
         }
       }
     },
@@ -741,7 +749,8 @@
             "param",
             "speak",
             "bank",
-            "where_am_i"
+            "where_am_i",
+            "set_var"
           ]
         },
         "target": {
@@ -751,6 +760,14 @@
         "by": {
           "type": "integer",
           "description": "For bank: channels to move."
+        },
+        "name": {
+          "type": "string",
+          "description": "For set_var: the shared variable name."
+        },
+        "value": {
+          "type": "string",
+          "description": "For set_var: the new value; ${n} is the strip's channel."
         }
       },
       "allOf": [
@@ -782,6 +799,21 @@
           "then": {
             "required": [
               "by"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "set_var"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "name",
+              "value"
             ]
           }
         }

@@ -90,6 +90,29 @@ impl Server {
         *self.editor.lock().unwrap() = Editor::open(files);
     }
 
+    /// Messages for every client (config, lock and variable changes). Surfaces listen too.
+    pub fn notices(&self) -> tokio::sync::broadcast::Receiver<Message> {
+        self.notices.subscribe()
+    }
+
+    /// Sets a shared dashboard variable and tells every client, if it changed. The value is
+    /// text: a number, true or false, or words.
+    pub fn set_var(&self, name: &str, value: &str) {
+        let v = match value.trim() {
+            "true" => serde_json::json!(true),
+            "false" => serde_json::json!(false),
+            t => t
+                .parse::<f64>()
+                .map_or_else(|_| serde_json::json!(value), |n| serde_json::json!(n)),
+        };
+        let changed = self.vars.lock().unwrap().insert(name.to_string(), v.clone()).as_ref() != Some(&v);
+        if changed {
+            self.notify(Message::Vars {
+                values: std::collections::BTreeMap::from([(name.to_string(), v)]),
+            });
+        }
+    }
+
     fn notify(&self, m: Message) {
         let _ = self.notices.send(m);
     }
