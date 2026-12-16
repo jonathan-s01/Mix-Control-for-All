@@ -36,6 +36,9 @@ final class AppModel {
     var confirmation: Confirmation?
     /// The performance lock is on.
     var locked = false
+    /// Shared dashboard variables from the server (the "shared" scope), as text. Merge them
+    /// over the screen's own variables when resolving a dashboard.
+    var sharedVariables: [String: String] = [:]
     /// Bumped when custom panels change.
     var panelsRevision = 0
     /// The last parameter caught by learn mode.
@@ -367,6 +370,11 @@ final class AppModel {
         self.locked = locked
     }
 
+    func onVariables(_ values: [String: String]) {
+        sharedVariables.merge(values) { _, new in new }
+        panelsRevision += 1
+    }
+
     func onPanelsChanged() {
         panelsRevision += 1
     }
@@ -481,6 +489,10 @@ final class Listener: EventListener, @unchecked Sendable {
 
     func onLockState(locked: Bool) {
         Task { @MainActor [weak model] in model?.onLockState(locked) }
+    }
+
+    func onVariables(values: [String: String]) {
+        Task { @MainActor [weak model] in model?.onVariables(values) }
     }
 
     func onLearned(device: String, path: String, name: String) {

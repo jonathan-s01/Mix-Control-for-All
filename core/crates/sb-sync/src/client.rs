@@ -92,6 +92,8 @@ pub enum ClientEvent {
         /// The operations applied.
         ops: Vec<Json>,
     },
+    /// Shared dashboard variables arrived (all, or only the changed ones).
+    Vars(std::collections::BTreeMap<String, Json>),
     /// The performance lock changed.
     LockState {
         /// Locked.
@@ -499,6 +501,9 @@ async fn background(
                     rev: *rev,
                     ops: ops.clone(),
                 });
+            }
+            Message::Vars { values } => {
+                let _ = events.send(ClientEvent::Vars(values.clone()));
             }
             Message::LockState { locked, allow } => {
                 let _ = events.send(ClientEvent::LockState {
