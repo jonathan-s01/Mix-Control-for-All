@@ -56,3 +56,16 @@ test("steps values as the core does", () => {
 test("speaks meters as the core does", () => {
   check(vectors.meter, (c) => speakMeter(c.name, c.peak) === c.text || speakMeter(c.name, c.peak));
 });
+
+test("log numbers step by octave fractions, like the core", () => {
+  const def = {
+    kind: "number",
+    unit: "hz",
+    log: true,
+    range: { min: 20, max: 20000 },
+    steps: { fine: 1 / 12, coarse: 1 / 3 },
+  };
+  assert.ok(Math.abs(stepValue(def, 1000, 12, "fine") - 2000) < 1e-6);
+  assert.equal(stepValue(def, 1000, 100, "coarse"), 20000);
+  assert.equal(speakValue(def, 2000), "2 kilohertz");
+});
