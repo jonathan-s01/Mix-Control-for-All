@@ -16,7 +16,7 @@ mod rules;
 mod style;
 mod theme;
 
-pub use builtin::traditional_faders;
+pub use builtin::{builtin, builtin_list, focus, hud, scenes, sends_on_fader, traditional_faders};
 pub use check::{Issue, Severity, check};
 pub use color::{ContrastVerdict, Rgba, contrast_words};
 pub use edit::{EditError, Editor, HISTORY_KEPT, Op, unique_id};
