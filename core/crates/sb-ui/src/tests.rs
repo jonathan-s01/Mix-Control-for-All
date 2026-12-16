@@ -1004,3 +1004,82 @@ fn variables_are_declared_scoped_and_checked() {
     j.as_object_mut().unwrap().remove("variables");
     assert!(serde_json::from_value::<Dashboard>(j).unwrap().variables.is_empty());
 }
+
+#[test]
+fn every_builtin_dashboard_checks_clean_and_resolves() {
+    let themes = ThemeSet::builtin();
+    let fx = Fixture {
+        vars: env(&[("sel.channel", Value::Num(2.0)), ("bus.n", Value::Num(3.0))]),
+    };
+    for (id, name, _) in builtin_list() {
+        let d = builtin(id, "x32-main").unwrap();
+        let findings = check(&d, &themes);
+        assert!(
+            findings.is_empty(),
+            "{name}: {:?}",
+            findings.iter().map(Issue::speak).collect::<Vec<_>>()
+        );
+        let tree = resolve_view(
+            &d,
+            &themes,
+            "main",
+            d.screens[0].views[0].id.as_str(),
+            &fx,
+            &BTreeMap::new(),
+        );
+        assert!(tree.is_some(), "{name} does not resolve");
+        // Screen readers must be able to find every control: labels are filled in.
+        let mut missing = vec![];
+        fn walk(n: &RNode, missing: &mut Vec<String>) {
+            if n.kind.needs_label() && n.label.as_deref().is_none_or(str::is_empty) {
+                missing.push(n.id.clone());
+            }
+            n.children.iter().for_each(|c| walk(c, missing));
+        }
+        walk(&tree.unwrap(), &mut missing);
+        assert!(missing.is_empty(), "{name}: unlabelled {missing:?}");
+    }
+    assert!(builtin("nope", "x").is_none());
+    // Sends on fader points each strip at the chosen bus.
+    let d = sends_on_fader("x32-main");
+    let tree = resolve_view(&d, &themes, "main", "main", &fx, &BTreeMap::new()).unwrap();
+    let first = &tree.children[1].children[0];
+    assert_eq!(first.targets, ["x32-main:ch/01/send/03/level"]);
+}
+
+fn snapshot(name: &str, fresh: String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../spec/ui")
+        .join(name);
+    if std::env::var("SB_UPDATE_SCHEMAS").is_ok() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, fresh).unwrap();
+        return;
+    }
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(
+        saved, fresh,
+        "{name} is out of date. Run: SB_UPDATE_SCHEMAS=1 cargo test -p sb-ui schema"
+    );
+}
+
+#[test]
+fn schemas_match_the_saved_snapshots() {
+    snapshot("dashboard.schema.json", dashboard_schema());
+    snapshot("operation.schema.json", operation_schema());
+}
+
+#[test]
+fn builtin_dashboards_validate_against_the_schema() {
+    let schema: serde_json::Value = serde_json::from_str(&dashboard_schema()).unwrap();
+    let v = jsonschema::validator_for(&schema).expect("schema compiles");
+    for (id, name, _) in builtin_list() {
+        let json = serde_json::to_value(builtin(id, "x32-main").unwrap()).unwrap();
+        let errs: Vec<String> = v.iter_errors(&json).map(|e| e.to_string()).collect();
+        assert!(errs.is_empty(), "{name}: {errs:?}");
+    }
+    // And the schema rejects an unknown field, as the app does.
+    let mut bad = serde_json::to_value(traditional_faders("x")).unwrap();
+    bad["colour"] = serde_json::json!("red");
+    assert!(!v.is_valid(&bad));
+}

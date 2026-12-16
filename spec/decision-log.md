@@ -211,3 +211,11 @@ Reason: spec/dashboards.md section 6.1 and 8, hardware mapping and wall panels.
 ## 2026-12-16: Shared variables live on the server
 New protocol messages var_set (client to server) and vars (server to client, spec/protocol). The server keeps shared variable values in memory (not saved across restarts yet), sends all of them to a client when it subscribes, and sends only changed ones to everyone afterwards. Viewers cannot set them; names cannot hold spaces, braces or colons; values are numbers, true or false, or text. Apps merge them over their own variables for variables declared with scope shared. Screen and client scope stay on the device. Surfaces will set them from the server side next.
 Reason: Jonathan chose reach per variable; wall panels and surfaces must follow a shared selection.
+
+## 2026-12-16: Surfaces publish and follow shared variables
+A surface config can name a shared variable to publish (set to the channel number when a strip is touched or selected, so screens follow the surface) and one to follow (when it changes, the bank moves to the page holding that channel, announced, and does nothing if the channel is already on the strips, so nothing loops). A binding can also set any shared variable (action set_var, with ${n} for the strip's channel). The server wires both through its shared variable store. This gives the four sync modes in spec/dashboards.md section 8: set neither (independent), publish only (surface leads), follow only (screen leads), both.
+Reason: Jonathan wants hardware mapped to the dashboard, independent or synced with the iPad's screen.
+
+## 2026-12-16: Five built-in dashboards
+Traditional faders, Focus (one channel, everything, very large), Sends on fader (every input's send to the bus chosen by bus.n), Scenes and cues, and Surface HUD (large readout of the channel a surface publishes). All are ordinary dashboards that pass the checker; copy one to change it. sb-ffi lists them with builtin_dashboards().
+Reason: spec/dashboards.md section 10.

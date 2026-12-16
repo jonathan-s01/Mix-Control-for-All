@@ -16,7 +16,7 @@ mod rules;
 mod style;
 mod theme;
 
-pub use builtin::traditional_faders;
+pub use builtin::{builtin, builtin_list, focus, hud, scenes, sends_on_fader, traditional_faders};
 pub use check::{Issue, Severity, check};
 pub use color::{ContrastVerdict, Rgba, contrast_words};
 pub use edit::{EditError, Editor, HISTORY_KEPT, Op, unique_id};
@@ -29,6 +29,19 @@ pub use style::{
     update_newest_rule,
 };
 pub use theme::{ContrastReport, Theme, ThemeError, ThemeSet, builtin_themes};
+
+/// The JSON Schema for dashboard files, pretty printed. Generated from the model, so it cannot
+/// drift from what the app reads. A snapshot lives in spec/ui/dashboard.schema.json.
+pub fn dashboard_schema() -> String {
+    let s = schemars::schema_for!(Dashboard);
+    serde_json::to_string_pretty(&s).expect("schema serialises") + "\n"
+}
+
+/// The JSON Schema for edit operations (what the editor, and an AI, can send).
+pub fn operation_schema() -> String {
+    let s = schemars::schema_for!(Op);
+    serde_json::to_string_pretty(&s).expect("schema serialises") + "\n"
+}
 
 #[cfg(test)]
 mod tests;

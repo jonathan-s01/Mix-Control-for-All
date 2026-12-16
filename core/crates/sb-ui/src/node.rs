@@ -4,13 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::style::{SizeSpec, Style, StyleRule};
 
 /// What a node is: a container that arranges children, or a component from the fixed palette.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
     /// Row or column.
@@ -116,7 +117,7 @@ impl NodeKind {
 }
 
 /// What a control writes to or reads from.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Bind {
     /// Parameter IDs, or templates such as "x32-main:ch/{sel.channel:02}/mix/fader". Several
@@ -140,7 +141,7 @@ pub struct Bind {
 }
 
 /// Repeat a node over a group.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat {
     /// Group ID, such as "x32-main:group/inputs", or a list expression.
@@ -154,7 +155,7 @@ pub struct Repeat {
 }
 
 /// A rule: when something becomes true, do things.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     /// Condition expression.
@@ -170,7 +171,7 @@ pub struct Rule {
 }
 
 /// A node.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
     /// ID, unique in the dashboard.
@@ -263,7 +264,7 @@ impl Node {
 }
 
 /// A view: one page of a screen.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct View {
     /// ID.
@@ -278,7 +279,7 @@ pub struct View {
 }
 
 /// A screen: what one display shows.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Screen {
     /// ID.
@@ -299,7 +300,7 @@ pub struct Screen {
 }
 
 /// How far a variable reaches.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VarScope {
     /// Every screen and surface that uses this dashboard shares one value.
@@ -312,7 +313,7 @@ pub enum VarScope {
 }
 
 /// A local variable the dashboard uses (selection, mode, page, anything).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VarDecl {
     /// Name used in expressions, such as `sel.channel`.
@@ -327,7 +328,7 @@ pub struct VarDecl {
 }
 
 /// A dashboard file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dashboard {
     /// Format version.

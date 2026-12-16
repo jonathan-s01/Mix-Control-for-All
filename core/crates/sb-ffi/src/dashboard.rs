@@ -51,14 +51,35 @@ pub fn dashboard_themes() -> Vec<ThemeInfo> {
         .collect()
 }
 
+/// A built-in dashboard in the list.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BuiltinInfo {
+    /// ID for builtin_dashboard.
+    pub id: String,
+    /// Name to show and speak.
+    pub name: String,
+    /// One sentence about it.
+    pub about: String,
+}
+
+/// The built-in dashboards, in the order to list them.
+#[uniffi::export]
+pub fn builtin_dashboards() -> Vec<BuiltinInfo> {
+    sb_ui::builtin_list()
+        .into_iter()
+        .map(|(id, name, about)| BuiltinInfo {
+            id: id.into(),
+            name: name.into(),
+            about: about.into(),
+        })
+        .collect()
+}
+
 /// A built-in dashboard as JSON, bound to a device such as "x32-main". IDs:
 /// traditional-faders.
 #[uniffi::export]
 pub fn builtin_dashboard(id: String, device: String) -> Result<String, SwitchboardError> {
-    let d = match id.as_str() {
-        "traditional-faders" => sb_ui::traditional_faders(&device),
-        _ => return Err(fail(format!("There is no built-in dashboard called {id}."))),
-    };
+    let d = sb_ui::builtin(&id, &device).ok_or_else(|| fail(format!("There is no built-in dashboard called {id}.")))?;
     serde_json::to_string(&d).map_err(|e| fail(format!("Could not write the dashboard: {e}")))
 }
 

@@ -118,6 +118,7 @@ pub async fn keep_running(server: Arc<Server>, config: SurfaceConfig, backend: A
 pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink) {
     let mut surface = Surface::new(config.clone());
     let mut events = server.engine.subscribe();
+    let mut notices = server.notices();
     let Some(w) = world(&server, &config.device) else {
         tracing::warn!("Surface {}: there is no device called {}.", config.name, config.device);
         return;
@@ -141,6 +142,17 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, mut link: MidiLink)
                 let Some(bytes) = bytes else { return };
                 let Some(w) = world(&server, &config.device) else { continue };
                 let effects = surface.feed(&bytes, &w, now_ms());
+                drop(w);
+                if !apply(&server, &mut surface, &link, effects).await {
+                    return;
+                }
+            }
+            n = notices.recv() => {
+                let Ok(sb_sync::Message::Vars { values }) = n else { continue };
+                let Some(name) = config.follow.as_deref() else { continue };
+                let Some(channel) = values.get(name).and_then(|v| v.as_f64()) else { continue };
+                let Some(w) = world(&server, &config.device) else { continue };
+                let effects = surface.follow_channel(channel as u32, &w);
                 drop(w);
                 if !apply(&server, &mut surface, &link, effects).await {
                     return;
@@ -179,6 +191,7 @@ async fn apply(server: &Server, surface: &mut Surface, link: &MidiLink, effects:
                 }
             }
             Effect::Say { text, kind } => say(server, &config, text, kind),
+            Effect::SetVar { name, value } => server.set_var(&name, &value),
             Effect::Set { path, value } => {
                 let Ok(id) = ParamId::new(&config.device, &path) else {
                     continue;
