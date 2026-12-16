@@ -53,7 +53,7 @@ The fixed code is for testing only. Never use it on a shared network.
 
 ## Devices that are not mixers
 
-Home Assistant, lighting and Companion get a page for each of their groups, under Pages. Each kind of control is what you would expect: lights are switches, brightness is adjustable, and Companion buttons are buttons. With more than one device, choose between them with Device, under Server in the sidebar.
+Home Assistant, lighting and Companion get a page for each of their groups, under Pages. Each kind of control is what you would expect: lights are switches, brightness is adjustable, and Companion buttons are buttons. With more than one device, choose between them under Server in the sidebar.
 
 ## Custom panels
 

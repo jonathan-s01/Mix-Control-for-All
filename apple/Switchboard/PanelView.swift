@@ -103,23 +103,27 @@ struct PanelView: View {
                 }
                 Section {
                     SidebarHeading("Server").sidebarRow(selected: false)
-                    if model.devices.count > 1 {
-                        Picker("Device", selection: Binding(
-                            get: { model.deviceId ?? "" },
-                            set: { model.selectDevice($0) }
-                        )) {
-                            ForEach(model.devices, id: \.id) { d in
-                                Text(d.name).tag(d.id)
-                            }
-                        }
-                        .sidebarRow(selected: false)
-                    }
+                    // With several devices each row chooses one. Plain wrapping text: a system
+                    // picker or menu label here ignored Dynamic Type.
                     ForEach(model.devices, id: \.id) { d in
-                        // Plain wrapping text: a Label here was clipped and ignored Dynamic Type.
-                        Text("\(d.name), \(d.status)")
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("deviceStatus")
-                            .sidebarRow(selected: false)
+                        if model.devices.count > 1 {
+                            let current = d.id == model.deviceId
+                            Button {
+                                model.selectDevice(d.id)
+                            } label: {
+                                Text("\(d.name), \(d.status)")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                            .sidebarRow(selected: current)
+                            .accessibilityAddTraits(current ? .isSelected : [])
+                            .accessibilityHint("Shows this device's controls.")
+                            .accessibilityIdentifier("device \(d.id)")
+                        } else {
+                            Text("\(d.name), \(d.status)")
+                                .accessibilityIdentifier("deviceStatus")
+                                .sidebarRow(selected: false)
+                        }
                     }
                     Button("Disconnect", role: .destructive) { model.disconnect() }
                         .sidebarRow(selected: false)

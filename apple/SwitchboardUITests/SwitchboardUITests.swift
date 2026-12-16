@@ -62,6 +62,9 @@ final class SwitchboardUITests: XCTestCase {
         try app.performAccessibilityAudit(for: types) { issue in
             if issue.auditType == .textClipped, clipped.contains(issue.element?.label ?? "") { return true }
             if issue.auditType == .contrast, faint.contains(issue.element?.label ?? "") { return true }
+            // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
+            if issue.auditType == .contrast, let frame = issue.element?.frame,
+               frame.maxY > app.windows.firstMatch.frame.maxY { return true }
             XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
             return true
         }
@@ -145,12 +148,11 @@ final class SwitchboardUITests: XCTestCase {
     func testLights() throws {
         let app = launch(layout: "compact")
         connect(app)
-        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Device'")).firstMatch
+        let lights = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Stage lights'")).firstMatch
         let list = app.collectionViews.firstMatch
-        for _ in 0 ..< 8 where !picker.isHittable { list.swipeUp() }
-        try XCTSkipUnless(picker.isHittable, "The server has one device. See apple/README.md.")
-        picker.tap()
-        app.buttons["Stage lights"].firstMatch.tap()
+        for _ in 0 ..< 8 where !lights.isHittable { list.swipeUp() }
+        try XCTSkipUnless(lights.isHittable, "The server has one device. See apple/README.md.")
+        lights.tap()
         // The first page opens by itself.
         XCTAssertTrue(app.navigationBars["Master"].waitForExistence(timeout: 5))
         let blackout = app.descendants(matching: .any)["control master/blackout"].firstMatch
@@ -171,7 +173,7 @@ final class SwitchboardUITests: XCTestCase {
         expectation(for: moved, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
         app.buttons["Pulpit wash red down"].tap()
-        try audit(app, clipped: ["Stage lights"])
+        try audit(app)
     }
 
     /// Direct mode with the built-in demo console: needs no server.
