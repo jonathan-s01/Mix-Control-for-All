@@ -548,3 +548,259 @@ fn resolve_hides_nodes_and_applies_rules() {
     let json = serde_json::to_string(&shown).unwrap();
     assert_eq!(serde_json::from_str::<RNode>(&json).unwrap(), shown);
 }
+
+fn editing() -> Editor {
+    Editor::new(traditional_faders("x32-main"))
+}
+
+#[test]
+fn edit_add_move_remove_with_undo_redo() {
+    let mut e = editing();
+    let before = e.dashboard().clone();
+    let said = e
+        .apply(Op::AddNode {
+            parent: "panel".into(),
+            index: Some(0),
+            node: Node::new("x", NodeKind::Button).labelled("Panic mute"),
+        })
+        .unwrap();
+    assert!(
+        said.contains("Added button Panic mute to panel") && said.contains("position 1 of 10"),
+        "{said}"
+    );
+    assert!(e.can_undo() && !e.can_redo());
+    assert_eq!(e.dashboard().screens[0].views[0].root.children[0].children[0].id, "x");
+
+    // A duplicate ID gets a fresh one rather than failing.
+    e.apply(Op::AddNode {
+        parent: "panel".into(),
+        index: None,
+        node: Node::new("x", NodeKind::Button).labelled("Panic mute"),
+    })
+    .unwrap();
+    let ids = {
+        let mut v = vec![];
+        e.dashboard().screens[0].views[0]
+            .root
+            .walk("", &mut |_, n| v.push(n.id.clone()));
+        v
+    };
+    assert!(ids.contains(&"panic-mute".to_string()));
+
+    assert!(
+        e.apply(Op::Nudge { id: "x".into(), by: -1 })
+            .unwrap_err()
+            .0
+            .contains("already first")
+    );
+    assert!(
+        e.apply(Op::Nudge { id: "x".into(), by: 1 })
+            .unwrap()
+            .contains("position 2 of 11")
+    );
+    assert!(
+        e.apply(Op::MoveNode {
+            id: "x".into(),
+            parent: "gain".into(),
+            index: None
+        })
+        .unwrap_err()
+        .0
+        .contains("cannot hold")
+    );
+    assert!(
+        e.apply(Op::MoveNode {
+            id: "panel".into(),
+            parent: "panel".into(),
+            index: None
+        })
+        .unwrap_err()
+        .0
+        .contains("inside itself")
+    );
+    assert!(
+        e.apply(Op::Remove { id: "root".into() })
+            .unwrap_err()
+            .0
+            .contains("top of the view")
+    );
+    e.apply(Op::MoveNode {
+        id: "x".into(),
+        parent: "body".into(),
+        index: Some(0),
+    })
+    .unwrap();
+    e.apply(Op::Remove { id: "x".into() }).unwrap();
+
+    while e.undo().is_some() {}
+    assert_eq!(e.dashboard(), &before);
+    assert!(!e.can_undo() && e.can_redo());
+    assert!(e.redo().is_some());
+    // A new edit clears redo.
+    e.apply(Op::SetLabel {
+        id: "gain".into(),
+        label: Some("Preamp gain".into()),
+    })
+    .unwrap();
+    assert!(!e.can_redo());
+}
+
+#[test]
+fn edit_failures_change_nothing() {
+    let mut e = editing();
+    let before = e.dashboard().clone();
+    assert!(
+        e.apply(Op::Remove { id: "nope".into() })
+            .unwrap_err()
+            .0
+            .contains("no item with the ID nope")
+    );
+    assert!(
+        e.apply(Op::SetVisible {
+            id: "gain".into(),
+            expr: Some("{a} ==".into())
+        })
+        .is_err()
+    );
+    assert!(
+        e.apply(Op::RemoveRule {
+            id: "gain".into(),
+            number: 1
+        })
+        .unwrap_err()
+        .0
+        .contains("no rule 1")
+    );
+    assert!(
+        e.apply(Op::RemoveScreen { id: "main".into() })
+            .unwrap_err()
+            .0
+            .contains("at least one screen")
+    );
+    assert!(
+        e.apply(Op::Rename {
+            screen: "main".into(),
+            view: None,
+            name: " ".into()
+        })
+        .is_err()
+    );
+    assert_eq!(e.dashboard(), &before);
+    assert!(!e.can_undo());
+}
+
+#[test]
+fn edit_style_rules_size_rules_and_screens() {
+    let mut e = editing();
+    e.apply(Op::SetSize {
+        id: "gain".into(),
+        size: Some(SizeSpec::Named(NamedSize::Huge)),
+    })
+    .unwrap();
+    e.apply(Op::SetStyle {
+        id: "gain".into(),
+        patch: Style {
+            background: Some("accent".into()),
+            ..Style::default()
+        },
+    })
+    .unwrap();
+    e.apply(Op::StyleRule {
+        id: "panel".into(),
+        selector: Selector::Kind("toggle".into()),
+        patch: Style {
+            background: Some("danger".into()),
+            ..Style::default()
+        },
+    })
+    .unwrap();
+    let said = e
+        .apply(Op::StyleRule {
+            id: "panel".into(),
+            selector: Selector::Kind("toggle".into()),
+            patch: Style {
+                size: Some(SizeSpec::Points(80.0)),
+                ..Style::default()
+            },
+        })
+        .unwrap();
+    assert!(said.contains("There are now 1"), "{said}");
+    e.apply(Op::AddRule {
+        id: "gain".into(),
+        rule: Rule {
+            when: "{sel.channel} > 8".into(),
+            for_ms: None,
+            then: vec![serde_json::json!({"announce": "Upper bank"})],
+        },
+    })
+    .unwrap();
+    e.apply(Op::SetProp {
+        id: "bank".into(),
+        key: "columns".into(),
+        value: Some(serde_json::json!(4)),
+    })
+    .unwrap();
+    e.apply(Op::SetTheme {
+        screen: Some("main".into()),
+        theme: Some("yellow-on-black".into()),
+    })
+    .unwrap();
+    e.apply(Op::SetVisible {
+        id: "gate".into(),
+        expr: Some("{mode} == 'show'".into()),
+    })
+    .unwrap();
+
+    let second = Screen {
+        id: "wall".into(),
+        name: "Wall panel".into(),
+        theme: None,
+        clients: vec![],
+        views: vec![View {
+            id: "wall-home".into(),
+            title: "Home".into(),
+            root: Node::new("wall-root", NodeKind::Stack),
+            styles: vec![],
+        }],
+        styles: vec![],
+    };
+    e.apply(Op::AddScreen { screen: second.clone() }).unwrap();
+    assert!(e.apply(Op::AddScreen { screen: second }).is_err());
+    e.apply(Op::Rename {
+        screen: "wall".into(),
+        view: Some("wall-home".into()),
+        name: "Lobby".into(),
+    })
+    .unwrap();
+    e.apply(Op::Duplicate { id: "panel".into() }).unwrap();
+    // The duplicate has fresh IDs all the way down, so the dashboard still checks clean.
+    let issues = check(e.dashboard(), &ThemeSet::builtin());
+    assert!(
+        issues.iter().all(|i| i.severity != Severity::Error),
+        "{:?}",
+        issues.iter().map(Issue::speak).collect::<Vec<_>>()
+    );
+    // And it round-trips as a file.
+    let text = serde_json::to_string(e.dashboard()).unwrap();
+    assert_eq!(&serde_json::from_str::<Dashboard>(&text).unwrap(), e.dashboard());
+    // Ops themselves are plain data, so a UI or an AI can send them.
+    let op: Op = serde_json::from_str(r#"{"op":"set_label","id":"gain","label":"Preamp"}"#).unwrap();
+    assert!(e.apply(op).unwrap().contains("Renamed to Preamp"));
+}
+
+#[test]
+fn history_is_capped() {
+    let mut e = editing();
+    for i in 0..(HISTORY_KEPT + 20) {
+        e.apply(Op::SetLabel {
+            id: "gain".into(),
+            label: Some(format!("Gain {i}")),
+        })
+        .unwrap();
+    }
+    let mut n = 0;
+    while e.undo().is_some() {
+        n += 1;
+    }
+    assert_eq!(n, HISTORY_KEPT);
+}

@@ -8,6 +8,7 @@
 mod builtin;
 mod check;
 mod color;
+mod edit;
 mod expr;
 mod node;
 mod render;
@@ -17,6 +18,7 @@ mod theme;
 pub use builtin::traditional_faders;
 pub use check::{Issue, Severity, check};
 pub use color::{ContrastVerdict, Rgba, contrast_words};
+pub use edit::{EditError, Editor, HISTORY_KEPT, Op, unique_id};
 pub use expr::{Env, Expr, ExprError, Value, interpolate};
 pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, View};
 pub use render::{Item, RNode, ROutline, RPart, RText, Source, resolve_view};
