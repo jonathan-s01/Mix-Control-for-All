@@ -822,4 +822,144 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(any(app, "ddisplay note").waitForExistence(timeout: 5))
         XCTAssertFalse(xy.exists, "The hidden tab is still in the accessibility tree.")
     }
+
+    // MARK: Variables
+
+    /// Two screens, each with a selector for a shared, a per-device and a per-screen variable.
+    private static func variablesLayout() -> String {
+        func screen(_ id: String) -> String {
+            """
+            {"id": "\(id)", "name": "Screen \(id)", "views": [{"id": "v", "title": "Main", "root": {"id": "root-\(id)", "kind": "stack", "children": [
+              {"id": "mode-\(id)", "kind": "selector", "label": "Mode", "bind": {"targets": [], "sets": "mode"},
+               "props": {"options": [{"value": "setup", "label": "Setup"}, {"value": "show", "label": "Show"}]}},
+              {"id": "size-\(id)", "kind": "selector", "label": "Size", "bind": {"targets": [], "sets": "size"},
+               "props": {"options": [{"value": "small", "label": "Small"}, {"value": "big", "label": "Big"}]}},
+              {"id": "part-\(id)", "kind": "selector", "label": "Part", "bind": {"targets": [], "sets": "part"},
+               "props": {"options": [{"value": "one", "label": "One"}, {"value": "two", "label": "Two"}]}}]}}]}
+            """
+        }
+        return """
+        {"version": 1, "id": "ui-test-layout", "name": "UI test variables",
+         "variables": [
+           {"name": "mode", "label": "Mode", "scope": "shared", "default": "setup"},
+           {"name": "size", "label": "Size", "scope": "client", "default": "small"},
+           {"name": "part", "label": "Part", "scope": "screen", "default": "one"}],
+         "screens": [\(screen("a")), \(screen("b"))]}
+        """
+    }
+
+    private func openTestLayout(_ app: XCUIApplication, _ name: String) {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !row.isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        XCTAssertTrue(row.isHittable, "\(name) is not in Layouts.")
+        row.tap()
+    }
+
+    /// The chosen option of a selector, from which choice says "chosen".
+    private func chosen(_ app: XCUIApplication, _ selector: String) -> String? {
+        let c = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND value == 'chosen'", "dchoice \(selector) ")).firstMatch
+        guard c.waitForExistence(timeout: 5) else { return nil }
+        return c.identifier.split(separator: " ").last.map(String.init)
+    }
+
+    private func pick(_ app: XCUIApplication, _ selector: String, _ value: String) {
+        let b = app.buttons["dchoice \(selector) \(value)"]
+        revealInLayout(app, b)
+        b.tap()
+        let done = NSPredicate(format: "value == 'chosen'")
+        expectation(for: done, evaluatedWith: b)
+        waitForExpectations(timeout: 5)
+    }
+
+    /// Per-screen values stay on their screen, per-device values follow to other screens and
+    /// survive a relaunch, and shared values are kept by the server across a relaunch.
+    func testVariableReach() throws {
+        var app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        connect(app)
+        openTestLayout(app, "UI test variables")
+        XCTAssertNotNil(chosen(app, "mode-a"), "The layout did not open.")
+        let mode = chosen(app, "mode-a") == "show" ? "setup" : "show"
+        let size = chosen(app, "size-a") == "big" ? "small" : "big"
+        XCTAssertEqual(chosen(app, "part-a"), "one", "Per-screen values start at the default.")
+        pick(app, "mode-a", mode)
+        pick(app, "size-a", size)
+        pick(app, "part-a", "two")
+        sleep(1)
+
+        // Screen b: shared and per-device values follow, the per-screen one does not.
+        app.buttons["screen b"].tap()
+        XCTAssertEqual(chosen(app, "mode-b"), mode, "The shared value did not follow to screen b.")
+        XCTAssertEqual(chosen(app, "size-b"), size, "The per-device value did not follow to screen b.")
+        XCTAssertEqual(chosen(app, "part-b"), "one", "The per-screen value leaked to screen b.")
+        app.buttons["screen a"].tap()
+        XCTAssertEqual(chosen(app, "part-a"), "two", "Screen a lost its own value.")
+        try audit(app)
+
+        // Relaunch: shared comes back from the server, per-device from this device.
+        app.terminate()
+        app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        connect(app)
+        openTestLayout(app, "UI test variables")
+        XCTAssertEqual(chosen(app, "mode-a"), mode, "The server did not keep the shared value.")
+        XCTAssertEqual(chosen(app, "size-a"), size, "This device did not keep its value.")
+        XCTAssertEqual(chosen(app, "part-a"), "one", "Per-screen values start again at the default.")
+    }
+
+    /// The editor's Variables section: sentences, change reach, add and remove, with an audit.
+    func testVariablesInEditor() throws {
+        let app = launch(layout: "compact", testLayout: Self.variablesLayout())
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        openTestLayout(app, "UI test variables")
+        let edit = app.buttons["editLayout"]
+        waitHittable(edit, "Edit layout")
+        edit.tap()
+        XCTAssertTrue(app.buttons["editor undo"].waitForExistence(timeout: 10))
+        let part = any(app, "variable part")
+        reveal(app, part)
+        XCTAssertEqual(part.label, "Part, part, separate on each screen, starts at one.")
+        let shared = app.buttons["variable reach part shared"]
+        reveal(app, shared)
+        shared.tap()
+        expectation(for: NSPredicate(format: "label CONTAINS 'shared by every screen'"), evaluatedWith: part)
+        waitForExpectations(timeout: 5)
+        // Audit with the Variables section high on the screen, so growing text has room.
+        for _ in 0..<4 { app.swipeUp() }
+        sleep(1)
+        try audit(app)
+
+        let add = app.buttons["editor add variable"]
+        reveal(app, add)
+        add.tap()
+        let name = app.textFields["variable name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("night")
+        let label = app.textFields["variable label"]
+        label.tap()
+        label.typeText("Night mode")
+        let initial = app.textFields["variable initial"]
+        initial.tap()
+        initial.typeText("false")
+        app.buttons["variable new reach client"].tap()
+        sleep(1)
+        try audit(app)
+        let addButton = app.buttons["variable add"]
+        reveal(app, addButton)
+        addButton.tap()
+        XCTAssertTrue(addButton.waitForNonExistence(timeout: 5), "The new variable sheet did not close.")
+        let night = any(app, "variable night")
+        reveal(app, night)
+        XCTAssertEqual(night.label, "Night mode, night, separate on each device, starts at false.")
+        let remove = app.buttons["variable remove night"]
+        reveal(app, remove)
+        remove.tap()
+        XCTAssertTrue(night.waitForNonExistence(timeout: 5), "The variable was not removed.")
+    }
 }

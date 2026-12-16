@@ -371,7 +371,13 @@ final class AppModel {
     }
 
     func onVariables(_ values: [String: String]) {
-        sharedVariables.merge(values) { _, new in new }
+        // Whole numbers come back from the server as "3.0"; keep them as "3", as controls
+        // write them, so a selected channel still matches its strip.
+        let tidy = values.mapValues { v in
+            if let d = Double(v), d == d.rounded(), abs(d) < 1e15, v.contains(".") { return String(Int(d)) }
+            return v
+        }
+        sharedVariables.merge(tidy) { _, new in new }
         panelsRevision += 1
     }
 

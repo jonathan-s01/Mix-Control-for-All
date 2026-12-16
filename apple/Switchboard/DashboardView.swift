@@ -242,6 +242,9 @@ struct DashboardView: View {
     @State private var ruleStyles = "{}"
     /// A theme a rule switched to, until the layout is opened again.
     @State private var ruleTheme: String?
+    /// Variables the layout declares, and screen-scope values per screen.
+    @State private var declared: [DeclaredVariable] = []
+    @State private var screenValues: [String: [String: String]] = [:]
 
     init(key: String, onOpen: @escaping (String) -> Void = { _ in }, onDeleted: @escaping () -> Void = {},
          kiosk: KioskSettings? = nil, homeToken: Int = 0) {
@@ -310,9 +313,14 @@ struct DashboardView: View {
         .environmentObject(ctx)
         .onAppear { load() }
         .onChange(of: themeOverride) { _, _ in refresh() }
-        .onChange(of: screenId) { _, _ in refresh() }
+        .onChange(of: screenId) { _, _ in
+            applyVariables()
+            refresh()
+        }
+        .onChange(of: model.sharedVariables) { _, _ in applyVariables() }
         .onChange(of: viewId) { _, _ in refresh() }
-        .onChange(of: ctx.variables) { _, _ in
+        .onChange(of: ctx.variables) { _, new in
+            keepVariables(new)
             runRules()
             resolved = resolve()
         }
@@ -414,6 +422,7 @@ struct DashboardView: View {
         meta = DashboardMeta.of(json)
         if json != layoutJSON {
             layoutJSON = json
+            declared = DeclaredVariable.of(json)
             runner = RuleRunner()
             ruleStyles = "{}"
         }
@@ -422,6 +431,7 @@ struct DashboardView: View {
             viewId = k.homeView
         }
         if !(meta?.screens.contains { $0.id == screenId } ?? false) { screenId = meta?.screens.first?.id ?? "" }
+        applyVariables()
         refresh()
     }
 
@@ -453,6 +463,45 @@ struct DashboardView: View {
     }
 
     enum Resolved: Equatable { case success(RNode), failure(String) }
+
+    // MARK: Variables
+
+    /// What a declared variable holds now, from where its reach keeps it.
+    private func stored(_ v: DeclaredVariable) -> String {
+        switch v.scope {
+        case "shared": model.sharedVariables[v.name] ?? v.initial
+        case "client": DeviceVariables.all(key)[v.name] ?? v.initial
+        default: screenValues[screenId]?[v.name] ?? v.initial
+        }
+    }
+
+    /// Puts each declared variable's kept value into the tree's variables.
+    private func applyVariables() {
+        guard !declared.isEmpty else { return }
+        var vars = ctx.variables
+        for v in declared { vars[v.name] = stored(v) }
+        if vars != ctx.variables { ctx.variables = vars }
+    }
+
+    /// A control or rule changed variables: keep each declared one where its reach says.
+    private func keepVariables(_ vars: [String: String]) {
+        for v in declared {
+            guard let value = vars[v.name], value != stored(v) else { continue }
+            switch v.scope {
+            case "shared":
+                model.sharedVariables[v.name] = value
+                do {
+                    try model.client?.setSharedVariable(name: v.name, value: value)
+                } catch {
+                    model.announcer.say(AppModel.message(error), priority: .high)
+                }
+            case "client":
+                DeviceVariables.set(key, v.name, value)
+            default:
+                screenValues[screenId, default: [:]][v.name] = value
+            }
+        }
+    }
 
     // MARK: Rules
 

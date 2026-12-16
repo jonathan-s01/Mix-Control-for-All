@@ -18,6 +18,8 @@ final class LayoutEditing {
     private(set) var canUndo = false
     private(set) var canRedo = false
     private(set) var problem: String?
+    /// The variables the layout declares.
+    private(set) var variables: [DeclaredVariable] = []
     /// Bumped after every change, so open detail screens reload.
     private(set) var revision = 0
     /// The row VoiceOver should land on after a change.
@@ -46,6 +48,7 @@ final class LayoutEditing {
         rows = editor?.outline() ?? []
         canUndo = editor?.canUndo() ?? false
         canRedo = editor?.canRedo() ?? false
+        variables = (try? editor?.toJson()).map(DeclaredVariable.of) ?? []
         revision += 1
     }
 
@@ -197,12 +200,14 @@ enum EditorSheet: Identifiable {
     case add(parent: String, index: Int?, place: String)
     case moveInto(OutlineRow)
     case screenTheme(String)
+    case addVariable
 
     var id: String {
         switch self {
         case let .add(p, i, _): "add \(p) \(i ?? -1)"
         case let .moveInto(r): "move \(r.id)"
         case let .screenTheme(s): "theme \(s)"
+        case .addVariable: "add variable"
         }
     }
 }
@@ -284,6 +289,7 @@ struct DashboardEditorView: View {
                 Text("Each row has actions. With VoiceOver, swipe up or down on a row to hear them. Or choose the row's Actions button.")
                     .fixedSize(horizontal: false, vertical: true)
             }
+            VariablesSection(editing: e) { sheet = .addVariable }
         }
         .onChange(of: e.focus) { _, f in
             guard let f else { return }
@@ -436,6 +442,10 @@ struct DashboardEditorView: View {
     @ViewBuilder
     private func sheetView(_ s: EditorSheet, _ e: LayoutEditing) -> some View {
         switch s {
+        case .addVariable:
+            VariableForm { decl in
+                if e.apply(["op": "add_variable", "decl": decl]) { sheet = nil }
+            }
         case let .add(parent, index, place):
             AddItemView(place: place) { node in
                 var op: [String: Any] = ["op": "add_node", "parent": parent, "node": node]
