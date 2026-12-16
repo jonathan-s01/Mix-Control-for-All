@@ -283,6 +283,11 @@ fn node(ctx: &mut Ctx<'_>, ids: &mut BTreeSet<String>, path: &str, n: &Node) {
     }
     for r in &n.rules {
         ctx.expr(path, "rule condition", &r.when);
+        for a in &r.then {
+            if let Err(m) = crate::rules::parse_action(a) {
+                ctx.push(Severity::Error, path, format!("In the rule \"{}\": {m}", r.when));
+            }
+        }
         if r.then.is_empty() {
             ctx.push(
                 Severity::Warning,

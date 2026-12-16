@@ -412,7 +412,8 @@ mod tests {
         assert_eq!(rows[1].spoken, "View Mix");
         let gain = rows.iter().find(|r| r.id == "gain").unwrap();
         assert!(
-            gain.spoken.starts_with("knob Gain, large, bound to 1 target, position 2 of 9"),
+            gain.spoken
+                .starts_with("knob Gain, large, bound to 1 target, position 2 of 9"),
             "{}",
             gain.spoken
         );

@@ -375,6 +375,7 @@ fn checker_reads_expressions_and_colours() {
     f.rules.push(Rule {
         when: "1 +".into(),
         for_ms: None,
+        cooldown_ms: None,
         then: vec![],
     });
     let e = errors(&dash(Node::new("root", NodeKind::Stack).with(f)));
@@ -730,6 +731,7 @@ fn edit_style_rules_size_rules_and_screens() {
         rule: Rule {
             when: "{sel.channel} > 8".into(),
             for_ms: None,
+            cooldown_ms: None,
             then: vec![serde_json::json!({"announce": "Upper bank"})],
         },
     })
@@ -803,4 +805,120 @@ fn history_is_capped() {
         n += 1;
     }
     assert_eq!(n, HISTORY_KEPT);
+}
+
+struct Vars(BTreeMap<String, Value>);
+
+impl Env for Vars {
+    fn get(&self, name: &str) -> Option<Value> {
+        self.0.get(name).cloned()
+    }
+}
+
+fn rule_dash(rule: Rule) -> Dashboard {
+    let mut f = fader("f", Some("Main"));
+    f.rules.push(rule);
+    dash(Node::new("root", NodeKind::Stack).with(f))
+}
+
+#[test]
+fn rules_hold_styles_and_fire_effects_once() {
+    let d = rule_dash(Rule {
+        when: "{level} > -3".into(),
+        for_ms: Some(200),
+        cooldown_ms: Some(1000),
+        then: vec![
+            serde_json::json!({"style": {"outline": {"color": "danger", "width": 6.0}}}),
+            serde_json::json!({"announce": "Main clipping"}),
+            serde_json::json!({"set": {"mode": "alert"}}),
+        ],
+    });
+    let mut eng = RuleEngine::new();
+    let v = |l: f64| Vars(env(&[("level", Value::Num(l))]));
+    // Not yet true.
+    assert_eq!(eng.tick(&d, &v(-10.0), 0), Tick::default());
+    // True, but not held long enough.
+    assert_eq!(eng.tick(&d, &v(0.0), 100), Tick::default());
+    // Held: style on, effects fire once.
+    let t = eng.tick(&d, &v(0.0), 400);
+    assert_eq!(t.styles["f"].len(), 1);
+    assert_eq!(
+        t.effects,
+        vec![
+            Effect::Announce("Main clipping".into()),
+            Effect::Set {
+                name: "mode".into(),
+                value: Value::Text("alert".into())
+            }
+        ]
+    );
+    // Still true: style stays, effects do not repeat.
+    let t = eng.tick(&d, &v(0.0), 600);
+    assert_eq!(t.styles["f"].len(), 1);
+    assert!(t.effects.is_empty());
+    // Goes false then true again inside the cooldown: style comes back, speech waits.
+    eng.tick(&d, &v(-20.0), 700);
+    assert_eq!(eng.tick(&d, &v(0.0), 800), Tick::default());
+    let t = eng.tick(&d, &v(0.0), 1100);
+    assert!(t.effects.is_empty() && !t.styles.is_empty());
+    eng.tick(&d, &v(-20.0), 1200);
+    eng.tick(&d, &v(0.0), 1300);
+    let t = eng.tick(&d, &v(0.0), 1600);
+    assert_eq!(t.effects.len(), 2, "fires again after the cooldown");
+    // A missing variable counts as not holding.
+    assert_eq!(eng.tick(&d, &Vars(BTreeMap::new()), 2000), Tick::default());
+}
+
+#[test]
+fn rule_styles_reach_the_resolved_tree() {
+    let mut d = rule_dash(Rule {
+        when: "{level} > -3".into(),
+        for_ms: None,
+        cooldown_ms: None,
+        then: vec![serde_json::json!({"style": {"background": "danger"}})],
+    });
+    d.screens[0].id = "main".into();
+    d.screens[0].views[0].id = "mix".into();
+    let fx = Fixture {
+        vars: env(&[("level", Value::Num(0.0))]),
+    };
+    let mut eng = RuleEngine::new();
+    let tick = eng.tick(&d, &fx, 0);
+    let t = ThemeSet::builtin();
+    let tree = resolve_view_with_state(&d, &t, "main", "mix", &fx, &BTreeMap::new(), &tick.styles).unwrap();
+    assert_eq!(tree.children[0].background.as_deref(), Some("#FF7070"));
+    let plain = resolve_view(&d, &t, "main", "mix", &fx, &BTreeMap::new()).unwrap();
+    assert_eq!(plain.children[0].background, None);
+}
+
+#[test]
+fn actions_parse_and_bad_ones_are_errors() {
+    let ok = |j: serde_json::Value| parse_action(&j).unwrap();
+    assert_eq!(
+        ok(serde_json::json!({"go_to_view": "setup"})),
+        Action::GoToView("setup".into())
+    );
+    assert_eq!(
+        ok(serde_json::json!({"set_theme": "calm"})),
+        Action::SetTheme("calm".into())
+    );
+    assert!(matches!(
+        ok(serde_json::json!({"set_param": {"target": "x:a", "value": 1}})),
+        Action::SetParam { .. }
+    ));
+    assert!(
+        parse_action(&serde_json::json!({"explode": 1}))
+            .unwrap_err()
+            .contains("no action called explode")
+    );
+    assert!(parse_action(&serde_json::json!({"announce": 3})).is_err());
+    assert!(parse_action(&serde_json::json!({"set": {"a": [1]}})).is_err());
+    assert!(parse_action(&serde_json::json!({"a": 1, "b": 2})).is_err());
+    let d = rule_dash(Rule {
+        when: "{a} > 1".into(),
+        for_ms: None,
+        cooldown_ms: None,
+        then: vec![serde_json::json!({"explode": 1})],
+    });
+    assert!(errors(&d).iter().any(|m| m.contains("no action called explode")));
 }
