@@ -364,7 +364,7 @@ final class SwitchboardUITests: XCTestCase {
         let label = app.textFields["new label"]
         XCTAssertTrue(label.waitForExistence(timeout: 5))
         label.tap()
-        label.typeText("Test fader")
+        label.typeText("Test fader\n")
         app.buttons["new target"].tap()
         let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pick strip'")).firstMatch
         waitHittable(strip, "A channel to bind")
@@ -373,6 +373,7 @@ final class SwitchboardUITests: XCTestCase {
         waitHittable(param, "A parameter")
         param.tap()
         let addButton = app.buttons["new add"]
+        reveal(app, addButton)
         waitHittable(addButton, "The Add button")
         addButton.tap()
 
@@ -417,8 +418,11 @@ final class SwitchboardUITests: XCTestCase {
         reveal(app, viewRow)
         XCTAssertTrue(viewRow.waitForExistence(timeout: 5), "The new view did not appear.")
         let undo = app.buttons["editor undo"]
-        app.swipeDown()
-        app.swipeDown()
+        var up = 0
+        while up < 12, !(undo.exists && undo.isHittable) {
+            app.swipeDown()
+            up += 1
+        }
         waitHittable(undo, "Undo")
         undo.tap()
         XCTAssertTrue(viewRow.waitForNonExistence(timeout: 5), "Undo did not remove the view.")

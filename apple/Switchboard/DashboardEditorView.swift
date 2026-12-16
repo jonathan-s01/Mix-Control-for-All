@@ -255,11 +255,11 @@ struct DashboardEditorView: View {
                 Text(p)
             }
             Section {
-                Button("Undo") { e.undo() }
-                    .disabled(!e.canUndo)
+                // Never dimmed: dimmed text is hard to read. When there is nothing to undo, the
+                // row says so and pressing it says so too.
+                Button(e.canUndo ? "Undo" : "Undo, nothing to undo yet") { e.undo() }
                     .accessibilityIdentifier("editor undo")
-                Button("Redo") { e.redo() }
-                    .disabled(!e.canRedo)
+                Button(e.canRedo ? "Redo" : "Redo, nothing to redo") { e.redo() }
                     .accessibilityIdentifier("editor redo")
                 Button("Check for problems") { model.announcer.say(e.check(), priority: .high) }
                     .accessibilityIdentifier("editor check")
@@ -267,10 +267,11 @@ struct DashboardEditorView: View {
                     model.announcer.say(e.save() ?? "Saved \(e.name).", priority: .high)
                 }
                 .accessibilityIdentifier("editor save")
-            } footer: {
-                SectionNote("Every change is saved as you make it, unless the layout has an error. Undo and Redo step through your changes.")
+                Text("Every change is saved as you make it, unless the layout has an error. Undo and Redo step through your changes.")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
+                SectionHeader("Screens, views and items")
                 ForEach(e.rows, id: \.self) { r in
                     row(r, e)
                 }
@@ -282,8 +283,6 @@ struct DashboardEditorView: View {
                 .accessibilityIdentifier("editor add screen")
                 Text("Each row has actions. With VoiceOver, swipe up or down on a row to hear them. Or choose the row's Actions button.")
                     .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                SectionHeader("Screens, views and items")
             }
         }
         .onChange(of: e.focus) { _, f in
@@ -541,15 +540,15 @@ struct NewItemForm: View {
     var body: some View {
         Form {
             Section {
+                SectionHeader("Label")
                 TextField("Label", text: $label)
                     .accessibilityIdentifier("new label")
                 Text(kind.interactive ? "What VoiceOver says for it, such as Vocal." : "Optional.")
                     .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                SectionHeader("Label")
             }
             if kind.interactive {
                 Section {
+                    SectionHeader("Controls")
                     Button {
                         picking = true
                     } label: {
@@ -562,8 +561,6 @@ struct NewItemForm: View {
                             .accessibilityHint("When on, it controls whichever channel is selected instead of this one.")
                             .accessibilityIdentifier("new follows")
                     }
-                } header: {
-                    SectionHeader("Controls")
                 }
             }
             Section {
@@ -681,16 +678,16 @@ struct NodeDetailsView: View {
     var body: some View {
         Form {
             Section {
+                SectionHeader("Label")
                 TextField("Label", text: $label)
                     .onSubmit { apply(["op": "set_label", "id": id, "label": label.isEmpty ? NSNull() : label]) }
                     .accessibilityIdentifier("detail label")
                 Button("Apply label") { apply(["op": "set_label", "id": id, "label": label.isEmpty ? NSNull() : label]) }
                     .accessibilityIdentifier("detail apply label")
-            } header: {
-                SectionHeader("Label")
             }
             sizeSection
             Section {
+                SectionHeader("Visible when")
                 TextField("Visible when, such as sel.channel == 1", text: $visible)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -700,17 +697,14 @@ struct NodeDetailsView: View {
                     Text(visibleProblem).accessibilityIdentifier("detail visible problem")
                 }
                 Text("Leave it empty to always show the item.")
-            } header: {
-                SectionHeader("Visible when")
             }
             Section {
+                SectionHeader("Tags")
                 TextField("Tags, separated by commas", text: $tags)
                     .textInputAutocapitalization(.never)
                     .onSubmit(applyTags)
                     .accessibilityIdentifier("detail tags")
                 Button("Apply tags", action: applyTags)
-            } header: {
-                SectionHeader("Tags")
             }
             if isControl || bind != nil { bindingSection }
             styleSection
@@ -797,6 +791,7 @@ struct NodeDetailsView: View {
     private var sizeSection: some View {
         let current: String = (node["size"] as? String) ?? ((node["size"] as? Double) != nil ? "points" : "theme")
         return Section {
+            SectionHeader("Size")
             ForEach(["theme"] + Self.sizes + ["points"], id: \.self) { s in
                 Button {
                     switch s {
@@ -816,8 +811,6 @@ struct NodeDetailsView: View {
             TextField("Exact points", text: $exact)
                 .keyboardType(.numbersAndPunctuation)
                 .accessibilityIdentifier("detail points")
-        } header: {
-            SectionHeader("Size")
         }
     }
 
@@ -834,6 +827,7 @@ struct NodeDetailsView: View {
     private var bindingSection: some View {
         let targets = bind?["targets"] as? [String] ?? []
         return Section {
+            SectionHeader("Controls")
             ForEach(targets, id: \.self) { t in
                 HStack {
                     Text(spokenTarget(t)).frame(maxWidth: .infinity, alignment: .leading)
@@ -869,8 +863,6 @@ struct NodeDetailsView: View {
             if bind != nil {
                 Button("Remove binding", role: .destructive) { apply(["op": "set_bind", "id": id, "bind": NSNull()]) }
             }
-        } header: {
-            SectionHeader("Controls")
         }
     }
 
@@ -915,6 +907,7 @@ struct NodeDetailsView: View {
         let bg = style["background"] as? String
         let fg = textStyle["color"] as? String
         return Section {
+            SectionHeader("Style")
             colourLink("Background", value: bg, id: "background", against: fg ?? "text", isText: false) { setStyle(["background"], $0) }
             colourLink("Text colour", value: fg, id: "text", against: bg ?? "surface", isText: true) { setStyle(["text", "color"], $0) }
             colourLink("Outline colour", value: outline["color"] as? String, id: "outline", against: bg ?? "surface", isText: false) { setStyle(["outline", "color"], $0) }
@@ -940,8 +933,6 @@ struct NodeDetailsView: View {
             Button("Revert all style to the theme", role: .destructive) { apply(["op": "clear_style", "id": id]) }
             Text("Each colour row has Revert to theme inside it. Parts a kind does not have are ignored.")
                 .fixedSize(horizontal: false, vertical: true)
-        } header: {
-            SectionHeader("Style")
         }
     }
 
@@ -993,6 +984,7 @@ struct NodeDetailsView: View {
     private var kindSection: some View {
         if ["grid", "stack", "flow", "group", "scroll"].contains(kind) {
             Section {
+                SectionHeader("Arrangement")
                 if kind == "grid" {
                     numberField("Columns", key: "prop.columns") { setProp("columns", number("prop.columns")) }
                     numberField("Rows", key: "prop.rows") { setProp("rows", number("prop.rows")) }
@@ -1008,8 +1000,6 @@ struct NodeDetailsView: View {
                         .accessibilityAddTraits(d == dir ? .isSelected : [])
                     }
                 }
-            } header: {
-                SectionHeader("Arrangement")
             }
         }
     }
@@ -1022,6 +1012,7 @@ struct NodeDetailsView: View {
 
     private var rulesSection: some View {
         Section {
+            SectionHeader("Rules")
             ForEach(Array(rules.enumerated()), id: \.offset) { i, r in
                 HStack {
                     Text(Self.spokenRule(r)).frame(maxWidth: .infinity, alignment: .leading)
@@ -1033,8 +1024,6 @@ struct NodeDetailsView: View {
                 .accessibilityIdentifier("detail add rule")
             Text("A rule does something when its condition becomes true. Rules are saved now; the app starts acting on them in a later version.")
                 .fixedSize(horizontal: false, vertical: true)
-        } header: {
-            SectionHeader("Rules")
         }
     }
 
@@ -1068,16 +1057,16 @@ struct RuleForm: View {
     var body: some View {
         Form {
             Section {
+                SectionHeader("When")
                 TextField("Condition, such as sel.channel == 1", text: $when)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("rule when")
                 TextField("Hold time in milliseconds, optional", text: $hold)
                     .keyboardType(.numbersAndPunctuation)
-            } header: {
-                SectionHeader("When")
             }
             Section {
+                SectionHeader("Then")
                 ForEach(Self.actions, id: \.0) { id, name in
                     Button {
                         action = id
@@ -1095,8 +1084,6 @@ struct RuleForm: View {
                 case "view": TextField("View ID", text: $text).textInputAutocapitalization(.never)
                 default: EmptyView()
                 }
-            } header: {
-                SectionHeader("Then")
             }
             Section {
                 Button("Add rule") { make() }.accessibilityIdentifier("rule add")
@@ -1159,6 +1146,7 @@ struct ColourChoice: View {
         let info = dashboardThemes().first { $0.id == theme }
         List {
             Section {
+                SectionHeader("Theme colours")
                 ForEach(Self.tokens, id: \.self) { t in
                     Button {
                         choose(t)
@@ -1183,10 +1171,9 @@ struct ColourChoice: View {
                 }
                 Text("Theme colours change when the theme changes. Contrast is measured against the \(isText ? "background" : "text").")
                     .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                SectionHeader("Theme colours")
             }
             Section {
+                SectionHeader("Custom colour")
                 ColorPicker("Custom colour", selection: $custom, supportsOpacity: false)
                     .onChange(of: custom) { _, c in hex = Self.hex(c) }
                 TextField("Hex, such as #FFD60A", text: $hex)
@@ -1198,8 +1185,6 @@ struct ColourChoice: View {
                     Button("Use \(hex)") { choose(hex) }
                         .accessibilityIdentifier("colour use custom")
                 }
-            } header: {
-                SectionHeader("Custom colour")
             }
             Section {
                 Button("Revert to theme") { choose(nil) }

@@ -177,6 +177,7 @@ struct SectionHeader: View {
             .font(.headline)
             .foregroundStyle(Color(uiColor: .label))
             .textCase(nil)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
 }
