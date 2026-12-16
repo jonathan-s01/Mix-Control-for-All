@@ -18,6 +18,7 @@ final class SwitchboardUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-layout", layout, "-lastAddress", address]
         if resetKiosk { app.launchArguments.append("-resetKiosk") }
+        app.launchArguments.append("-showRuleState")
         app.launch()
         return app
     }
@@ -186,13 +187,15 @@ final class SwitchboardUITests: XCTestCase {
         add(shot)
         let screen = app.windows.firstMatch.frame
         let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
+        // Rows scrolled under a navigation bar are seen through its blur, not measured clean.
+        let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame)
         try app.performAccessibilityAudit { issue in
             let e = issue.element
             let line = "\(issue.compactDescription): \(e?.identifier ?? "") \(e?.label ?? "") \(e.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
             let outOfSight: Bool
             if let e {
                 let f = e.frame
-                let cut = clips.contains { $0.intersects(f) && !$0.contains(f) }
+                let cut = clips.contains { $0.intersects(f) && !$0.contains(f) } || bars.contains { $0.intersects(f) }
                 outOfSight = !screen.contains(f) || !e.isHittable || cut
             } else {
                 outOfSight = true
@@ -623,5 +626,101 @@ final class SwitchboardUITests: XCTestCase {
             usleep(300_000)
         }
         XCTAssertTrue(sidebar.exists, "Leaving kiosk mode did not return to the app.")
+    }
+
+    // MARK: Rules
+
+    /// Rules in the editor read as sentences, Test rule changes nothing, and in the layout a
+    /// rule styles a control and speaks when a variable changes.
+    func testRules() throws {
+        let app = launch(layout: "compact")
+        let name = newLayoutInEditor(app)
+        let gain = app.buttons["outline gain"]
+        reveal(app, gain)
+        waitHittable(gain, "The gain row")
+        gain.tap()
+
+        func addRule(_ action: String, _ fill: () -> Void) {
+            let add = app.buttons["detail add rule"]
+            reveal(app, add)
+            waitHittable(add, "Add a rule")
+            add.tap()
+            let when = app.textFields["rule when"]
+            XCTAssertTrue(when.waitForExistence(timeout: 5))
+            when.tap()
+            when.typeText("{sel.channel} == 2\n")
+            app.buttons["rule action \(action)"].tap()
+            fill()
+            let done = app.buttons["rule add"]
+            reveal(app, done)
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5), "The new rule sheet did not close.")
+        }
+        addRule("announce") {
+            let t = app.textFields["rule text"]
+            t.tap()
+            t.typeText("Channel two chosen\n")
+        }
+        addRule("style") {
+            let c = app.buttons["rule colour danger"]
+            reveal(app, c)
+            c.tap()
+        }
+        let r1 = any(app, "rule 1")
+        reveal(app, r1)
+        XCTAssertEqual(r1.label, "Rule 1. When sel.channel equals 2: announce Channel two chosen.")
+        let r2 = any(app, "rule 2")
+        reveal(app, r2)
+        XCTAssertEqual(r2.label, "Rule 2. When sel.channel equals 2: set style.")
+        let test = app.buttons["rule test 1"]
+        reveal(app, test)
+        test.tap()
+        let result = any(app, "rule result 1")
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.hasPrefix("The condition is false now."), result.label)
+        XCTAssertTrue(result.label.hasSuffix("Testing changed nothing."), result.label)
+        // Audit with the rules at the end of the list in view.
+        for _ in 0..<3 { app.swipeUp() }
+        sleep(1)
+        try audit(app)
+
+        // Back to the layout: choosing channel 2 fires both rules.
+        let state = any(app, "ruleState")
+        var tries = 0
+        while tries < 6, !state.exists {
+            goBack(app)
+            usleep(500_000)
+            tries += 1
+        }
+        XCTAssertTrue(state.waitForExistence(timeout: 5), "The layout did not open again.")
+        XCTAssertFalse(state.label.contains("gain"), "A rule style is on before its condition: \(state.label)")
+        let s2 = any(app, "dstrip ch/02")
+        // Scroll in the layout's right margin, where no control is, so nothing is dragged.
+        let window = app.windows.firstMatch
+        var scrolls = 0
+        while scrolls < 10, !s2.isHittable {
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.8))
+            from.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.35)))
+            scrolls += 1
+        }
+        s2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let fired = NSPredicate(format: "label CONTAINS 'gain' AND label CONTAINS 'Channel two chosen'")
+        let firedBy = Date().addingTimeInterval(5)
+        while Date() < firedBy, !fired.evaluate(with: state) { usleep(200_000) }
+        XCTAssertTrue(fired.evaluate(with: state), "The rules did not fire: \(state.label); channel 2 selected: \(s2.isSelected)")
+        // Back to channel 1: the style goes.
+        any(app, "dstrip ch/01").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+        let cleared = NSPredicate(format: "NOT (label CONTAINS 'gain')")
+        let clearBy = Date().addingTimeInterval(5)
+        while Date() < clearBy, !cleared.evaluate(with: state) { usleep(200_000) }
+        XCTAssertTrue(cleared.evaluate(with: state), "The rule style stayed: \(state.label)")
+        // Back to the top: a tap on the status bar scrolls there.
+        scrolls = 0
+        while scrolls < 3, !app.buttons["deleteLayout"].isHittable {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.005)).tap()
+            sleep(1)
+            scrolls += 1
+        }
+        deleteLayout(app, name: name)
     }
 }

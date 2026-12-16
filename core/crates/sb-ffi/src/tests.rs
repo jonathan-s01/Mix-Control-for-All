@@ -511,3 +511,34 @@ fn dynamics_view_draws_compressor_and_gate() {
     assert!(c.dynamics_view("x32-main".into(), "dca/1".into(), "dyn".into()).is_none());
     assert!(c.dynamics_view("x32-main".into(), "ch/01".into(), "eq".into()).is_none());
 }
+
+#[test]
+fn test_rule_says_what_it_would_do() {
+    let rig = rig();
+    let c = paired(&rig);
+    let json = crate::dashboard::builtin_dashboard("traditional-faders".into(), "x32-main".into()).unwrap();
+    let mut d: serde_json::Value = serde_json::from_str(&json).unwrap();
+    fn add(n: &mut serde_json::Value) {
+        if n["id"] == "gain" {
+            n["rules"] = serde_json::json!([{"when": "{sel.channel} == 3", "then": [{"announce": "Three"}]}]);
+        }
+        if let Some(cs) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
+            cs.iter_mut().for_each(add);
+        }
+    }
+    for s in d["screens"].as_array_mut().unwrap() {
+        for v in s["views"].as_array_mut().unwrap() {
+            add(&mut v["root"]);
+        }
+    }
+    let json = d.to_string();
+    let vars = |n: &str| std::collections::HashMap::from([("sel.channel".to_string(), n.to_string())]);
+    let yes = c.test_rule(json.clone(), "gain".into(), 1, vars("3")).unwrap();
+    assert_eq!(
+        yes,
+        "The condition is true now. The rule says: when sel.channel equals 3: announce Three. Testing changed nothing."
+    );
+    let no = c.test_rule(json.clone(), "gain".into(), 1, vars("1")).unwrap();
+    assert!(no.starts_with("The condition is false now."), "{no}");
+    assert!(c.test_rule(json, "gain".into(), 2, vars("1")).is_err());
+}

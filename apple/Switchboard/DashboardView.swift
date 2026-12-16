@@ -235,6 +235,13 @@ struct DashboardView: View {
     /// Changes when kiosk idle should return to the home view.
     var homeToken = 0
     @State private var kioskSettings = false
+    /// The layout file, kept for the rule runner, and whether it has any rules.
+    @State private var layoutJSON = ""
+    @State private var runner = RuleRunner()
+    /// The styles the rules hold now, as the core gave them.
+    @State private var ruleStyles = "{}"
+    /// A theme a rule switched to, until the layout is opened again.
+    @State private var ruleTheme: String?
 
     init(key: String, onOpen: @escaping (String) -> Void = { _ in }, onDeleted: @escaping () -> Void = {},
          kiosk: KioskSettings? = nil, homeToken: Int = 0) {
@@ -247,12 +254,14 @@ struct DashboardView: View {
     }
 
     private var store: DashboardStore { DashboardStore.shared }
+    private static let showRuleState = ProcessInfo.processInfo.arguments.contains("-showRuleState")
     private var themes: [ThemeInfo] { dashboardThemes() }
     private var entry: DashboardStore.Entry? { store.entry(key) }
     private var screen: DashboardMeta.ScreenMeta? { meta?.screens.first { $0.id == screenId } ?? meta?.screens.first }
 
     /// The theme in use: this device's choice, else the screen's, else the layout's.
     private var themeId: String {
+        if let ruleTheme { return ruleTheme }
         if !themeOverride.isEmpty { return themeOverride }
         return screen?.theme ?? meta?.theme ?? "system-dark"
     }
@@ -275,6 +284,13 @@ struct DashboardView: View {
                 if let views = screen?.views, views.count > 1 {
                     picker(title: "View", items: views.map { ($0.id, $0.title) }, current: currentView, theme: theme) { viewId = $0 }
                 }
+                if Self.showRuleState {
+                    // UI tests only: they can neither hear announcements nor see colours.
+                    Text("Rule styles \(ruleStyles). Said: \(model.announcer.last)")
+                        .font(.caption)
+                        .foregroundStyle(theme.text)
+                        .accessibilityIdentifier("ruleState")
+                }
                 switch resolved {
                 case let .success(root):
                     NodeView(node: root)
@@ -296,7 +312,18 @@ struct DashboardView: View {
         .onChange(of: themeOverride) { _, _ in refresh() }
         .onChange(of: screenId) { _, _ in refresh() }
         .onChange(of: viewId) { _, _ in refresh() }
-        .onChange(of: ctx.variables) { _, _ in resolved = resolve() }
+        .onChange(of: ctx.variables) { _, _ in
+            runRules()
+            resolved = resolve()
+        }
+        .onChange(of: model.revision) { _, _ in runRules() }
+        .task(id: layoutJSON) {
+            guard layoutJSON.contains("\"rules\"") else { return }
+            while !Task.isCancelled {
+                runRules()
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
         .onChange(of: ctx.pages) { _, _ in resolved = resolve() }
         .onChange(of: model.deviceId) { _, _ in load() }
         .onChange(of: model.pages.map(\.id)) { _, _ in resolved = resolve() }
@@ -385,6 +412,11 @@ struct DashboardView: View {
             return
         }
         meta = DashboardMeta.of(json)
+        if json != layoutJSON {
+            layoutJSON = json
+            runner = RuleRunner()
+            ruleStyles = "{}"
+        }
         if let k = kiosk, screenId.isEmpty {
             screenId = k.screen
             viewId = k.homeView
@@ -422,13 +454,55 @@ struct DashboardView: View {
 
     enum Resolved: Equatable { case success(RNode), failure(String) }
 
+    // MARK: Rules
+
+    /// One rule tick: new styles re-resolve the tree, and each effect is carried out once.
+    /// The core decides; this only acts. A parameter goes through the same checks as a
+    /// person's change, so confirm mode still asks.
+    private func runRules() {
+        guard layoutJSON.contains("\"rules\""), let client = model.client else { return }
+        let now = UInt64(ProcessInfo.processInfo.systemUptime * 1000)
+        guard let tick = try? runner.tick(client: client, json: layoutJSON, variables: ctx.variables, nowMs: now) else { return }
+        if tick.stylesJson != ruleStyles {
+            ruleStyles = tick.stylesJson
+            resolved = resolve()
+        }
+        for e in tick.effects { carryOut(e) }
+    }
+
+    private func carryOut(_ e: RuleEffect) {
+        switch e.kind {
+        case "announce":
+            model.announcer.say(e.value, priority: .high)
+        case "set":
+            if ctx.variables[e.name] != e.value { ctx.variables[e.name] = e.value }
+        case "go_to_view":
+            if screen?.views.contains(where: { $0.id == e.value }) == true { viewId = e.value }
+        case "set_theme":
+            ruleTheme = e.value
+            refresh()
+        case "set_param":
+            let parts = e.name.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts[0] == model.deviceId else {
+                model.announcer.say("A rule tried to set \(e.name), which is not on this device.", priority: .high)
+                return
+            }
+            let path = parts[1]
+            let value = e.value
+            model.perform(key: "rule \(path)") { c, d in try await c.setText(device: d, path: path, text: value) }
+        default:
+            break
+        }
+    }
+
     private func resolve() -> Resolved {
         guard let client = model.client, let device = model.deviceId else { return .failure("Not connected.") }
         do {
             let json = try store.json(key, device: device)
             guard let screen else { return .failure("This layout has no screens. Choose Edit layout to add one.") }
-            let out = try client.resolveDashboard(json: json, theme: themeOverride.isEmpty ? nil : themeOverride,
-                                                  screen: screen.id, view: currentView, variables: ctx.variables, pages: ctx.pages)
+            let theme = ruleTheme ?? (themeOverride.isEmpty ? nil : themeOverride)
+            let out = try client.resolveDashboardWithRules(json: json, theme: theme, screen: screen.id, view: currentView,
+                                                           variables: ctx.variables, pages: ctx.pages, stylesJson: ruleStyles)
             let root = try JSONDecoder().decode(RNode.self, from: Data(out.utf8))
             return .success(kiosk == nil ? root : root.atLeast(KioskSettings.minTouch))
         } catch {

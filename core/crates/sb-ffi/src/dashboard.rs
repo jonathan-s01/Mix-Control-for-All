@@ -492,3 +492,127 @@ mod tests {
         assert!(view.contains("#FF7070"));
     }
 }
+
+/// A condition in words: "{sel.channel} == 3" reads "sel.channel equals 3".
+fn speak_condition(src: &str) -> String {
+    let mut s = src.replace(['{', '}'], "");
+    for (from, to) in [
+        ("!=", " does not equal "),
+        ("==", " equals "),
+        (">=", " is at least "),
+        ("<=", " is at most "),
+        (">", " is more than "),
+        ("<", " is less than "),
+        ("&&", " and "),
+        ("||", " or "),
+        ("!", " not "),
+    ] {
+        s = s.replace(from, to);
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn speak_action(a: &serde_json::Value) -> String {
+    let Some((k, v)) = a.as_object().and_then(|o| o.iter().next()) else {
+        return "do something that cannot be read".into();
+    };
+    let text = |v: &serde_json::Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
+    match k.as_str() {
+        "style" => "set style".into(),
+        "announce" => format!("announce {}", text(v)),
+        "set" => v
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(n, x)| format!("set {n} to {}", text(x)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .unwrap_or_else(|| "set variables".into()),
+        "go_to_view" => format!("go to view {}", text(v)),
+        "set_theme" => format!("switch to theme {}", text(v)),
+        "set_param" => format!(
+            "set {} to {}",
+            v.get("target").map(text).unwrap_or_default(),
+            v.get("value").map(text).unwrap_or_default()
+        ),
+        other => format!("do {other}, which is not an action"),
+    }
+}
+
+fn rule_words(r: &sb_ui::Rule) -> String {
+    let mut s = format!("When {}", speak_condition(&r.when));
+    if let Some(ms) = r.for_ms.filter(|m| *m > 0) {
+        s.push_str(&format!(" for {ms} milliseconds"));
+    }
+    let then: Vec<String> = r.then.iter().map(speak_action).collect();
+    format!("{s}: {}.", if then.is_empty() { "nothing".into() } else { then.join("; ") })
+}
+
+/// One rule as a sentence, such as "When sel.channel equals 3 for 200 milliseconds: announce
+/// Three; set style." The rule is JSON as in a dashboard file.
+#[uniffi::export]
+pub fn rule_sentence(rule_json: String) -> String {
+    match serde_json::from_str::<sb_ui::Rule>(&rule_json) {
+        Ok(r) => rule_words(&r),
+        Err(e) => format!("This rule cannot be read: {e}."),
+    }
+}
+
+#[uniffi::export]
+impl SwitchboardClient {
+    /// What one rule of an item would do now, without doing it. `number` counts from 1.
+    pub fn test_rule(
+        &self,
+        json: String,
+        node_id: String,
+        number: u32,
+        variables: HashMap<String, String>,
+    ) -> Result<String, SwitchboardError> {
+        let d = parse(&json)?;
+        let mut found: Option<sb_ui::Rule> = None;
+        for s in &d.screens {
+            for v in &s.views {
+                v.root.walk("", &mut |_, n| {
+                    if found.is_none() && n.id == node_id {
+                        found = n.rules.get(number.saturating_sub(1) as usize).cloned();
+                    }
+                });
+            }
+        }
+        let rule = found.ok_or_else(|| fail(format!("{node_id} has no rule {number}.")))?;
+        let params = |dev: &str, p: &str| self.value_of(dev, p);
+        let trees = |dev: &str| self.inner.tree(dev);
+        let src = ClientSource {
+            vars: variables.iter().map(|(k, v)| (k.clone(), var(v))).collect(),
+            params: &params,
+            trees: &trees,
+        };
+        let now = match sb_ui::Expr::parse(&rule.when).and_then(|e| e.eval_bool(&src)) {
+            Ok(true) => "The condition is true now".to_string(),
+            Ok(false) => "The condition is false now".to_string(),
+            Err(e) => format!("The condition cannot be read now: {e}"),
+        };
+        Ok(format!("{}. {} Testing changed nothing.", now, rule_words(&rule).replacen("When", "The rule says: when", 1)))
+    }
+}
+
+#[cfg(test)]
+mod rule_words_tests {
+    use super::*;
+
+    #[test]
+    fn rules_read_as_sentences() {
+        let r = r#"{"when":"{sel.channel} == 3","for_ms":200,"then":[{"announce":"Three"},{"style":{"background":"danger"}}]}"#;
+        assert_eq!(
+            rule_sentence(r.into()),
+            "When sel.channel equals 3 for 200 milliseconds: announce Three; set style."
+        );
+        let r = r#"{"when":"{a} >= 2 && {b} != 1","then":[{"set":{"mode":"show"}},{"go_to_view":"fx"},{"set_param":{"target":"x32-main:ch/01/mix/on","value":false}}]}"#;
+        assert_eq!(
+            rule_sentence(r.into()),
+            "When a is at least 2 and b does not equal 1: set mode to show; go to view fx; set x32-main:ch/01/mix/on to false."
+        );
+        assert!(rule_sentence("{".into()).starts_with("This rule cannot be read"));
+    }
+}

@@ -663,6 +663,8 @@ struct NodeDetailsView: View {
     @State private var addingRule = false
     @State private var pickingTarget = false
     @State private var colourEditing: String?
+    /// What Test rule said, by rule number.
+    @State private var tested: [Int: String] = [:]
 
     private static let sizes = ["small", "medium", "large", "huge", "fill"]
     private static let weights = ["regular", "medium", "semibold", "bold", "heavy", "black"]
@@ -906,7 +908,8 @@ struct NodeDetailsView: View {
     private var styleSection: some View {
         let bg = style["background"] as? String
         let fg = textStyle["color"] as? String
-        return Section {
+        return Group {
+        Section {
             SectionHeader("Style")
             colourLink("Background", value: bg, id: "background", against: fg ?? "text", isText: false) { setStyle(["background"], $0) }
             colourLink("Text colour", value: fg, id: "text", against: bg ?? "surface", isText: true) { setStyle(["text", "color"], $0) }
@@ -930,9 +933,17 @@ struct NodeDetailsView: View {
                     setStyle(["parts", p, "color"], $0)
                 }
             }
-            Button("Revert all style to the theme", role: .destructive) { apply(["op": "clear_style", "id": id]) }
+        }
+        Section {
+            SectionHeader("Revert style")
             Text("Each colour row has Revert to theme inside it. Parts a kind does not have are ignored.")
                 .fixedSize(horizontal: false, vertical: true)
+            Button { apply(["op": "clear_style", "id": id]) } label: {
+                Text("Revert all style to the theme")
+                    .foregroundStyle(Color(uiColor: .label))
+            }
+            .accessibilityHint("Removes every colour, size and text setting from this item.")
+        }
         }
     }
 
@@ -1014,23 +1025,60 @@ struct NodeDetailsView: View {
         Section {
             SectionHeader("Rules")
             ForEach(Array(rules.enumerated()), id: \.offset) { i, r in
-                HStack {
-                    Text(Self.spokenRule(r)).frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Remove") { apply(["op": "remove_rule", "id": id, "number": i + 1]) }
-                        .accessibilityLabel("Remove rule \(i + 1)")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(Self.sentence(r))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Rule \(i + 1). \(Self.sentence(r))")
+                        .accessibilityIdentifier("rule \(i + 1)")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { ruleButtons(i + 1) }
+                        VStack(alignment: .leading, spacing: 8) { ruleButtons(i + 1) }
+                    }
+                    if let t = tested[i + 1] {
+                        Text(t)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("rule result \(i + 1)")
+                    }
                 }
             }
             Button("Add a rule") { addingRule = true }
                 .accessibilityIdentifier("detail add rule")
-            Text("A rule does something when its condition becomes true. Rules are saved now; the app starts acting on them in a later version.")
+            Text("A rule does something when its condition becomes true, such as speaking, setting a variable, changing a style, showing a view or setting a control. Test rule says what it would do now without doing it.")
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    static func spokenRule(_ r: [String: Any]) -> String {
-        let when = r["when"] as? String ?? ""
-        let then = (r["then"] as? [[String: Any]] ?? []).map(RuleForm.spoken).joined(separator: ", then ")
-        return "When \(when), \(then)."
+    @ViewBuilder
+    private func ruleButtons(_ n: Int) -> some View {
+                        Button { testRule(n) } label: { Text("Test rule").fixedSize(horizontal: false, vertical: true) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Test rule \(n)")
+                            .accessibilityHint("Says what it would do now, without doing it.")
+                            .accessibilityIdentifier("rule test \(n)")
+                        Button(role: .destructive) { apply(["op": "remove_rule", "id": id, "number": n]) } label: {
+                            Text("Delete").fixedSize(horizontal: false, vertical: true)
+                        }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Delete rule \(n)")
+                            .accessibilityIdentifier("rule delete \(n)")
+    }
+
+    /// The core's sentence for a rule.
+    static func sentence(_ r: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: r) else { return "This rule cannot be read." }
+        return ruleSentence(ruleJson: String(decoding: data, as: UTF8.self))
+    }
+
+    private func testRule(_ number: Int) {
+        guard let client = model.client, let json = try? editing.editor?.toJson() else { return }
+        let text: String
+        do {
+            text = try client.testRule(json: json, nodeId: id, number: UInt32(number), variables: ["sel.channel": "1"])
+        } catch {
+            text = AppModel.message(error)
+        }
+        tested[number] = text
+        model.announcer.say(text, priority: .high)
     }
 }
 
@@ -1042,28 +1090,24 @@ struct RuleForm: View {
     @State private var text = ""
     @State private var value = ""
     @State private var hold = ""
+    @State private var colour = "danger"
 
-    static let actions = [("announce", "Announce a sentence"), ("set", "Set a variable"), ("show", "Show this item"), ("hide", "Hide this item"), ("view", "Go to a view")]
-
-    static func spoken(_ a: [String: Any]) -> String {
-        if let s = a["announce"] as? String { return "announce \(s)" }
-        if let s = a["set"] as? [String: Any] { return s.map { "set \($0.key) to \($0.value)" }.joined(separator: " and ") }
-        if a["show"] != nil { return "show it" }
-        if a["hide"] != nil { return "hide it" }
-        if let v = a["view"] as? String { return "go to view \(v)" }
-        return "do something this app does not know"
-    }
+    static let actions = [("announce", "Announce a sentence"), ("set", "Set a variable"), ("style", "Change the background colour"),
+                          ("go_to_view", "Go to a view"), ("set_theme", "Switch theme"), ("set_param", "Set a control")]
 
     var body: some View {
         Form {
             Section {
                 SectionHeader("When")
-                TextField("Condition, such as sel.channel == 1", text: $when)
+                TextField("Condition, such as {sel.channel} == 3", text: $when)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("rule when")
+                Text("Put variable and control names in braces, for example {sel.channel} == 3 or {x32-main:ch/01/mix/on} == false.")
+                    .fixedSize(horizontal: false, vertical: true)
                 TextField("Hold time in milliseconds, optional", text: $hold)
                     .keyboardType(.numbersAndPunctuation)
+                    .accessibilityIdentifier("rule hold")
             }
             Section {
                 SectionHeader("Then")
@@ -1077,12 +1121,43 @@ struct RuleForm: View {
                     .accessibilityIdentifier("rule action \(id)")
                 }
                 switch action {
-                case "announce": TextField("Sentence to speak", text: $text).accessibilityIdentifier("rule text")
+                case "announce":
+                    TextField("Sentence to speak", text: $text).accessibilityIdentifier("rule text")
                 case "set":
-                    TextField("Variable name", text: $text).textInputAutocapitalization(.never)
+                    TextField("Variable name, such as mode", text: $text).textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("rule text")
                     TextField("Value", text: $value).textInputAutocapitalization(.never)
-                case "view": TextField("View ID", text: $text).textInputAutocapitalization(.never)
-                default: EmptyView()
+                        .accessibilityIdentifier("rule value")
+                case "style":
+                    ForEach(ColourChoice.tokens, id: \.self) { t in
+                        Button {
+                            colour = t
+                        } label: {
+                            Text(ColourChoice.spoken(t).capitalized + (t == colour ? ", chosen" : "")).foregroundStyle(Color(uiColor: .label))
+                        }
+                        .accessibilityAddTraits(t == colour ? .isSelected : [])
+                        .accessibilityIdentifier("rule colour \(t)")
+                    }
+                case "go_to_view":
+                    TextField("View ID", text: $text).textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("rule text")
+                case "set_theme":
+                    ForEach(dashboardThemes(), id: \.id) { t in
+                        Button {
+                            text = t.id
+                        } label: {
+                            Text(t.name + (t.id == text ? ", chosen" : "")).foregroundStyle(Color(uiColor: .label))
+                        }
+                        .accessibilityAddTraits(t.id == text ? .isSelected : [])
+                    }
+                default:
+                    TextField("Control, such as x32-main:ch/01/mix/on", text: $text).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("rule text")
+                    TextField("Value, such as -10 or false", text: $value).textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("rule value")
+                    Text("It goes through the same checks as when you change it, so confirm mode still asks first.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Section {
@@ -1093,14 +1168,24 @@ struct RuleForm: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// A typed value as the file keeps it: true, false, a number, or text.
+    static func typed(_ s: String) -> Any {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        if t == "true" { return true }
+        if t == "false" { return false }
+        if let d = Double(t) { return d }
+        return t
+    }
+
     private func make() {
         let t = text.trimmingCharacters(in: .whitespaces)
         let then: [String: Any] = switch action {
         case "announce": ["announce": t]
-        case "set": ["set": [t: value]]
-        case "show": ["show": true]
-        case "hide": ["hide": true]
-        default: ["view": t]
+        case "set": ["set": [t: Self.typed(value)]]
+        case "style": ["style": ["background": colour]]
+        case "go_to_view": ["go_to_view": t]
+        case "set_theme": ["set_theme": t]
+        default: ["set_param": ["target": t, "value": Self.typed(value)]]
         }
         var rule: [String: Any] = ["when": when.trimmingCharacters(in: .whitespaces), "then": [then]]
         if let ms = Int(hold) { rule["for_ms"] = ms }
