@@ -32,7 +32,19 @@ final class DashboardStore {
         return docs.appendingPathComponent("Dashboards", isDirectory: true)
     }
 
-    private init() { reload() }
+    private init() {
+        // UI tests hand the app a layout to open, since they cannot write into its folder.
+        // It is removed again on the next test launch without one.
+        let env = ProcessInfo.processInfo.environment
+        let testFile = folder.appendingPathComponent("ui-test-layout.json")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let json = env["SWITCHBOARD_TEST_LAYOUT"] {
+            try? json.write(to: testFile, atomically: true, encoding: .utf8)
+        } else if ProcessInfo.processInfo.arguments.contains("-showRuleState") {
+            try? FileManager.default.removeItem(at: testFile)
+        }
+        reload()
+    }
 
     func reload() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

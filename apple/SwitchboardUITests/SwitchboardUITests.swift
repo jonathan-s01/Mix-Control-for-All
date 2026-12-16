@@ -14,8 +14,9 @@ final class SwitchboardUITests: XCTestCase {
     }
 
     /// Launches with a strip layout. "-layout x" sets the layout setting for this run only.
-    private func launch(layout: String, resetKiosk: Bool = true) -> XCUIApplication {
+    private func launch(layout: String, resetKiosk: Bool = true, testLayout: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let testLayout { app.launchEnvironment["SWITCHBOARD_TEST_LAYOUT"] = testLayout }
         app.launchArguments += ["-layout", layout, "-lastAddress", address]
         if resetKiosk { app.launchArguments.append("-resetKiosk") }
         app.launchArguments.append("-showRuleState")
@@ -737,5 +738,88 @@ final class SwitchboardUITests: XCTestCase {
             scrolls += 1
         }
         deleteLayout(app, name: name)
+    }
+
+    // MARK: Containers and components
+
+    /// A layout with a pager, tabs, a selector bound to the EQ band type, a selector bound to
+    /// a variable, and an XY pad.
+    private static let componentsLayout = """
+    {"version": 1, "id": "ui-test-layout", "name": "UI test components",
+     "screens": [{"id": "main", "name": "Main", "views": [{"id": "all", "title": "All",
+      "root": {"id": "root", "kind": "stack", "children": [
+        {"id": "pages", "kind": "pager", "label": "Pages", "children": [
+          {"id": "p1", "kind": "group", "label": "First page", "children": [
+            {"id": "type", "kind": "selector", "label": "Band 1 type", "bind": {"targets": ["x32-main:ch/01/eq/1/type"]}}]},
+          {"id": "p2", "kind": "group", "label": "Second page", "children": [
+            {"id": "mode", "kind": "selector", "label": "Mode", "bind": {"targets": [], "sets": "mode"},
+             "props": {"options": [{"value": "setup", "label": "Setup"}, {"value": "show", "label": "Show"}]}}]}]},
+        {"id": "tabs", "kind": "tabs", "label": "Tabs", "children": [
+          {"id": "t1", "kind": "group", "label": "Pad", "children": [
+            {"id": "xy", "kind": "xy_pad", "label": "Pan and level", "bind": {"targets": ["x32-main:ch/01/pan", "x32-main:ch/01/fader"]},
+             "props": {"x_label": "Pan", "y_label": "Level"}}]},
+          {"id": "t2", "kind": "group", "label": "Empty", "children": [
+            {"id": "note", "kind": "label", "label": "Nothing here"}]}]}]}}]}]}
+    """
+
+    func testContainersAndComponents() throws {
+        let app = launch(layout: "compact", testLayout: Self.componentsLayout)
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'UI test components'")).firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !row.isHittable {
+            let back = app.navigationBars.buttons.firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            usleep(300_000)
+        }
+        row.tap()
+
+        // Pager: page 1 of 2 shows the EQ type selector.
+        let pageText = any(app, "dpager page pages")
+        XCTAssertTrue(pageText.waitForExistence(timeout: 10), "The pager did not appear.")
+        XCTAssertEqual(pageText.label, "Page 1 of 2")
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dchoice type '"))
+        XCTAssertGreaterThan(choices.count, 2, "The selector has no choices.")
+        let chosen = choices.matching(NSPredicate(format: "value == 'chosen'"))
+        XCTAssertEqual(chosen.count, 1, "Exactly one choice should say chosen.")
+        let before = chosen.firstMatch.identifier
+        let other = choices.matching(NSPredicate(format: "NOT (value == 'chosen')")).firstMatch
+        let otherId = other.identifier
+        other.tap()
+        let moved = NSPredicate { _, _ in app.buttons[otherId].value as? String == "chosen" }
+        expectation(for: moved, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(before, otherId)
+        try audit(app)
+
+        // Next page: the variable selector.
+        app.buttons["dpager next pages"].tap()
+        XCTAssertEqual(pageText.label, "Page 2 of 2")
+        let show = app.buttons["dchoice mode show"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["dchoice type \(otherId.split(separator: " ").last ?? "")"].exists, "Page 1 is still shown.")
+        show.tap()
+        expectation(for: NSPredicate(format: "value == 'chosen'"), evaluatedWith: show)
+        waitForExpectations(timeout: 5)
+
+        // Tabs: the pad tab is chosen; the XY pad reads both values and moves with its buttons.
+        let padTab = app.buttons["dtab t1"]
+        XCTAssertTrue(padTab.isSelected, "The first tab should be chosen.")
+        let xy = any(app, "dxy xy")
+        XCTAssertTrue(xy.waitForExistence(timeout: 5))
+        let v0 = xy.value as? String ?? ""
+        XCTAssertTrue(v0.hasPrefix("Pan ") && v0.contains(", Level "), "Unexpected XY value: \(v0)")
+        let panUp = app.buttons["Pan up"]
+        revealInLayout(app, panUp)
+        panUp.tap()
+        let changed = NSPredicate { _, _ in (xy.value as? String) != v0 }
+        expectation(for: changed, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        try audit(app)
+        app.buttons["dtab t2"].tap()
+        XCTAssertTrue(any(app, "ddisplay note").waitForExistence(timeout: 5))
+        XCTAssertFalse(xy.exists, "The hidden tab is still in the accessibility tree.")
     }
 }

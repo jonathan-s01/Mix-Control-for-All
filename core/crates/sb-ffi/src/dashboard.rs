@@ -263,6 +263,41 @@ impl SwitchboardClient {
         Ok(spoken)
     }
 
+    /// What a control is and where it stands now, for components that draw a parameter
+    /// themselves: a selector's choices, an XY pad's positions. None if there is no such
+    /// parameter.
+    pub fn control_info(&self, device: String, path: String) -> Option<ControlInfo> {
+        let def = self.inner.tree(&device)?.param(&path)?.clone();
+        let value = self.value_of(&device, &path);
+        let kind = serde_json::to_value(def.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        Some(ControlInfo {
+            name: def.name.clone(),
+            kind,
+            value: value
+                .as_ref()
+                .map(|v| sb_model::speak_value(&def, v, self.fmt()))
+                .unwrap_or_else(|| "unknown".into()),
+            position: value.as_ref().and_then(|v| sb_model::position_of(&def, v)),
+            choices: def
+                .options
+                .iter()
+                .map(|o| ControlChoice {
+                    key: o.key.clone(),
+                    label: o.label.clone(),
+                })
+                .collect(),
+            current: match &value {
+                Some(Value::Enum(k)) => Some(k.clone()),
+                _ => None,
+            },
+            readonly: def.readonly,
+            needs_confirmation: def.dangerous != sb_model::Danger::None,
+        })
+    }
+
     /// Whether a switch such as ch/01/hpf/on is on. None if it is not a switch or not known.
     pub fn switch_state(&self, device: String, path: String) -> Option<bool> {
         self.value_of(&device, &path)?.as_bool()
@@ -287,6 +322,36 @@ pub struct RuleEffect {
     pub name: String,
     /// Text, view or theme ID, or the value as text.
     pub value: String,
+}
+
+/// One choice of a selector.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ControlChoice {
+    /// Stable key, to send with set_text.
+    pub key: String,
+    /// Spoken label.
+    pub label: String,
+}
+
+/// A control as a component draws it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ControlInfo {
+    /// Spoken name, such as "Vocal 1 pan".
+    pub name: String,
+    /// level, number, toggle, enum, text, trigger, color or meter.
+    pub kind: String,
+    /// The value spoken, or "unknown".
+    pub value: String,
+    /// Where it stands from 0 to 1, for levels, numbers and choices.
+    pub position: Option<f64>,
+    /// For enums: the choices in order.
+    pub choices: Vec<ControlChoice>,
+    /// For enums: the current key.
+    pub current: Option<String>,
+    /// Whether people cannot change it.
+    pub readonly: bool,
+    /// Whether a change asks for confirmation first.
+    pub needs_confirmation: bool,
 }
 
 /// What a rule tick produced.

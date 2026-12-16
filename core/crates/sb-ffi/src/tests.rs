@@ -556,3 +556,19 @@ fn test_rule_says_what_it_would_do() {
     assert!(no.starts_with("The condition is false now."), "{no}");
     assert!(c.test_rule(json, "gain".into(), 2, vars("1")).is_err());
 }
+
+#[test]
+fn control_info_gives_choices_and_positions() {
+    let rig = rig();
+    let c = paired(&rig);
+    let ty = c.control_info("x32-main".into(), "ch/01/eq/1/type".into()).unwrap();
+    assert_eq!(ty.kind, "enum");
+    assert!(ty.choices.len() > 2, "{:?}", ty.choices);
+    let current = ty.current.clone().unwrap();
+    assert!(ty.choices.iter().any(|o| o.key == current));
+    let pan = c.control_info("x32-main".into(), "ch/01/pan".into()).unwrap();
+    let p = pan.position.unwrap();
+    assert!((0.0..=1.0).contains(&p), "{p}");
+    assert!(pan.choices.is_empty());
+    assert!(c.control_info("x32-main".into(), "nothing/here".into()).is_none());
+}

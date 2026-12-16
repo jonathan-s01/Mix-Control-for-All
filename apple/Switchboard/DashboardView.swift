@@ -598,7 +598,13 @@ struct NodeView: View {
 
     var body: some View {
         switch node.kind {
-        case "stack", "flow", "scroll", "pager", "tabs", "layer", "canvas": StackNode(node: node)
+        case "stack", "canvas": StackNode(node: node)
+        case "flow": FlowNode(node: node)
+        case "scroll": ScrollNode(node: node)
+        case "pager": PagerNode(node: node)
+        case "tabs": TabsNode(node: node)
+        case "layer": LayerNode(node: node)
+        case "selector": SelectorNode(node: node)
         case "grid": GridNode(node: node)
         case "group": GroupNode(node: node)
         case "strip": StripNode(node: node)
@@ -610,7 +616,7 @@ struct NodeView: View {
         case "scene_list": SceneListNode(node: node)
         case "eq_graph": EqNode(node: node)
         case "dynamics_curve": DynamicsNode(node: node)
-        case "xy_pad": PlaceholderNode(node: node)
+        case "xy_pad": XyPadNode(node: node)
         case "spacer", "divider": Color.clear.frame(width: 8, height: 8).accessibilityHidden(true)
         default: DisplayNode(node: node)
         }
