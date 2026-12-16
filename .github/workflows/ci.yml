@@ -39,6 +39,29 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features
 
+  web:
+    name: Web client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: ALSA headers for MIDI
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Unit tests
+        working-directory: web
+        run: npm test
+      - name: Browser and accessibility tests
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium-headless-shell
+          cargo build -p sb-server
+          npm run test:browser
+
   licenses:
     name: Dependency licenses and advisories
     runs-on: ubuntu-latest
