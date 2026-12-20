@@ -491,3 +491,26 @@ fn a_button_can_set_a_shared_variable() {
     let e = s.handle(&ev("f1", Input::Press), &w, 0);
     assert_eq!(setvars(&e), vec![("mode", "show")]);
 }
+
+#[test]
+fn holding_the_preview_button_describes_moved_controls_without_changing_them() {
+    let w = world();
+    let mut s = surface(8);
+    s.handle(&ev("shift", Input::Press), &w, 0);
+    // Moving a fader says what it is once, however far it moves, and sets nothing.
+    let e = s.handle(&ev("fader1", Input::Position(0.75)), &w, 0);
+    assert_eq!(says(&e), vec!["Fader 1, Vocal 1, minus 6 dB, muted"]);
+    assert!(sets(&e).is_empty());
+    let e = s.handle(&ev("fader1", Input::Position(0.8)), &w, 0);
+    assert!(says(&e).is_empty() && sets(&e).is_empty());
+    // Another control is described; coming back to the first describes it again.
+    let e = s.handle(&ev("vpot2", Input::Turn(1)), &w, 0);
+    assert_eq!(says(&e).len(), 1);
+    assert!(sets(&e).is_empty());
+    let e = s.handle(&ev("fader1", Input::Position(0.7)), &w, 0);
+    assert_eq!(says(&e).len(), 1);
+    // Released: controls act again.
+    s.handle(&ev("shift", Input::Unpress), &w, 0);
+    let e = s.handle(&ev("fader1", Input::Position(0.75)), &w, 0);
+    assert_eq!(sets(&e).len(), 1);
+}

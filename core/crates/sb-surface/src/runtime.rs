@@ -91,6 +91,9 @@ pub struct Surface {
     held: HashSet<String>,
     touched: HashSet<String>,
     preview_held: bool,
+    /// The control last described while the preview modifier was held, so moving one control
+    /// describes it once rather than on every step.
+    described: Option<String>,
     sent: HashMap<String, Value>,
     shown: HashMap<String, Out>,
     confirm: Option<(String, u64)>,
@@ -134,6 +137,7 @@ impl Surface {
             held: HashSet::new(),
             touched: HashSet::new(),
             preview_held: false,
+            described: None,
             sent: HashMap::new(),
             shown: HashMap::new(),
             confirm: None,
@@ -258,6 +262,7 @@ impl Surface {
                 Input::Unpress => self.preview_held = false,
                 _ => {}
             }
+            self.described = None;
             if self.profile.labels_buttons() {
                 out.extend(self.feedback_for(id, world));
             }
@@ -276,6 +281,15 @@ impl Surface {
             }
         }
         let resolved = self.resolve(id, world);
+        // Describe mode: while the modifier is held, moving a fader or turning a knob says what
+        // it is and changes nothing, so a surface with no touch sensing is still explorable.
+        if self.preview_held && matches!(e.input, Input::Position(_) | Input::Turn(_)) {
+            if self.described.as_deref() != Some(id) {
+                self.described = Some(id.to_string());
+                say(&mut out, self.preview(id, resolved.as_ref(), world), SayKind::Preview);
+            }
+            return out;
+        }
         match &e.input {
             Input::Touch => {
                 self.touched.insert(id.to_string());

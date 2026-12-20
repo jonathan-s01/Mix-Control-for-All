@@ -274,3 +274,7 @@ Reason: spec M8, and Companion's grid means nothing without sight of it.
 ## 2026-12-13: The iPad app shows devices that are not mixers
 Home Assistant, lighting and Companion showed nothing in the iPad app except on a custom panel. The core now gives one page for each top-level group that the strip pages and the scene list do not cover, and the app draws each control as what it is: an adjustable value, a switch, a button, a choice, text or a reading. A control that is alone in its group goes under the page's own title, so a list of plugs is not a list of headings. Groups with several controls get a heading each. With several devices, the app opens on the first one that is a mixer, and switching device opens that device's first page.
 Reason: spec 9.4.
+
+## 2026-12-20: Describe mode also covers moved faders and turned knobs
+
+Spec 10.3 had the preview button only for button presses. While the preview button is held, moving a fader or turning an encoder now speaks what the control is (once per control until another is moved) and changes nothing. This makes surfaces without touch sensing fully explorable. Any button can be the describe button through the preview_modifier setting. Not yet built: the same hold-to-describe for on-screen controls in the iPad app.
