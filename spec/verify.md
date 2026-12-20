@@ -29,6 +29,8 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 22. Web client (spec M9): tested in Chromium only, by accessible names, keyboard and axe-core. Check with VoiceOver in Safari on a Mac, an iPad and an iPhone, and with NVDA in Firefox or Chrome on Windows. web/README.md has a step by step list.
 22. Companion's Satellite API (spec M8, driver companion_buttons). Read from the documentation and the main branch of Companion's source (companion/lib/Service/Satellite/SatelliteApi.ts and SatelliteTcp.ts), never tried against a running Companion: port 16622 is always open; ADD-SUB, SUB-STATE and SUB-PRESS need API 1.10 (Companion 4.3) and the Button Subscriptions API setting; text arrives as base64 and colours as #rrggbb; silence for 5 seconds ends the connection. Also check whether real labels hold formatting or emoji that should not be spoken.
 
+23. Mixer DAW remote mode as a Mackie Control surface (docs/daw-mode.md). Written from the published protocol only. Check on a real X32 and SQ: the MIDI port name, that the console accepts our LCD and fader feedback, number of strips and whether the master fader is reported, and the SQ NRPN protocol for direct control over USB.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).

@@ -278,3 +278,7 @@ Reason: spec 9.4.
 ## 2026-12-20: Describe mode also covers moved faders and turned knobs
 
 Spec 10.3 had the preview button only for button presses. While the preview button is held, moving a fader or turning an encoder now speaks what the control is (once per control until another is moved) and changes nothing. This makes surfaces without touch sensing fully explorable. Any button can be the describe button through the preview_modifier setting. Not yet built: the same hold-to-describe for on-screen controls in the iPad app.
+
+## 2026-12-20: A mixer in DAW mode is treated as an ordinary Mackie Control surface
+No new code. The existing surface runtime already speaks the host side of Mackie Control, which is what a mixer in DAW remote mode expects. DAW mode cannot control the same mixer's own mix, so direct USB control of an SQ would be a separate NRPN driver, not built yet. See docs/daw-mode.md.
+Reason: reuse, and honesty about what DAW mode can do.

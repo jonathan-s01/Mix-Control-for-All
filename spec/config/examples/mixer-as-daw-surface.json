@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "lights",
+      "driver": "mock",
+      "name": "Stage lights"
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "x32-daw",
+      "name": "X32 in DAW mode",
+      "profile": {
+        "type": "mackie_control",
+        "strips": 8,
+        "touch": true,
+        "master": true
+      },
+      "port": "X32",
+      "device": "lights",
+      "announcer": "all",
+      "preview_modifier": "shift"
+    }
+  ]
+}
