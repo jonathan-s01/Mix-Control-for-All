@@ -22,3 +22,13 @@ The routes that can control a mixer's own mix are these.
 ## Not checked on real hardware
 
 Nothing here has been tried with a real X32 or SQ. Which MIDI port name appears, whether the display text arrives in the Mackie sysex format, and how many strips each mixer reports are all guesses from the published Mackie Control protocol. See item 23 in spec/verify.md.
+
+## One X32 as both surface and mixer
+
+This works in principle, and it is the combination to try first. Put the X32 in DAW remote mode with Mackie Control emulation. Its faders, buttons and knobs then go out over USB MIDI and no longer change its own mix. Switchboard reads them and sets the same X32's parameters over the network, through the X32 driver. The mix still runs in the mixer, so a computer or network failure never silences it, but while the server is down the faders do nothing.
+
+Copy spec/config/examples/x32-self-control.json. The surface's device is the same X32 that the network driver controls. The motor faders follow the real mix level, banks move eight channels at a time, and hold-to-describe speaks each control without changing it.
+
+What you give up: the mixer's own screen and fader layers are not in use while it is in DAW mode, and the network still needs a cable or Wi-Fi, so this is USB MIDI plus network, not USB alone.
+
+On the iPad: in direct mode the app can run the core itself, but whether it can read the X32's USB MIDI depends on the iPad's USB port seeing the console as a MIDI device. That is unchecked. If it does not, run the Switchboard server on a computer or Raspberry Pi plugged into the X32 and connect the iPad to that over the network. Both routes are listed under item 23 in spec/verify.md.

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "x32-main",
+      "driver": "x32",
+      "name": "Main X32",
+      "host": "192.168.1.50",
+      "port": 10023
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "x32-daw",
+      "name": "X32 faders in DAW mode",
+      "profile": {
+        "type": "mackie_control",
+        "strips": 8,
+        "touch": true,
+        "master": true
+      },
+      "port": "X32",
+      "device": "x32-main",
+      "announcer": "all",
+      "preview_modifier": "shift",
+      "publish": "sel.channel",
+      "follow": "sel.channel"
+    }
+  ]
+}
