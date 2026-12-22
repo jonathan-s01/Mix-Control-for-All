@@ -1817,8 +1817,23 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "futures-util",
  "rosc",
  "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
+name = "sb-driver-soundcraft"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "sb-driver-api",
+ "sb-driver-mock",
+ "sb-model",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -1932,6 +1947,7 @@ dependencies = [
  "sb-driver-dmx",
  "sb-driver-ha",
  "sb-driver-mock",
+ "sb-driver-soundcraft",
  "sb-driver-wing",
  "sb-driver-x32",
  "sb-engine",

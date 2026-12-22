@@ -2,11 +2,13 @@
 
 //! Deterministic fake devices for tests and demos (spec section 7.5).
 
+pub mod soundcraft;
 pub mod sq;
 pub mod wing;
 pub mod x32;
 pub mod xair;
 
+pub use soundcraft::{MockSoundcraft, MockSoundcraftOptions};
 pub use sq::{MockSq, MockSqOptions};
 pub use wing::{MockWing, MockWingOptions, WingValue};
 pub use x32::{MockX32, MockX32Options};

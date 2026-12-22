@@ -172,6 +172,10 @@ fn device_driver(
             Box::new(sb_driver_allenheath::SqDriver::default()),
             resolve(host()?, port(sb_driver_allenheath::DEFAULT_PORT))?,
         )),
+        "soundcraft" => Ok((
+            Box::new(sb_driver_soundcraft::SoundcraftDriver::default()),
+            resolve(host()?, port(sb_driver_soundcraft::DEFAULT_PORT))?,
+        )),
         "wing" => Ok((
             Box::new(sb_driver_wing::WingDriver::default()),
             resolve(host()?, port(sb_driver_wing::DEFAULT_PORT))?,

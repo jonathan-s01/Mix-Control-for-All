@@ -32,4 +32,11 @@ Every driver is mock-tested only. Meters are not offered for X Air, WING or SQ y
 
 ## Status at the end of this pass
 
-The status section is updated at the end of each working session; see the git history for what changed.
+Built, each with a fake mixer for tests and a runnable fake program. None has been tried on a real mixer. Every protocol detail that could not be confirmed is listed in spec/verify.md.
+
+- Behringer X Air and Midas MR (XR12, XR16, XR18): a variant of the X32 driver. Driver name xair. Verify items XA1 to XA11.
+- Behringer WING: its own driver, from the official remote protocol document. Driver name wing. Verify items WG1 to WG9.
+- Allen and Heath SQ: its own driver, from the official MIDI protocol document. Driver name sq. Verify items SQ1 to SQ9.
+- Soundcraft Ui12, Ui16 and Ui24R: its own driver, from an open source library because Soundcraft publishes nothing. Driver name soundcraft. Verify items SC1 to SC9.
+
+Not built yet: Yamaha (the protocol is only documented by the community and details could not be confirmed), the other Allen and Heath families, PreSonus, Mackie DL and RCF. The Midas M32 uses the X32 driver as is.

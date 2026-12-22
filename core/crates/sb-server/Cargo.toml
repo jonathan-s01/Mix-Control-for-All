@@ -16,6 +16,7 @@ sb-driver-api.workspace = true
 sb-driver-x32.workspace = true
 sb-driver-wing.workspace = true
 sb-driver-allenheath.workspace = true
+sb-driver-soundcraft.workspace = true
 sb-driver-mock.workspace = true
 sb-engine.workspace = true
 sb-announce.workspace = true

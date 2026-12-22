@@ -70,6 +70,15 @@ Allen and Heath SQ (sb-driver-allenheath; fake: sb-driver-mock sq). Written from
 - SQ7. Scene recall is a bank change then a program change; 300 scenes (blank scenes cannot be recalled). The document says the scene must exist.
 - SQ8. Send rate 200 messages per second is a guess. The full refresh is about 900 gets.
 - SQ9. Meters are not offered (the SQ sends them differently, if at all over MIDI). The Qu, Avantis, dLive, GLD and CQ families use the same transport with different tables and are not built.
+- SC1. The Soundcraft Ui protocol is unofficial. Everything comes from the open source soundcraft-ui-connection package (version 4), not from Soundcraft documentation. It could change with a firmware update.
+- SC2. The connection is a WebSocket to port 80 at path "/", text frames starting with 3::: and lines separated by newlines. Not confirmed on a real Ui12, Ui16 or Ui24R.
+- SC3. Keep-alive is the line ALIVE once a second, and the mixer is treated as gone after 6 seconds of silence. Both are guesses from the package behaviour.
+- SC4. On connecting the mixer sends its whole state. The driver builds the channel list from the keys it finds, so counts are never assumed. How long the dump takes, and whether it is ever split strangely, is unknown. The driver waits 400 ms of quiet.
+- SC5. The fader law is a table of 471 points copied from the package. Faders are 0 to 1 on the wire. The driver maps them to the model range, with -90 as off.
+- SC6. Mute groups are one number, mgmask, with group n as bit n minus 1. Setting one group changes the whole number, so two people changing different groups at the same moment could overwrite each other.
+- SC7. Names are uppercase on the wire, at most 20 characters, and cannot contain the caret. The driver cleans names before sending. Real behaviour is unconfirmed.
+- SC8. Meters, scenes and snapshots, headamp gain and phantom power, and effects are not offered. Meters on the Ui use a separate binary feed that is not decoded.
+- SC9. The mixer model comes from the model key. The key name is from the package and is not confirmed on every model.
 
 ## Open, not used by code yet
 

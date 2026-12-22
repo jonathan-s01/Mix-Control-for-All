@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "ui24",
+      "driver": "soundcraft",
+      "name": "Ui24R",
+      "host": "192.168.1.90"
+    }
+  ]
+}
