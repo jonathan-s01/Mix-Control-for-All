@@ -1,0 +1,24 @@
+[package]
+name = "sb-snapshot"
+description = "Switchboard whole-system snapshots: save the settings of several devices together and recall them safely"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sb-model.workspace = true
+sb-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+sb-driver-api.workspace = true
+sb-driver-x32.workspace = true
+sb-driver-mock.workspace = true
+tokio.workspace = true

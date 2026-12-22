@@ -1938,6 +1938,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-snapshot"
+version = "0.1.0"
+dependencies = [
+ "sb-driver-api",
+ "sb-driver-mock",
+ "sb-driver-x32",
+ "sb-engine",
+ "sb-model",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "sb-surface"
 version = "0.1.0"
 dependencies = [

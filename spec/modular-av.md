@@ -16,7 +16,7 @@ Note: the modular repo contains no Switchboard spec of its own. Switchboard spec
 1. Custom hardware protocol (modular 6.1 to 6.5, spec 11). Built: crate sb-hardware. Descriptor of blocks in physical order, touch mandatory on every control, CBOR with length framing, unknown messages ignored, conversion to surface events and feedback, and fault reports by physical position.
 2. Touch to identify (modular 6.4). Already in Switchboard as preview on touch (spec 10.3). The modular idea of selecting a channel by touching any control of it matches the surface follow feature; no new work.
 3. Faults by physical position (modular 4.6). Built in sb-hardware as Liveness. Not yet spoken through the announcement engine.
-4. Mapping logic: banks, layers, modes, focus, groups, snapshots (modular section 7). Banks, layers, focus and shared variables exist. Whole-system snapshots across several devices do not; candidate for later.
+4. Mapping logic: banks, layers, modes, focus, groups, snapshots (modular section 7). Banks, layers, focus and shared variables exist. Whole-system snapshots are built as crate sb-snapshot (see below).
 5. Three ways to configure: node editor, text file, wizard (modular 7). Switchboard has the list-based editor. Text files belong to the spec-gaps work. A guided wizard for adding a surface is a candidate.
 6. AES70 and mDNS discovery of modules (modular 4.4). Needs a real hub to test; not started.
 
@@ -36,3 +36,13 @@ Still to do:
 - USB serial transport.
 - Authentication for devices on the network (see spec/verify.md).
 - Moving the surface's layers and bank to follow blocks that are added or removed while connected.
+
+## Whole-system snapshots (sb-snapshot)
+
+Save the values of chosen parameters across any number of devices, then recall them together. Tested against the mock X32 only.
+- A scope limits a snapshot by device and by path prefix, for example only buses. Names and colours are included only if asked for. Meters and triggers are never saved.
+- Recall is two steps: plan the changes, speak a summary such as "14 changes: x32-main ch 8, x32-main bus 4", then apply.
+- Dangerous parameters (main mute, for one) are never changed by a recall. They are reported by name so the person can confirm them one at a time.
+- Snapshots are JSON files, one per name, written so a crash cannot leave half a file.
+
+Not yet done: server and sync messages, CLI commands, and iPad and web screens. The scene-recall button on the mixer itself is separate and unchanged.

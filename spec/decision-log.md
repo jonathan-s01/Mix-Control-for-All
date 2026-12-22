@@ -302,3 +302,4 @@ The open question in spec/dashboards.md was how the browser gets resolved layout
 - Drawing differences from the iPad: faders and knobs are real sliders with step buttons and typed entry, not drag tracks. EQ graphs, dynamics curves and XY pads are shown as their on switch plus a list of every setting with exact entry, which the iPad shows only as placeholders for now. Meters are a button that speaks the peak, as on the other web pages. Canvas layouts are drawn as a flow in reading order. Pictures show their name.
 - Not built for the web: the editor, kiosk mode, and hardware mapping.
 Reason: spec/dashboards.md 14 step 6, and the owner's request for the same layouts, themes and rules in the browser.
+- 2026-12-22: Added sb-snapshot (whole-system snapshots across devices, spec/modular-av.md). Not yet exposed through server, CLI or apps.
