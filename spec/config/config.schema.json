@@ -849,6 +849,10 @@
           "items": {
             "$ref": "#/$defs/surface_binding"
           }
+        },
+        "when": {
+          "type": "string",
+          "description": "A condition. The layer is off while it is false; a change is announced."
         }
       }
     },

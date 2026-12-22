@@ -113,6 +113,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
         mode: LayerMode::Base,
         key: None,
         bank: None,
+        when: None,
         bindings: base,
     }];
     if rows > 1 && columns >= 5 {
@@ -125,6 +126,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
                 count: 16,
                 noun: "bus".into(),
             }),
+            when: None,
             bindings: strips("bus"),
         });
     }

@@ -277,6 +277,7 @@ fn buttons_toggle_preview_modifier_and_confirm() {
             mode: LayerMode::Base,
             key: None,
             bank: None,
+            when: None,
             bindings: vec![SurfaceBinding {
                 control: "mute1".into(),
                 strip: None,
@@ -491,6 +492,7 @@ fn a_button_can_set_a_shared_variable() {
         mode: LayerMode::Base,
         key: None,
         bank: None,
+        when: None,
         bindings: vec![SurfaceBinding {
             control: "f1".into(),
             strip: None,
@@ -676,4 +678,29 @@ fn a_binding_can_follow_a_dashboard_component() {
     let e = s.handle(&ev("fader1", Input::Position(0.5)), &w, 0);
     assert_eq!(sets(&e).len(), 1);
     assert!(format!("{e:?}").contains("ch/05/fader"));
+}
+
+#[test]
+fn a_layer_with_a_condition_is_off_while_it_is_false() {
+    let mut w = world();
+    let text = "surface s\ndevice x32\nlayer base\n  fader1 -> param ch/01/fader\nlayer sends latching key=f1\nname Sends\nwhen {mode} == \"show\"\n  fader1 -> param ch/02/fader\n";
+    let cfg = text::parse(text).unwrap();
+    assert_eq!(text::parse(&text::to_text(&cfg).unwrap()).unwrap(), cfg);
+    let mut s = Surface::new(cfg);
+    assert!(s.is_conditional());
+    s.refresh_all(&w);
+    // Latch the layer on while its condition is false: the key does nothing useful.
+    s.handle(&ev("f1", Input::Press), &w, 0);
+    let e = s.handle(&ev("fader1", Input::Position(0.5)), &w, 0);
+    assert!(format!("{e:?}").contains("ch/01/fader"), "{e:?}");
+    // The condition becomes true: announced, and the latched layer takes over.
+    w.vars.insert("mode".into(), Value::Enum("show".into()));
+    let e = s.refresh(&w);
+    assert!(says(&e).contains(&"Sends layer available"), "{:?}", says(&e));
+    let e = s.handle(&ev("fader1", Input::Position(0.9)), &w, 0);
+    assert!(format!("{e:?}").contains("ch/02/fader"), "{e:?}");
+    w.vars.insert("mode".into(), Value::Enum("off".into()));
+    let e = s.handle(&ev("fader1", Input::Position(0.7)), &w, 0);
+    assert!(says(&e).contains(&"Sends layer unavailable"));
+    assert!(format!("{e:?}").contains("ch/01/fader"));
 }
