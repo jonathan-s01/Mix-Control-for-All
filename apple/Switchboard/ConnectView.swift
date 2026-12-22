@@ -8,6 +8,8 @@ struct ConnectView: View {
     @State private var discovery = Discovery()
     @State private var address = Settings.lastAddress
     @State private var console = Settings.lastConsoleAddress
+    @State private var mixer = Settings.directMixer
+    @State private var xairModel = Settings.xairModel
     @FocusState private var addressFocused: Bool
 
     private var busy: Bool {
@@ -73,6 +75,28 @@ struct ConnectView: View {
                 }
 
                 Section {
+                    Picker("Mixer type", selection: $mixer) {
+                        ForEach(DirectMixer.allCases) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("mixerType")
+                    .onChange(of: mixer) { _, new in Settings.directMixer = new }
+                    if mixer == .xair {
+                        Picker("X Air model", selection: $xairModel) {
+                            ForEach(XAirModel.allCases) { Text($0.title).tag($0) }
+                        }
+                        .accessibilityIdentifier("xairModel")
+                        .onChange(of: xairModel) { _, new in Settings.xairModel = new }
+                    }
+                } header: {
+                    SectionHeader("Without a server")
+                }
+                if !mixer.testedOnHardware {
+                    // Its own section, for the same Dynamic Type audit reason as the notes above.
+                    Section {
+                        SectionNote("\(mixer.title) is not yet tested on real hardware.")
+                    }
+                }
+                Section {
                     TextField("Console address", text: $console, prompt: Text("For example 192.168.1.50"), axis: .vertical)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -80,11 +104,11 @@ struct ConnectView: View {
                         .onChange(of: console) { _, new in
                             guard new.contains("\n") else { return }
                             console = new.replacingOccurrences(of: "\n", with: "")
-                            Task { await model.connectDirect(address: console, demo: false) }
+                            Task { await model.connectDirect(address: console, demo: false, mixer: mixer, xairModel: xairModel) }
                         }
                         .accessibilityIdentifier("consoleAddress")
                     Button("Connect to console") {
-                        Task { await model.connectDirect(address: console, demo: false) }
+                        Task { await model.connectDirect(address: console, demo: false, mixer: mixer, xairModel: xairModel) }
                     }
                     // Not dimmed when empty: a dimmed button says nothing, and fails the contrast
                     // audit. Selecting it with no address explains what is missing.
@@ -95,11 +119,9 @@ struct ConnectView: View {
                     }
                     .disabled(busy)
                     .accessibilityIdentifier("demo")
-                } header: {
-                    SectionHeader("Without a server")
                 }
                 Section {
-                    SectionNote("Connect this device straight to an X32 or M32, with no server. Other apps will not see your changes as they happen. The demo console lets you try everything without a mixer.")
+                    SectionNote("Connect this device straight to the mixer you chose, with no server. Other apps will not see your changes as they happen. The demo console is an X32 and lets you try everything without a mixer.")
                 }
 
                 if busy || model.error != nil {

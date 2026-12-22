@@ -15,11 +15,14 @@ struct ConnectionRecipe: Codable, Equatable {
     enum Kind: String, Codable { case server, console, demo }
     var kind: Kind
     var address: String
+    /// Direct mode only. Absent in recipes saved before the mixer picker: those mean an X32.
+    var mixer: DirectMixer?
+    var xairModel: XAirModel?
 
     var spoken: String {
         switch kind {
         case .server: "the server at \(address)"
-        case .console: "the console at \(address)"
+        case .console: "the \((mixer ?? .x32).title) at \(address)"
         case .demo: "the demo console"
         }
     }
@@ -163,7 +166,7 @@ struct KioskConnectingView: View {
             if case .disconnected = model.phase, let c = settings.connection {
                 switch c.kind {
                 case .server: await model.connect(address: c.address)
-                case .console: await model.connectDirect(address: c.address, demo: false)
+                case .console: await model.connectDirect(address: c.address, demo: false, mixer: c.mixer ?? .x32, xairModel: c.xairModel ?? .xr18)
                 case .demo: await model.connectDirect(address: "", demo: true)
                 }
             }

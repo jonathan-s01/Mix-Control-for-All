@@ -102,17 +102,21 @@ final class AppModel {
 
     /// Connects straight to a console with the core built in (spec 4.2, M4), or to the demo
     /// console when `demo` is true. No server is needed.
-    func connectDirect(address: String, demo: Bool) async {
+    func connectDirect(address: String, demo: Bool, mixer: DirectMixer = Settings.directMixer, xairModel: XAirModel = Settings.xairModel) async {
         let address = address.trimmingCharacters(in: .whitespaces)
         if !demo && address.isEmpty {
             error = "Enter the console's address, for example 192.168.1.50."
             return
         }
+        // The demo console is always an X32.
+        let mixer = demo ? DirectMixer.x32 : mixer
         if !demo { Settings.lastConsoleAddress = address }
-        lastConnection = ConnectionRecipe(kind: demo ? .demo : .console, address: address)
+        lastConnection = ConnectionRecipe(kind: demo ? .demo : .console, address: address,
+                                          mixer: demo ? nil : mixer,
+                                          xairModel: mixer == .xair ? xairModel : nil)
         error = nil
         phase = .connecting
-        status = demo ? "Starting the demo console." : "Connecting to the console at \(address)."
+        status = demo ? "Starting the demo console." : "Connecting to the \(mixer.title) at \(address)."
         announcer.say(status)
         let options = DirectOptions(
             consoleAddress: address,
@@ -122,7 +126,7 @@ final class AppModel {
         )
         do {
             let t0 = CFAbsoluteTimeGetCurrent()
-            let client = try await Switchboard.connectDirect(options: options)
+            let client = try await Switchboard.connectDirectMixer(options: options, mixer: mixer.rawValue, model: mixer == .xair ? xairModel.rawValue : "")
             if Perf.enabled { NSLog("SBTIME connectDirect %.0f ms", (CFAbsoluteTimeGetCurrent() - t0) * 1000) }
             direct = true
             attach(client)

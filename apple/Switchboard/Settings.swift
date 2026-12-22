@@ -33,6 +33,39 @@ enum SpeechMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// The mixers direct mode can talk to. Raw values are the names the Rust core accepts.
+enum DirectMixer: String, CaseIterable, Identifiable, Codable {
+    case x32, xair, wing, sq, dlive, soundcraft
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .x32: "Behringer or Midas X32 and M32"
+        case .xair: "Behringer X Air or Midas MR"
+        case .wing: "Behringer WING"
+        case .sq: "Allen and Heath SQ"
+        case .dlive: "Allen and Heath dLive"
+        case .soundcraft: "Soundcraft Ui"
+        }
+    }
+    /// Only the X32 has been tried on real hardware.
+    var testedOnHardware: Bool { self == .x32 }
+}
+
+/// The X Air and MR family models. Raw values are what the core accepts.
+enum XAirModel: String, CaseIterable, Identifiable, Codable {
+    case xr18, xr16, xr12
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .xr18: "XR18 or MR18"
+        case .xr16: "XR16"
+        case .xr12: "XR12"
+        }
+    }
+}
+
 /// User settings, stored in UserDefaults.
 struct Settings {
     private static let d = UserDefaults.standard
@@ -57,6 +90,14 @@ struct Settings {
     static var keepAwake: Bool {
         get { d.object(forKey: "keepAwake") as? Bool ?? true }
         set { d.set(newValue, forKey: "keepAwake") }
+    }
+    static var directMixer: DirectMixer {
+        get { d.string(forKey: "directMixer").flatMap(DirectMixer.init(rawValue:)) ?? .x32 }
+        set { d.set(newValue.rawValue, forKey: "directMixer") }
+    }
+    static var xairModel: XAirModel {
+        get { d.string(forKey: "xairModel").flatMap(XAirModel.init(rawValue:)) ?? .xr18 }
+        set { d.set(newValue.rawValue, forKey: "xairModel") }
     }
     static var lastConsoleAddress: String {
         get { d.string(forKey: "lastConsoleAddress") ?? "" }

@@ -17,7 +17,7 @@ final class SwitchboardUITests: XCTestCase {
     private func launch(layout: String, resetKiosk: Bool = true, testLayout: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         if let testLayout { app.launchEnvironment["SWITCHBOARD_TEST_LAYOUT"] = testLayout }
-        app.launchArguments += ["-layout", layout, "-lastAddress", address]
+        app.launchArguments += ["-layout", layout, "-lastAddress", address, "-directMixer", "x32", "-xairModel", "xr18"]
         if resetKiosk { app.launchArguments.append("-resetKiosk") }
         app.launchArguments.append("-showRuleState")
         app.launch()
@@ -210,6 +210,60 @@ final class SwitchboardUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         app.buttons["Pulpit wash red down"].tap()
         try audit(app)
+    }
+
+    /// Opens the mixer type picker on the connect screen and chooses an option by its label.
+    private func chooseMixer(_ app: XCUIApplication, _ title: String) {
+        let picker = app.buttons["mixerType"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "The mixer type picker did not appear.")
+        if !picker.isHittable { app.swipeUp() }
+        picker.tap()
+        let option = app.buttons[title]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "No option named \(title).")
+        option.tap()
+    }
+
+    /// The mixer picker offers every mixer, shows the X Air model only for X Air, notes that
+    /// the others are untested, remembers the choice, and passes the accessibility audit.
+    func testMixerTypePicker() throws {
+        var app = launch(layout: "compact")
+        XCTAssertTrue(app.buttons["mixerType"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["xairModel"].exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", "not yet tested on real hardware.")).firstMatch.exists)
+
+        chooseMixer(app, "Behringer X Air or Midas MR")
+        XCTAssertTrue(app.buttons["xairModel"].waitForExistence(timeout: 5), "The X Air model picker did not appear.")
+        XCTAssertTrue(app.staticTexts["Behringer X Air or Midas MR is not yet tested on real hardware."].exists)
+        // The longer screen pushes the last rows to the edge, where the audit's Dynamic Type
+        // check misfires (see withoutFalseAlarms); the plain connect-screen audit covers it.
+        try audit(app, for: withoutFalseAlarms)
+
+        chooseMixer(app, "Soundcraft Ui")
+        XCTAssertFalse(app.buttons["xairModel"].exists, "The X Air model should be hidden for other mixers.")
+        XCTAssertTrue(app.staticTexts["Soundcraft Ui is not yet tested on real hardware."].exists)
+
+        // The choice is remembered across launches (no launch argument overrides it this time).
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments += ["-layout", "compact", "-lastAddress", address]
+        app.launch()
+        XCTAssertTrue(app.buttons["mixerType"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["mixerType"].label.contains("Soundcraft Ui"), "Saved choice not restored: \(app.buttons["mixerType"].label)")
+
+        // Back to X32: no untested note.
+        chooseMixer(app, "Behringer or Midas X32 and M32")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", "not yet tested on real hardware.")).firstMatch.exists)
+    }
+
+    /// The demo console is an X32 whichever mixer is chosen.
+    func testDemoIgnoresMixerChoice() throws {
+        let app = launch(layout: "expanded")
+        chooseMixer(app, "Behringer WING")
+        let demo = app.buttons["demo"]
+        if !demo.isHittable { app.swipeUp() }
+        demo.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["level ch/01"].waitForExistence(timeout: 15),
+                      "The demo console did not open after choosing another mixer.")
     }
 
     /// Direct mode with the built-in demo console: needs no server.
