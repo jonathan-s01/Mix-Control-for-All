@@ -1725,6 +1725,7 @@ dependencies = [
  "sb-model",
  "sb-panel",
  "sb-server",
+ "sb-surface",
  "sb-sync",
  "serde",
  "serde_json",

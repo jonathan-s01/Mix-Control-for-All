@@ -309,3 +309,4 @@ A binding `fader1 -> component strip-fader` controls whatever the dashboard node
 
 ## 2026-12-22: Layers can have a condition
 A layer takes `when`, like a binding. While it is false the layer is off, even if latched or held, and the surface says "Sends layer unavailable" or "available" when it changes. Conditions are re-read on each input and whenever a parameter or shared variable changes. A layer that is off falls through to the layers below.
+- 2026-12-22: Added a guided surface setup wizard (sb-surface wizard module, CLI command setup surface) and snapshot commands over sync (snapshot_cmd, snapshot_reply).

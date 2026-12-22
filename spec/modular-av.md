@@ -17,7 +17,7 @@ Note: the modular repo contains no Switchboard spec of its own. Switchboard spec
 2. Touch to identify (modular 6.4). Already in Switchboard as preview on touch (spec 10.3). The modular idea of selecting a channel by touching any control of it matches the surface follow feature; no new work.
 3. Faults by physical position (modular 4.6). Built in sb-hardware as Liveness. Not yet spoken through the announcement engine.
 4. Mapping logic: banks, layers, modes, focus, groups, snapshots (modular section 7). Banks, layers, focus and shared variables exist. Whole-system snapshots are built as crate sb-snapshot (see below).
-5. Three ways to configure: node editor, text file, wizard (modular 7). Switchboard has the list-based editor. Text files belong to the spec-gaps work. A guided wizard for adding a surface is a candidate.
+5. Three ways to configure: node editor, text file, wizard (modular 7). Switchboard has the list-based editor. Text files belong to the spec-gaps work. The guided wizard is built (see below).
 6. AES70 and mDNS discovery of modules (modular 4.4). Needs a real hub to test; not started.
 
 ## Not built, and why
@@ -46,3 +46,12 @@ Save the values of chosen parameters across any number of devices, then recall t
 - Snapshots are JSON files, one per name, written so a crash cannot leave half a file.
 
 Available through the sync protocol (snapshot_cmd and snapshot_reply, stored in a snapshots folder beside the server config) and the command line (snapshot list, save, plan, recall, delete NAME). Recall is refused while the performance lock is on. Not yet done: iPad and web screens (the iPad core ignores the reply for now). The scene-recall button on the mixer itself is separate and unchanged.
+
+## Guided surface setup (wizard)
+
+The third way to configure, beside the JSON file and the text mapping file. It lives in sb-surface (module wizard) and is a plain state machine, so any client can drive it: ask for the question, show or speak it, pass the answer back.
+- Questions are one sentence with numbered options. A wrong answer gets a spoken reason and the same question again. Back and start again both work.
+- It covers Mackie Control surfaces (faders, touch, master), Stream Decks and modular control columns. It asks for a preview button only when the surface cannot sense touch.
+- It never opens a column to the network unless that is chosen.
+- In the command line: setup surface. It ends by printing a text mapping file, or JSON for a column.
+- Not done: screens in the iPad and web apps, and describing a layout in plain language (modular section 7, optional idea).

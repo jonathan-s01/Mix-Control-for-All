@@ -89,6 +89,8 @@ pub struct Session {
     state: state::StateFile,
     /// Events read while waiting for meters, handed out by `next_event` first.
     backlog: std::collections::VecDeque<SessionEvent>,
+    /// A surface setup in progress: every line is an answer until it ends.
+    wizard: Option<sb_surface::wizard::Wizard>,
 }
 
 /// Parses "192.168.1.50" or "host:port" into a socket address, with a default port.
@@ -123,6 +125,13 @@ pub fn server_url(s: &str) -> Result<String, String> {
     Ok(format!("ws://{a}"))
 }
 
+fn question_lines(w: &sb_surface::wizard::Wizard) -> Vec<String> {
+    let Some(q) = w.question() else { return vec![] };
+    let mut out = vec![q.text];
+    out.extend(q.options.iter().enumerate().map(|(i, o)| format!("{}: {o}", i + 1)));
+    out
+}
+
 const HELP: &[&str] = &[
     "Commands. ID means a parameter or group, like ch/01/fader or x32-main:ch/01.",
     "connect HOST: connect straight to an X32 at HOST, optionally with :PORT. connect mock starts a fake console.",
@@ -138,6 +147,7 @@ const HELP: &[&str] = &[
     "mute ID, unmute ID, solo ID, unsolo ID: ID can be a channel, like ch/01.",
     "watch [PREFIX]: report changes made elsewhere under PREFIX. unwatch stops all watches.",
     "scenes: list scenes with names. recall NUMBER: recall a scene.",
+    "setup surface: a guided setup for a control surface, one question at a time.",
     "snapshot list, snapshot save NAME, snapshot plan NAME, snapshot recall NAME, snapshot delete NAME: whole-system snapshots, on a server.",
     "meter ID: speak a strip's peak level over the last second, for example meter ch/01.",
     "short on, short off: short spoken form, for example minus 12 instead of minus 12.5 dB.",
@@ -178,6 +188,7 @@ impl Session {
             opts: X32Options::default(),
             state,
             backlog: Default::default(),
+            wizard: None,
         }
     }
 
@@ -568,6 +579,9 @@ impl Session {
         if cmd == "sb" {
             return Box::pin(self.run(&args.join(" "))).await;
         }
+        if self.wizard.is_some() {
+            return (Flow::Continue, self.wizard_line(line.trim()));
+        }
         // While pairing, a line with only the code is the code.
         if self.pairing.is_some() && args.is_empty() && cmd.chars().all(|c| c.is_ascii_digit()) {
             return (Flow::Continue, self.pair(&cmd).await);
@@ -590,6 +604,8 @@ impl Session {
             ("pair", code) if !code.is_empty() => self.pair(&code.join("")).await,
             ("discover", _) => discover(Duration::from_secs(3)).await,
             ("devices", _) => self.devices(),
+            ("setup", ["surface"]) => self.start_wizard(),
+            ("setup", _) => vec!["Say setup surface to be asked about a control surface, one question at a time.".into()],
             ("use", [dev]) => self.use_device(dev),
             ("info", _) => self.info(),
             ("short", [onoff]) => {
@@ -873,6 +889,69 @@ impl Session {
             Some(p) => vec![speak_meter(&name, p)],
             None => vec![format!("No meter readings arrived for {name}.")],
         }
+    }
+
+    fn start_wizard(&mut self) -> Vec<String> {
+        let devices = match &self.backend {
+            Backend::Remote { client, .. } => client
+                .devices()
+                .iter()
+                .map(|d| (d.id.clone(), d.name.clone()))
+                .collect(),
+            Backend::Local { .. } => vec![(self.device_id.clone(), self.device_id.clone())],
+            Backend::None => return vec![Self::not_connected()],
+        };
+        let w = sb_surface::wizard::Wizard::new(devices, Vec::new());
+        let mut out = vec!["Surface setup. Type back to go back, or cancel to stop.".to_string()];
+        out.extend(question_lines(&w));
+        self.wizard = Some(w);
+        out
+    }
+
+    fn wizard_line(&mut self, line: &str) -> Vec<String> {
+        let Some(w) = &mut self.wizard else { return vec![] };
+        match line.to_lowercase().as_str() {
+            "cancel" => {
+                self.wizard = None;
+                return vec!["Setup cancelled.".into()];
+            }
+            "back" => {
+                if !w.back() {
+                    return vec!["This is the first question.".into()];
+                }
+            }
+            _ => {
+                if let Err(e) = w.answer(line) {
+                    let mut out = vec![e];
+                    out.extend(question_lines(w));
+                    return out;
+                }
+            }
+        }
+        if let Some(c) = w.finish() {
+            self.wizard = None;
+            return match sb_surface::text::to_text(&c) {
+                Ok(t) => {
+                    let mut out = vec![
+                        "Done. Save these lines to a file and add it to the server config as a mapping file:"
+                            .to_string(),
+                    ];
+                    out.extend(t.lines().map(String::from));
+                    out
+                }
+                Err(_) => {
+                    let mut out = vec!["Done. Add this to the surfaces list in the server config:".to_string()];
+                    out.extend(
+                        serde_json::to_string_pretty(&c)
+                            .unwrap_or_default()
+                            .lines()
+                            .map(String::from),
+                    );
+                    out
+                }
+            };
+        }
+        question_lines(w)
     }
 
     fn devices(&self) -> Vec<String> {

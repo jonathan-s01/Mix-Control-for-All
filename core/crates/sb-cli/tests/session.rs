@@ -140,3 +140,30 @@ async fn meters_are_spoken_on_demand() {
         vec!["Main stereo, peak 0, clipping"]
     );
 }
+
+#[tokio::test]
+async fn setup_surface_asks_questions_and_prints_a_mapping() {
+    let mock = MockX32::start(MockX32Options::default()).await.unwrap();
+    let mut s = session(&mock).await;
+    let out = run(&mut s, "setup surface").await;
+    assert!(out.iter().any(|l| l.contains("called")), "{out:?}");
+    // While it runs, lines are answers, not commands.
+    let out = run(&mut s, "Desk").await;
+    assert!(
+        out.iter().any(|l| l.starts_with("1: A Mackie Control surface")),
+        "{out:?}"
+    );
+    let out = run(&mut s, "9").await;
+    assert_eq!(out[0], "Answer with a number from 1 to 3.");
+    for line in ["1", "8", "yes", "no", "1", "1"] {
+        run(&mut s, line).await;
+    }
+    let out = run(&mut s, "yes").await;
+    assert!(out[0].starts_with("Done."), "{out:?}");
+    assert!(out.contains(&"surface desk".to_string()), "{out:?}");
+    // Back to normal commands.
+    let out = run(&mut s, "help").await;
+    assert!(out.len() > 5);
+    assert_eq!(run(&mut s, "setup surface").await.len() > 1, true);
+    assert_eq!(run(&mut s, "cancel").await, vec!["Setup cancelled.".to_string()]);
+}

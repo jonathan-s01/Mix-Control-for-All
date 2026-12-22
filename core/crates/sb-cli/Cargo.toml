@@ -17,6 +17,7 @@ sb-driver-x32.workspace = true
 sb-driver-mock.workspace = true
 tokio.workspace = true
 sb-sync.workspace = true
+sb-surface.workspace = true
 sb-panel.workspace = true
 serde.workspace = true
 serde_json.workspace = true

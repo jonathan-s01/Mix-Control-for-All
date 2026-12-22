@@ -704,3 +704,91 @@ fn a_layer_with_a_condition_is_off_while_it_is_false() {
     assert!(says(&e).contains(&"Sends layer unavailable"));
     assert!(format!("{e:?}").contains("ch/01/fader"));
 }
+
+mod wizard_tests {
+    use crate::config::{Announcer, ProfileConfig};
+    use crate::wizard::Wizard;
+
+    fn wizard() -> Wizard {
+        Wizard::new(
+            vec![
+                ("x32-main".into(), "Main X32".into()),
+                ("lights".into(), "Stage lights".into()),
+            ],
+            vec![("ipad".into(), "Jonathan's iPad".into())],
+        )
+    }
+
+    fn run(w: &mut Wizard, replies: &[&str]) {
+        for r in replies {
+            w.answer(r).unwrap_or_else(|e| panic!("{r}: {e}"));
+        }
+    }
+
+    #[test]
+    fn a_one_fader_surface_without_touch_asks_for_a_preview_button() {
+        let mut w = wizard();
+        assert!(w.question().unwrap().options.is_empty());
+        run(&mut w, &["Platform Nano", "1", "1", "no", "no", "1", "3"]);
+        let q = w.question().unwrap();
+        assert!(q.text.contains("cannot sense touch"), "{q:?}");
+        assert!(w.answer("nonsense").unwrap_err().contains("no button called nonsense"));
+        run(&mut w, &["shift"]);
+        assert!(w.question().unwrap().text.contains("Hold shift"));
+        run(&mut w, &["yes"]);
+        assert!(w.question().is_none());
+        let c = w.finish().unwrap();
+        assert_eq!(c.id, "platform-nano");
+        assert_eq!(c.device, "x32-main");
+        assert_eq!(c.announcer, Announcer::Client("ipad".into()));
+        assert_eq!(c.preview_modifier.as_deref(), Some("shift"));
+        assert_eq!(
+            c.profile,
+            ProfileConfig::MackieControl {
+                strips: 1,
+                touch: false,
+                master: false
+            }
+        );
+        // The same surface survives being written as a text mapping file and read back.
+        let text = crate::text::to_text(&c).unwrap();
+        assert_eq!(crate::text::parse(&text).unwrap().profile, c.profile);
+    }
+
+    #[test]
+    fn bad_answers_explain_and_keep_the_question() {
+        let mut w = wizard();
+        assert_eq!(w.answer("  ").unwrap_err(), "Give the surface a name.");
+        run(&mut w, &["Desk", "1"]);
+        assert_eq!(w.answer("40").unwrap_err(), "Give a number of faders from 1 to 32.");
+        assert!(w.question().unwrap().text.contains("How many faders"));
+        run(&mut w, &["8", "yes", "yes"]);
+        assert_eq!(w.answer("9").unwrap_err(), "Answer with a number from 1 to 2.");
+        assert!(w.finish().is_none());
+    }
+
+    #[test]
+    fn going_back_and_starting_again_work() {
+        let mut w = wizard();
+        run(&mut w, &["Desk", "1", "8"]);
+        assert!(w.back());
+        assert!(w.question().unwrap().text.contains("How many faders"));
+        run(&mut w, &["8", "yes", "no", "2", "1"]);
+        assert!(w.question().unwrap().text.contains("8 faders, with touch"));
+        run(&mut w, &["no"]);
+        assert!(w.question().unwrap().text.contains("called"));
+        assert!(!w.back());
+    }
+
+    #[test]
+    fn a_network_column_listens_on_the_network_only_when_asked() {
+        let mut local = wizard();
+        run(&mut local, &["Column", "3", "1", "1", "1", "yes"]);
+        assert_eq!(local.finish().unwrap().port, None);
+        let mut open = wizard();
+        run(&mut open, &["Column", "3", "2", "1", "1", "yes"]);
+        let c = open.finish().unwrap();
+        assert_eq!(c.port.as_deref(), Some("0.0.0.0:7340"));
+        assert!(matches!(c.profile, ProfileConfig::Hardware { .. }));
+    }
+}
