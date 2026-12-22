@@ -1782,6 +1782,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-driver-dlive"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "sb-driver-api",
+ "sb-driver-mock",
+ "sb-model",
+ "tokio",
+]
+
+[[package]]
 name = "sb-driver-dmx"
 version = "0.1.0"
 dependencies = [
@@ -1881,6 +1892,7 @@ dependencies = [
  "sb-announce",
  "sb-driver-allenheath",
  "sb-driver-api",
+ "sb-driver-dlive",
  "sb-driver-mock",
  "sb-driver-soundcraft",
  "sb-driver-wing",
@@ -1947,6 +1959,7 @@ dependencies = [
  "sb-driver-allenheath",
  "sb-driver-api",
  "sb-driver-companion",
+ "sb-driver-dlive",
  "sb-driver-dmx",
  "sb-driver-ha",
  "sb-driver-mock",

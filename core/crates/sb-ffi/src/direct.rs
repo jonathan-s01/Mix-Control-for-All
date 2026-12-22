@@ -98,13 +98,18 @@ fn mixer_driver(kind: &str, model: &str) -> Result<(Box<dyn Driver>, u16, &'stat
             sb_driver_allenheath::DEFAULT_PORT,
             "SQ",
         )),
+        "dlive" => Ok((
+            Box::new(sb_driver_dlive::DliveDriver::default()),
+            sb_driver_dlive::DEFAULT_PORT,
+            "dLive",
+        )),
         "soundcraft" => Ok((
             Box::new(sb_driver_soundcraft::SoundcraftDriver::default()),
             sb_driver_soundcraft::DEFAULT_PORT,
             "Soundcraft Ui",
         )),
         other => Err(fail(format!(
-            "Unknown mixer type {other}. Use x32, xair, wing, sq or soundcraft."
+            "Unknown mixer type {other}. Use x32, xair, wing, sq, dlive or soundcraft."
         ))),
     }
 }
@@ -186,7 +191,7 @@ pub async fn connect_direct(options: DirectOptions) -> Result<Arc<SwitchboardCli
     Ok(Arc::new(client))
 }
 
-/// Like `connect_direct`, but for any supported mixer. `mixer` is x32, xair, wing, sq or
+/// Like `connect_direct`, but for any supported mixer. `mixer` is x32, xair, wing, sq, dlive or
 /// soundcraft. `model` matters only for xair (xr12, xr16 or xr18) and may be empty.
 /// The demo console is X32 only.
 #[uniffi::export]
@@ -203,5 +208,7 @@ pub async fn connect_direct_mixer(
 /// The mixer types `connect_direct_mixer` accepts, in the order to offer them.
 #[uniffi::export]
 pub fn direct_mixer_types() -> Vec<String> {
-    ["x32", "xair", "wing", "sq", "soundcraft"].map(String::from).to_vec()
+    ["x32", "xair", "wing", "sq", "dlive", "soundcraft"]
+        .map(String::from)
+        .to_vec()
 }

@@ -38,6 +38,7 @@ sb-driver-x32.workspace = true
 sb-driver-wing.workspace = true
 sb-driver-allenheath.workspace = true
 sb-driver-soundcraft.workspace = true
+sb-driver-dlive.workspace = true
 sb-engine.workspace = true
 sb-server.workspace = true
 sb-surface.workspace = true

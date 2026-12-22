@@ -38,3 +38,7 @@ path = "src/bin/sb-mock-sq.rs"
 [[bin]]
 name = "sb-mock-soundcraft"
 path = "src/bin/sb-mock-soundcraft.rs"
+
+[[bin]]
+name = "sb-mock-dlive"
+path = "src/bin/sb-mock-dlive.rs"

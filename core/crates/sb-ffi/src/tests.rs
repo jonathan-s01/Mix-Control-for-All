@@ -645,5 +645,5 @@ fn direct_mode_rejects_unknown_mixers_and_demo_for_others() {
     let mut demo = opts();
     demo.demo = true;
     assert!(block(connect_direct_mixer(demo, "wing".into(), String::new())).is_err());
-    assert_eq!(direct_mixer_types().len(), 5);
+    assert_eq!(direct_mixer_types().len(), 6);
 }

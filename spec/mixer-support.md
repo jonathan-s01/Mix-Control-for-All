@@ -37,6 +37,7 @@ Built, each with a fake mixer for tests and a runnable fake program. None has be
 - Behringer X Air and Midas MR (XR12, XR16, XR18): a variant of the X32 driver. Driver name xair. Verify items XA1 to XA11.
 - Behringer WING: its own driver, from the official remote protocol document. Driver name wing. Verify items WG1 to WG9.
 - Allen and Heath SQ: its own driver, from the official MIDI protocol document. Driver name sq. Verify items SQ1 to SQ9.
+- Allen and Heath dLive: its own driver, from the official MIDI over TCP document (V1.9). Driver name dlive. Verify items DL1 to DL11. Mono channels only, fixed default counts.
 - Soundcraft Ui12, Ui16 and Ui24R: its own driver, from an open source library because Soundcraft publishes nothing. Driver name soundcraft. Verify items SC1 to SC9.
 
-Not built yet: Yamaha (the protocol is only documented by the community and details could not be confirmed), the other Allen and Heath families, PreSonus, Mackie DL and RCF. The Midas M32 uses the X32 driver as is.
+Not built: Avantis (its document could not be downloaded), Qu (its document says TCP needs the MIDI Control application or a Bome box), and Yamaha (the protocol is only documented by the community and details could not be confirmed), PreSonus, Mackie DL and RCF. The Midas M32 uses the X32 driver as is.

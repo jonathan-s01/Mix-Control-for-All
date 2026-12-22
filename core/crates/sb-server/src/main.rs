@@ -176,6 +176,10 @@ fn device_driver(
             Box::new(sb_driver_soundcraft::SoundcraftDriver::default()),
             resolve(host()?, port(sb_driver_soundcraft::DEFAULT_PORT))?,
         )),
+        "dlive" => Ok((
+            Box::new(sb_driver_dlive::DliveDriver::default()),
+            resolve(host()?, port(sb_driver_dlive::DEFAULT_PORT))?,
+        )),
         "wing" => Ok((
             Box::new(sb_driver_wing::WingDriver::default()),
             resolve(host()?, port(sb_driver_wing::DEFAULT_PORT))?,

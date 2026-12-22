@@ -79,6 +79,17 @@ Allen and Heath SQ (sb-driver-allenheath; fake: sb-driver-mock sq). Written from
 - SC7. Names are uppercase on the wire, at most 20 characters, and cannot contain the caret. The driver cleans names before sending. Real behaviour is unconfirmed.
 - SC8. Meters, scenes and snapshots, headamp gain and phantom power, and effects are not offered. Meters on the Ui use a separate binary feed that is not decoded.
 - SC9. The mixer model comes from the model key. The key name is from the package and is not confirmed on every model.
+- DL1. The dLive driver follows the official dLive MIDI Over TCP Protocol V1.9. Nothing has been tried on a real dLive.
+- DL2. Plain TCP on port 51325 is assumed to need no login. The document describes a TLS port 51327 with a user name and password, which is not built.
+- DL3. The base MIDI channel (Utility, Control, MIDI) must match the driver setting, which defaults to 12 as in the document's example. The driver cannot discover it.
+- DL4. The number of inputs, groups, auxes, matrices, mains and DCAs cannot be read over MIDI, so the driver exposes a fixed default layout. Only mono channels are mapped. Stereo groups, auxes and matrices are not.
+- DL5. Faders have only 7 bits, about half a decibel a step. The table lists +5 dB as hex 74 and decimal 117, which disagree. The driver uses 117. Between -45 dB and minus infinity the shape is a guess.
+- DL6. For send messages, the leading channel byte and the destination MIDI channel are assumed to be absolute MIDI channels, not offsets. The document is not explicit. Replies to send gets are assumed to use the same form as sets.
+- DL7. Whether the console repeats our own sets back is unknown. The driver does not need it.
+- DL8. The longest name is a guess (8 characters). The document gives no limit.
+- DL9. Not built: colours, preamp gain, pad and 48V, EQ, high pass, main assign, DCA and mute group assignment. Meters are not offered.
+- DL10. Scene numbers 1 to 500 use bank and program change as documented, but whether the console reports scene recalls made on its screen to the driver is not used.
+- DL11. The Avantis uses a protocol of the same family, but its document could not be downloaded here, so no Avantis driver was built. The Qu document says TCP needs an active connection through Allen and Heath's MIDI Control application or a Bome box, so it is not built either.
 
 ## Open, not used by code yet
 
