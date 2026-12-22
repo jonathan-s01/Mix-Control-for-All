@@ -1,0 +1,14 @@
+{
+  "type": "dash_edited",
+  "req": 2,
+  "said": "Set the label.",
+  "state": {
+    "file": "my-focus.json",
+    "name": "My focus",
+    "rows": [],
+    "issues": [],
+    "has_errors": false,
+    "can_undo": true,
+    "can_redo": false
+  }
+}

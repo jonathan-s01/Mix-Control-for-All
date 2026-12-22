@@ -11,6 +11,7 @@ mod color;
 mod edit;
 mod expr;
 mod node;
+mod outline;
 mod render;
 mod rules;
 mod style;
@@ -22,6 +23,7 @@ pub use color::{ContrastVerdict, Rgba, contrast_words};
 pub use edit::{EditError, Editor, HISTORY_KEPT, Op, unique_id};
 pub use expr::{Env, Expr, ExprError, Value, interpolate};
 pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, VarDecl, VarScope, View};
+pub use outline::{ALL_KINDS, KindInfo, OutlineRow, about, kinds, new_node, new_screen, new_view, outline};
 pub use render::{Item, RNode, ROutline, RPart, RText, Source, resolve_view, resolve_view_with_state};
 pub use rules::{Action, Effect, RuleEngine, Tick, parse_action};
 pub use style::{

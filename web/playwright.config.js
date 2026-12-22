@@ -16,7 +16,7 @@ export default defineConfig({
     { name: "phone", use: { ...devices["Pixel 7"] }, testMatch: /accessibility|dashboards/ },
   ],
   webServer: {
-    command: `rm -rf test-results/data && cargo run -q -p sb-server -- --mock --no-mdns --listen 127.0.0.1:${port} --data-dir test-results/data --test-pairing-code 123456`,
+    command: `rm -rf test-results/data && mkdir -p test-results/data && echo '{"server_id": "0000000000000000", "clients": [{"client_id": "web-admin-test", "name": "Test admin", "role": "admin", "token_sha256": "1d4f144f52846450e02414b4f60277722e181fe96d30a2392aef2a7838a6aeae", "paired_at": 1}]}' > test-results/data/clients.json && cargo run -q -p sb-server -- --mock --no-mdns --listen 127.0.0.1:${port} --data-dir test-results/data --test-pairing-code 123456`,
     port,
     timeout: 600_000,
     reuseExistingServer: false,

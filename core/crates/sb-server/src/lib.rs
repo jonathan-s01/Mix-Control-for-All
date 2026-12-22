@@ -1029,6 +1029,11 @@ impl ClientSession {
                 let reply = self.server.snapshot_cmd(req, &action, &name, scope).await;
                 self.send(reply);
             }
+            Message::DashEdit { req, action } => {
+                let admin = self.role == Role::Admin;
+                let answer = self.server.dash_edit(&mut self.dash, admin, req, &action);
+                self.send(answer);
+            }
             Message::DashView {
                 req,
                 source,

@@ -3,9 +3,11 @@
 import { expect } from "@playwright/test";
 
 /** Opens the page, pairs with the test server's fixed code, and goes to an address. */
-export async function open(page, where = "", settings = {}) {
-  await page.addInitScript((s) => {
+export async function open(page, where = "", settings = {}, { admin = false } = {}) {
+  await page.addInitScript(([s, admin]) => {
     localStorage.setItem("switchboard-settings", JSON.stringify(s));
+    // The test server starts with this device already paired as an admin (playwright.config.js).
+    if (admin) localStorage.setItem("switchboard-pairing", JSON.stringify({ clientId: "web-admin-test", token: "admin-test-token" }));
     // Keeps everything the live regions say, since their text is removed again.
     window.said = [];
     document.addEventListener("DOMContentLoaded", () => {
@@ -15,10 +17,12 @@ export async function open(page, where = "", settings = {}) {
         }).observe(document.getElementById(id), { childList: true });
       }
     });
-  }, settings);
+  }, [settings, admin]);
   await page.goto("/");
-  await page.getByLabel("Pairing code").fill("123456");
-  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  if (!admin) {
+    await page.getByLabel("Pairing code").fill("123456");
+    await page.getByRole("button", { name: "Pair", exact: true }).click();
+  }
   await expect(page.getByRole("heading", { level: 1, name: "Devices" })).toBeFocused();
   if (where) {
     await page.evaluate((w) => (location.hash = w), where);

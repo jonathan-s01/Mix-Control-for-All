@@ -33,6 +33,8 @@ files! {
     "js/announcer.js": "text/javascript; charset=utf-8",
     "js/client.js": "text/javascript; charset=utf-8",
     "js/controls.js": "text/javascript; charset=utf-8",
+    "js/kiosk.js": "text/javascript; charset=utf-8",
+    "js/editor.js": "text/javascript; charset=utf-8",
     "js/dashboard.js": "text/javascript; charset=utf-8",
     "js/dashlayout.js": "text/javascript; charset=utf-8",
     "js/main.js": "text/javascript; charset=utf-8",
