@@ -730,11 +730,18 @@ final class SwitchboardUITests: XCTestCase {
     private func openMappings(_ app: XCUIApplication) {
         let row = app.buttons["mappings"]
         var tries = 0
-        while tries < 10, !(row.exists && row.isHittable) {
-            // The sidebar is the first list on iPad. On iPhone it is the screen.
-            let list = app.collectionViews.firstMatch
-            if list.exists { list.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+        while tries < 14, !(row.exists && row.isHittable) {
+            // On iPhone the sidebar is its own screen: go back to it first.
+            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists
+            let back = app.navigationBars.buttons.firstMatch
+            if !sidebar, back.exists, back.isHittable {
+                back.tap()
+            } else {
+                let list = app.collectionViews.firstMatch
+                if list.exists { list.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+            }
             tries += 1
+            usleep(300_000)
         }
         waitHittable(row, "The Mappings row")
         row.tap()
