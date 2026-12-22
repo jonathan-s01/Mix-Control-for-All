@@ -108,6 +108,7 @@
             "x32",
             "xair",
             "wing",
+            "sq",
             "mock",
             "home_assistant",
             "artnet",
@@ -128,7 +129,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535,
-          "description": "Defaults: X32 10023, X Air 10024, WING 2223, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000, Companion buttons 16622."
+          "description": "Defaults: X32 10023, X Air 10024, WING 2223, SQ 51325, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000, Companion buttons 16622."
         },
         "max_messages_per_second": {
           "type": "integer",
@@ -849,6 +850,10 @@
           "items": {
             "$ref": "#/$defs/surface_binding"
           }
+        },
+        "when": {
+          "type": "string",
+          "description": "A condition. The layer is off while it is false; a change is announced."
         }
       }
     },

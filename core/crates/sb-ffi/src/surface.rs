@@ -46,6 +46,22 @@ pub fn surface_config_json(id: String, name: String) -> String {
     serde_json::to_string(&config).unwrap_or_default()
 }
 
+/// Reads a text mapping file (spec/mappings) into surface settings JSON for attach_surface.
+/// Errors name the line and read aloud.
+#[uniffi::export]
+pub fn surface_config_from_text(text: String) -> Result<String, SwitchboardError> {
+    let config = sb_surface::text::parse(&text).map_err(|es| fail(es.join(" ")))?;
+    serde_json::to_string(&config).map_err(|e| fail(e.to_string()))
+}
+
+/// Writes surface settings JSON as a text mapping file.
+#[uniffi::export]
+pub fn surface_config_to_text(config_json: String) -> Result<String, SwitchboardError> {
+    let config: SurfaceConfig =
+        serde_json::from_str(&config_json).map_err(|e| fail(format!("The surface settings are not valid. {e}")))?;
+    sb_surface::text::to_text(&config).map_err(fail)
+}
+
 /// A running surface. Close it when the surface is unplugged.
 #[derive(uniffi::Object)]
 pub struct SurfaceHandle {
@@ -69,6 +85,20 @@ impl SurfaceHandle {
 
 #[uniffi::export]
 impl SwitchboardClient {
+    /// Gives direct-mode surfaces these dashboards (each a dashboard file's JSON), so a binding
+    /// such as `component strip-fader` follows what that screen control is bound to. Returns
+    /// the dashboards that could not be read, as sentences. Fails outside direct mode.
+    pub fn set_surface_dashboards(&self, dashboards: Vec<String>) -> Result<Vec<String>, SwitchboardError> {
+        let server = self
+            .local
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|l| l.server.clone())
+            .ok_or_else(|| fail("Surfaces need direct mode."))?;
+        Ok(server.set_dashboards_json(&dashboards))
+    }
+
     /// Starts a surface in direct mode. `config_json` is from [`surface_config_json`] or a
     /// custom config. Announces "ready" with the current layer and bank; closing announces the
     /// disconnect. Fails if the app is not in direct mode.
@@ -114,5 +144,22 @@ impl SwitchboardClient {
         Ok(Arc::new(SurfaceHandle {
             input: Mutex::new(Some(in_tx)),
         }))
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn text_mappings_round_trip_through_the_app_calls() {
+        let json = surface_config_json("nano".into(), "Nano".into());
+        let text = surface_config_to_text(json.clone()).unwrap();
+        let back = surface_config_from_text(text).unwrap();
+        let a: SurfaceConfig = serde_json::from_str(&json).unwrap();
+        let b: SurfaceConfig = serde_json::from_str(&back).unwrap();
+        assert_eq!(a, b);
+        let err = surface_config_from_text("wibble".into()).unwrap_err();
+        assert!(format!("{err:?}").contains("Line 1") || format!("{err}").contains("Line 1"));
     }
 }

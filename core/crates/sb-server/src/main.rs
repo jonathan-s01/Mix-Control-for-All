@@ -168,6 +168,10 @@ fn device_driver(
     let host = || d.host.as_deref().ok_or_else(|| "it has no host.".to_string());
     match d.driver.as_str() {
         "x32" => Ok((Box::new(X32Driver::default()), resolve(host()?, port(10023))?)),
+        "sq" => Ok((
+            Box::new(sb_driver_allenheath::SqDriver::default()),
+            resolve(host()?, port(sb_driver_allenheath::DEFAULT_PORT))?,
+        )),
         "wing" => Ok((
             Box::new(sb_driver_wing::WingDriver::default()),
             resolve(host()?, port(sb_driver_wing::DEFAULT_PORT))?,

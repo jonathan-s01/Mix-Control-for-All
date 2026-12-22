@@ -276,6 +276,7 @@ impl Profile {
                     mode: LayerMode::Base,
                     key: None,
                     bank: None,
+                    when: None,
                     bindings: b,
                 }]
             }
@@ -294,6 +295,7 @@ impl Profile {
                     mode: LayerMode::Base,
                     key: None,
                     bank: None,
+                    when: None,
                     bindings: b,
                 }]
             }
@@ -323,6 +325,7 @@ fn mc_layers(strips: u8) -> Vec<LayerConfig> {
             mode: LayerMode::Base,
             key: None,
             bank: None,
+            when: None,
             bindings: vec![
                 bind("fader*", param("ch/${nn}/fader")),
                 bind("mute*", param("ch/${nn}/mute")),
@@ -352,6 +355,7 @@ fn mc_layers(strips: u8) -> Vec<LayerConfig> {
                 count: 16,
                 noun: "bus".into(),
             }),
+            when: None,
             bindings: vec![
                 bind("fader*", param("bus/${nn}/fader")),
                 bind("mute*", param("bus/${nn}/mute")),

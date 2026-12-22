@@ -31,6 +31,7 @@ sb-driver-companion = { path = "core/crates/sb-driver-companion" }
 sb-hardware = { path = "core/crates/sb-hardware" }
 sb-snapshot = { path = "core/crates/sb-snapshot" }
 sb-driver-wing = { path = "core/crates/sb-driver-wing" }
+sb-driver-allenheath = { path = "core/crates/sb-driver-allenheath" }
 tokio-tungstenite = "0.30"
 httparse = "1.10"
 data-encoding = "2.11"

@@ -340,6 +340,10 @@ pub struct LayerConfig {
     /// 16 buses. The layer then keeps its own place, and is named by its own noun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bank: Option<BankConfig>,
+    /// A condition (dashboard expression). The layer is off while it is false, whatever its
+    /// key does. A change is announced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     /// Bindings. A control unbound here falls through to the layer below.
     #[serde(default)]
     pub bindings: Vec<SurfaceBinding>,

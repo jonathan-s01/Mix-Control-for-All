@@ -306,3 +306,6 @@ Reason: spec/dashboards.md 14 step 6, and the owner's request for the same layou
 
 ## 2026-12-22: Surface bindings can follow a dashboard component
 A binding `fader1 -> component strip-fader` controls whatever the dashboard node with that ID is bound to right now (its first target, with variables such as the selected channel filled in), so a surface follows a screen's selection with no copy of the mapping. The server reads the dashboards listed under `dashboards` in its config; a variable change refreshes the surface. Only the first target is used, and only the server's surfaces use it (the iPad's direct mode does not load dashboards into the surface yet). Sync between surface and screen: publish and follow already give independent, surface leads, screen leads and both.
+
+## 2026-12-22: Layers can have a condition
+A layer takes `when`, like a binding. While it is false the layer is off, even if latched or held, and the surface says "Sends layer unavailable" or "available" when it changes. Conditions are re-read on each input and whenever a parameter or shared variable changes. A layer that is off falls through to the layers below.

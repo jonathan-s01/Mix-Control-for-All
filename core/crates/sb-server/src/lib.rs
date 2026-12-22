@@ -172,6 +172,21 @@ impl Server {
         self.notices.subscribe()
     }
 
+    /// Gives surfaces these dashboards to follow components in. Returns a spoken problem for
+    /// each one that is not valid JSON for a dashboard.
+    pub fn set_dashboards_json(&self, files: &[String]) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut all = Vec::new();
+        for (i, t) in files.iter().enumerate() {
+            match serde_json::from_str::<sb_ui::Dashboard>(t) {
+                Ok(d) => all.push(d),
+                Err(e) => problems.push(format!("Dashboard {} is not valid: {e}", i + 1)),
+            }
+        }
+        *self.dashboards.lock().unwrap() = all;
+        problems
+    }
+
     /// Reads dashboard files for surfaces mapped to components. Returns a spoken problem for
     /// each file that could not be read.
     pub fn load_dashboards(&self, paths: &[String]) -> Vec<String> {

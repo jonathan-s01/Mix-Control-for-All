@@ -104,6 +104,13 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
                         None => cfg.name = rest.to_string(),
                     }
                 }
+                "when" => {
+                    need("a condition, for example \"when {mode} == \\\"show\\\"\"")?;
+                    match cfg.layers.last_mut() {
+                        Some(l) => l.when = Some(rest.to_string()),
+                        None => return Err("A \"when\" line belongs under a layer line. For one binding, put when at the end of its line.".into()),
+                    }
+                }
                 "device" => {
                     need("a device id")?;
                     cfg.device = rest.to_string();
@@ -143,6 +150,7 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
                         mode: LayerMode::Base,
                         key: None,
                         bank: None,
+                        when: None,
                         bindings: Vec::new(),
                     };
                     for p in parts {
@@ -178,7 +186,7 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
                 }
                 _ => {
                     return Err(format!(
-                        "I do not know \"{word}\". Lines start with surface, name, device, port, profile, announcer, bank, preview, publish, follow, layer, or a binding written control -> action."
+                        "I do not know \"{word}\". Lines start with surface, name, device, port, profile, announcer, bank, preview, publish, follow, layer, when, or a binding written control -> action."
                     ));
                 }
             }
@@ -207,6 +215,13 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
                     l.id, b.control
                 ));
             }
+        }
+    }
+    for l in &cfg.layers {
+        if let Some(w) = &l.when
+            && let Err(e) = sb_ui::Expr::parse(w)
+        {
+            errors.push(format!("Layer {}: the condition \"{w}\" is not valid. {e}", l.id));
         }
     }
     for r in &cfg.feedback {
@@ -471,6 +486,9 @@ pub fn to_text(c: &SurfaceConfig) -> Result<String, String> {
         };
         let key = l.key.as_ref().map(|k| format!(" key={k}")).unwrap_or_default();
         let _ = writeln!(s, "\nlayer {} {mode}{key}\nname {}", l.id, l.name);
+        if let Some(w) = &l.when {
+            let _ = writeln!(s, "when {w}");
+        }
         if let Some(b) = &l.bank {
             let _ = writeln!(s, "bank {} {}", b.count, b.noun);
         }

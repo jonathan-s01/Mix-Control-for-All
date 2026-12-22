@@ -148,6 +148,8 @@ pub struct Surface {
     sent: HashMap<String, Value>,
     shown: HashMap<String, Out>,
     confirm: Option<(String, u64)>,
+    /// Layers whose `when` condition is false right now.
+    off: HashSet<String>,
     /// The strip last selected or touched. One-fader Mackie surfaces such as the Platform Nano
     /// move their fader between 8 strips and report it this way.
     focus: Option<u32>,
@@ -192,6 +194,7 @@ impl Surface {
             sent: HashMap::new(),
             shown: HashMap::new(),
             confirm: None,
+            off: HashSet::new(),
             focus: None,
             fmt: FormatOptions::default(),
         }
@@ -201,6 +204,7 @@ impl Surface {
     /// variables change.
     pub fn is_conditional(&self) -> bool {
         !self.config.feedback.is_empty()
+            || self.layers.iter().any(|l| l.when.is_some())
             || self.layers.iter().any(|l| {
                 l.bindings
                     .iter()
@@ -277,6 +281,34 @@ impl Surface {
 
     /// Handles one input.
     pub fn handle(&mut self, e: &InputEvent, world: &dyn World, now_ms: u64) -> Vec<Effect> {
+        let mut out = self.sync_conditions(world);
+        out.extend(self.handle_inner(e, world, now_ms));
+        out
+    }
+
+    /// Re-reads every layer's condition. Returns spoken notices for layers that just turned on
+    /// or off. Layers with no condition are never touched.
+    fn sync_conditions(&mut self, world: &dyn World) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if self.layers.iter().all(|l| l.when.is_none()) {
+            return out;
+        }
+        let layers = self.layers.clone();
+        for l in layers.iter().filter(|l| l.when.is_some()) {
+            let ok = holds(l.when.as_deref(), self, world);
+            let was_off = self.off.contains(&l.id);
+            if ok && was_off {
+                self.off.remove(&l.id);
+                say(&mut out, format!("{} layer available", l.name), SayKind::Layer);
+            } else if !ok && !was_off {
+                self.off.insert(l.id.clone());
+                say(&mut out, format!("{} layer unavailable", l.name), SayKind::Layer);
+            }
+        }
+        out
+    }
+
+    fn handle_inner(&mut self, e: &InputEvent, world: &dyn World, now_ms: u64) -> Vec<Effect> {
         let mut out = Vec::new();
         let id = e.control.as_str();
         // Layer keys.
@@ -588,6 +620,9 @@ impl Surface {
     }
 
     fn layer_active(&self, l: &LayerConfig) -> bool {
+        if self.off.contains(&l.id) {
+            return false;
+        }
         match l.mode {
             LayerMode::Base => true,
             LayerMode::Momentary => self.held.contains(&l.id),
@@ -711,15 +746,21 @@ impl Surface {
 
     /// Feedback for every control that changed, for example after a bank or layer change.
     pub fn refresh(&mut self, world: &dyn World) -> Vec<Effect> {
+        let mut out = self.sync_conditions(world);
         let ids: Vec<String> = self.controls.iter().map(|c| c.id.clone()).collect();
-        ids.iter().flat_map(|id| self.feedback_for(id, world)).collect()
+        out.extend(
+            ids.iter()
+                .flat_map(|id| self.feedback_for(id, world))
+                .collect::<Vec<_>>(),
+        );
+        out
     }
 
     /// Feedback after a parameter changed on the device.
     pub fn param_changed(&mut self, path: &str, world: &dyn World) -> Vec<Effect> {
         let group = path.rsplit_once('/').map_or(path, |g| g.0);
         let ids: Vec<String> = self.controls.iter().map(|c| c.id.clone()).collect();
-        let mut out = Vec::new();
+        let mut out = self.sync_conditions(world);
         for id in ids {
             let Some(Resolved {
                 action: Action::Param { target } | Action::Speak { target },
