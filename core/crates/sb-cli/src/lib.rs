@@ -64,7 +64,7 @@ pub enum SessionEvent {
 enum Backend {
     None,
     Local {
-        driver: X32Driver,
+        driver: Box<X32Driver>,
         events: UnboundedReceiver<DriverEvent>,
     },
     Remote {
@@ -280,7 +280,10 @@ impl Session {
         }
         // Values read while loading are not news; drop those events.
         while rx.try_recv().is_ok() {}
-        self.backend = Backend::Local { driver: d, events: rx };
+        self.backend = Backend::Local {
+            driver: Box::new(d),
+            events: rx,
+        };
         out
     }
 
