@@ -277,6 +277,7 @@ fn bind(control: &str, action: Action) -> SurfaceBinding {
     SurfaceBinding {
         control: control.into(),
         strip: None,
+        when: None,
         action,
     }
 }

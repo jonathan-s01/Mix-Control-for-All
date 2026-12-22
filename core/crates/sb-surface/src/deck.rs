@@ -76,6 +76,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
                 v.push(SurfaceBinding {
                     control: key(columns, r, c),
                     strip: Some(c.into()),
+                    when: None,
                     action: action.clone(),
                 });
             }
@@ -85,6 +86,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
                 v.push(SurfaceBinding {
                     control: control.into(),
                     strip: None,
+                    when: None,
                     action,
                 });
             }
@@ -100,6 +102,7 @@ pub(crate) fn layers(columns: u8, rows: u8, knobs: u8) -> Vec<LayerConfig> {
             base.push(SurfaceBinding {
                 control: key(columns, rows - 1, c),
                 strip: None,
+                when: None,
                 action,
             });
         }

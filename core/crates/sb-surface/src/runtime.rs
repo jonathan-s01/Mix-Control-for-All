@@ -23,6 +23,52 @@ pub trait World {
     fn tree(&self) -> &ParamTree;
     /// A parameter's current value, if known.
     fn value(&self, path: &str) -> Option<Value>;
+    /// A shared dashboard variable, if it has been set. Used by conditional bindings.
+    fn var(&self, _name: &str) -> Option<Value> {
+        None
+    }
+}
+
+/// Lets a binding's condition read variables, layers, the bank and parameters.
+struct CondEnv<'a> {
+    surface: &'a Surface,
+    world: &'a dyn World,
+}
+
+impl sb_ui::Env for CondEnv<'_> {
+    fn get(&self, name: &str) -> Option<sb_ui::Value> {
+        use sb_ui::Value as V;
+        if name == "bank.start" {
+            return Some(V::Num(f64::from(self.surface.bank_start())));
+        }
+        if let Some(id) = name.strip_prefix("layer.") {
+            return self
+                .surface
+                .layers
+                .iter()
+                .find(|l| l.id == id)
+                .map(|l| V::Bool(self.surface.layer_active(l)));
+        }
+        let v = match name.split_once(':') {
+            Some((dev, path)) if dev == self.surface.config.device => self.world.value(path),
+            Some(_) => None,
+            None => self.world.var(name),
+        }?;
+        Some(match v {
+            Value::Number(n) => V::Num(n),
+            Value::Bool(b) => V::Bool(b),
+            Value::Enum(t) | Value::Text(t) => V::Text(t),
+            Value::Trigger => return None,
+        })
+    }
+}
+
+/// Whether a condition holds. A missing, unparsable or failing condition counts as false.
+fn holds(cond: Option<&str>, surface: &Surface, world: &dyn World) -> bool {
+    let Some(src) = cond else { return true };
+    sb_ui::Expr::parse(src)
+        .and_then(|e| e.eval_bool(&CondEnv { surface, world }))
+        .unwrap_or(false)
 }
 
 /// What a spoken line is about, for routing and priority.
@@ -144,6 +190,12 @@ impl Surface {
             focus: None,
             fmt: FormatOptions::default(),
         }
+    }
+
+    /// True if any binding has a condition, so the owner should call `refresh` when shared
+    /// variables change.
+    pub fn is_conditional(&self) -> bool {
+        self.layers.iter().any(|l| l.bindings.iter().any(|b| b.when.is_some()))
     }
 
     /// The config.
@@ -542,7 +594,11 @@ impl Surface {
             .rev()
             .filter(|(_, l)| self.layer_active(l))
         {
-            let Some(b) = l.bindings.iter().find(|b| matches_control(&b.control, control)) else {
+            let Some(b) = l
+                .bindings
+                .iter()
+                .find(|b| matches_control(&b.control, control) && holds(b.when.as_deref(), self, world))
+            else {
                 continue;
             };
             let strip = b.strip.or_else(|| strip_number(control)).unwrap_or(1);

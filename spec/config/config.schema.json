@@ -31,7 +31,24 @@
       "type": "array",
       "description": "Physical control surfaces (spec 10). Layers and bindings live inside each surface.",
       "items": {
-        "$ref": "#/$defs/surface"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/surface"
+          },
+          {
+            "type": "object",
+            "required": [
+              "mapping_file"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "mapping_file": {
+                "type": "string",
+                "description": "Path to a text mapping file (see spec/dashboards.md section 8)."
+              }
+            }
+          }
+        ]
       }
     },
     "layers": {
@@ -830,6 +847,14 @@
         "value": {
           "type": "string",
           "description": "For set_var: the new value; ${n} is the strip's channel."
+        },
+        "when": {
+          "type": "string",
+          "description": "A condition, such as {mode} == \"show\". The binding applies only while it is true; otherwise the control falls through. Names in braces: shared variables, bank.start, layer.<id>, or device:path for a parameter."
+        },
+        "strip": {
+          "type": "integer",
+          "description": "The strip this binding counts as, instead of the number at the end of the control ID."
         }
       },
       "allOf": [

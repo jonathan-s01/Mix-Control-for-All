@@ -10,6 +10,7 @@ use crate::*;
 struct W {
     tree: ParamTree,
     values: HashMap<String, Value>,
+    vars: HashMap<String, Value>,
 }
 
 impl World for W {
@@ -18,6 +19,9 @@ impl World for W {
     }
     fn value(&self, path: &str) -> Option<Value> {
         self.values.get(path).cloned()
+    }
+    fn var(&self, name: &str) -> Option<Value> {
+        self.vars.get(name).cloned()
     }
 }
 
@@ -35,7 +39,11 @@ fn world() -> W {
     }
     values.insert("ch/01/mute".into(), Value::Bool(true));
     values.insert("main/st/mute".into(), Value::Bool(false));
-    W { tree, values }
+    W {
+        tree,
+        values,
+        vars: HashMap::new(),
+    }
 }
 
 fn surface(strips: u8) -> Surface {
@@ -267,6 +275,7 @@ fn buttons_toggle_preview_modifier_and_confirm() {
             bindings: vec![SurfaceBinding {
                 control: "mute1".into(),
                 strip: None,
+                when: None,
                 action: Action::Param {
                     target: "main/st/mute".into(),
                 },
@@ -480,6 +489,7 @@ fn a_button_can_set_a_shared_variable() {
         bindings: vec![SurfaceBinding {
             control: "f1".into(),
             strip: None,
+            when: None,
             action: Action::SetVar {
                 name: "mode".into(),
                 value: "show".into(),
@@ -513,4 +523,99 @@ fn holding_the_preview_button_describes_moved_controls_without_changing_them() {
     s.handle(&ev("shift", Input::Unpress), &w, 0);
     let e = s.handle(&ev("fader1", Input::Position(0.75)), &w, 0);
     assert_eq!(sets(&e).len(), 1);
+}
+
+fn two_layer_text() -> &'static str {
+    "# Nano\n\
+     surface nano\n\
+     name Platform Nano\n\
+     device x32\n\
+     profile mackie strips=8\n\
+     announcer all\n\
+     publish sel.channel\n\
+     \n\
+     layer base\n\
+     name Channels\n\
+       fader* -> param ch/${nn}/fader when {mode} != \"locked\"\n\
+       fader* -> speak ch/${nn}/fader\n\
+       mute* -> param ch/${nn}/mute\n\
+       f1 -> setvar mode show\n\
+       rec* -> bank -8 strip=1\n"
+}
+
+#[test]
+fn a_binding_with_a_condition_applies_only_while_it_holds() {
+    let mut w = world();
+    let cfg = text::parse(two_layer_text()).unwrap();
+    let mut s = Surface::new(cfg);
+    s.refresh_all(&w);
+    assert!(s.is_conditional());
+    // No variable set: the condition is mode != locked, and an unset mode is an error, so
+    // the first binding does not apply and the fader falls to the speak binding.
+    let e = s.handle(&ev("fader1", Input::Position(0.5)), &w, 0);
+    assert!(sets(&e).is_empty());
+    w.vars.insert("mode".into(), Value::Enum("show".into()));
+    let e = s.handle(&ev("fader1", Input::Position(0.5)), &w, 0);
+    assert_eq!(sets(&e).len(), 1);
+    w.vars.insert("mode".into(), Value::Enum("locked".into()));
+    let e = s.handle(&ev("fader1", Input::Position(0.6)), &w, 0);
+    assert!(sets(&e).is_empty());
+}
+
+#[test]
+fn conditions_can_read_device_parameters_and_the_bank() {
+    let mut w = world();
+    let mut cfg = text::parse(two_layer_text()).unwrap();
+    cfg.layers[0].bindings[0].when = Some("{x32:ch/01/mute} == false and {bank.start} == 1".into());
+    let mut s = Surface::new(cfg);
+    s.refresh_all(&w);
+    // Channel 1 is muted in the test world, so the condition fails.
+    assert!(sets(&s.handle(&ev("fader1", Input::Position(0.5)), &w, 0)).is_empty());
+    w.values.insert("ch/01/mute".into(), Value::Bool(false));
+    assert_eq!(sets(&s.handle(&ev("fader1", Input::Position(0.5)), &w, 0)).len(), 1);
+}
+
+#[test]
+fn text_mapping_reads_and_writes_the_same_config() {
+    let cfg = text::parse(two_layer_text()).unwrap();
+    assert_eq!(cfg.id, "nano");
+    assert_eq!(cfg.publish.as_deref(), Some("sel.channel"));
+    assert_eq!(cfg.layers[0].name, "Channels");
+    assert_eq!(cfg.layers[0].bindings.len(), 5);
+    assert_eq!(cfg.layers[0].bindings[0].when.as_deref(), Some("{mode} != \"locked\""));
+    assert_eq!(cfg.layers[0].bindings[4].strip, Some(1));
+    let again = text::parse(&text::to_text(&cfg).unwrap()).unwrap();
+    assert_eq!(cfg, again);
+}
+
+#[test]
+fn text_mapping_reports_every_mistake_with_its_line() {
+    let errs = text::parse(
+        "surface x\nwibble 3\nlayer l momentary\n  a -> fly\n  b -> param ch/01/fader when {a} +\nprofile oops\n",
+    )
+    .unwrap_err();
+    let all = errs.join("\n");
+    assert!(all.contains("Line 2: I do not know \"wibble\""), "{all}");
+    assert!(all.contains("Line 3: Layer l is momentary but has no key"), "{all}");
+    assert!(all.contains("Line 4: \"fly\" is not an action"), "{all}");
+    assert!(all.contains("Line 6: The profile is mackie or streamdeck"), "{all}");
+    assert!(all.contains("not valid"), "{all}");
+    assert!(all.contains("no \"device\" line"), "{all}");
+    assert!(text::parse("").unwrap_err()[0].contains("no \"surface\" line"));
+}
+
+#[test]
+fn the_shipped_example_mapping_reads_and_resolves_on_the_x32_tree() {
+    let text = include_str!("../../../../spec/mappings/nano-follow-mode.map");
+    let cfg = text::parse(text).unwrap();
+    assert_eq!(cfg.device, "x32-main");
+    let mut cfg = cfg;
+    cfg.device = "x32".into();
+    let mut w = world();
+    w.vars.insert("mode".into(), Value::Enum("show".into()));
+    let mut s = Surface::new(cfg);
+    s.refresh_all(&w);
+    assert_eq!(sets(&s.handle(&ev("fader1", Input::Position(0.5)), &w, 0)).len(), 1);
+    w.vars.insert("mode".into(), Value::Enum("locked".into()));
+    assert!(sets(&s.handle(&ev("fader1", Input::Position(0.6)), &w, 0)).is_empty());
 }

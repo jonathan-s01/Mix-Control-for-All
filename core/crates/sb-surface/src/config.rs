@@ -329,6 +329,12 @@ pub struct SurfaceBinding {
     /// For example a top knob on a one-fader surface can act on the fader's channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip: Option<u32>,
+    /// A condition (a dashboard expression such as `mode == "show"`). The binding applies only
+    /// while it is true; otherwise the control falls through to the next binding or layer below.
+    /// Names are shared variables, `bank.start`, `layer.<id>` (true while a layer is active), or
+    /// a parameter of the surface's device written `device:path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     /// What it does.
     #[serde(flatten)]
     pub action: Action,

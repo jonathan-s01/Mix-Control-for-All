@@ -1,0 +1,19 @@
+# Platform Nano, one fader. Mode decides what the fader does.
+# Variables go in braces. Set "mode" from a dashboard, or press f1 and f2 here.
+surface nano
+name Platform Nano
+device x32-main
+profile mackie strips=1
+announcer all
+preview shift
+publish sel.channel
+follow sel.channel
+
+layer channels
+name Channels
+  fader* -> param ch/${nn}/fader when {mode} != "locked"
+  fader* -> speak ch/${nn}/fader
+  mute* -> param ch/${nn}/mute
+  select* -> setvar sel.channel ${n}
+  f1 -> setvar mode show
+  f2 -> setvar mode locked

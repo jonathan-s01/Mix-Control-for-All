@@ -9,6 +9,7 @@ mod deck;
 pub mod midi;
 pub mod profile;
 mod runtime;
+pub mod text;
 
 pub use config::{
     Action, Announcer, BankConfig, ControlKind, LayerConfig, LayerMode, ProfileConfig, SurfaceBinding, SurfaceConfig,

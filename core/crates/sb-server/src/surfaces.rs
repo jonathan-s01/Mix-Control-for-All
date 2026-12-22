@@ -107,6 +107,17 @@ pub fn from_config(config: &serde_json::Value) -> (Vec<SurfaceConfig>, Vec<Strin
         .flatten()
         .enumerate()
     {
+        // A surface can be written inline, or as a text mapping file: {"mapping_file": "nano.map"}.
+        if let Some(path) = v.get("mapping_file").and_then(|p| p.as_str()) {
+            match std::fs::read_to_string(path) {
+                Ok(text) => match sb_surface::text::parse(&text) {
+                    Ok(s) => ok.push(s),
+                    Err(es) => errors.extend(es.into_iter().map(|e| format!("Mapping file {path}: {e}"))),
+                },
+                Err(e) => errors.push(format!("Mapping file {path} could not be read: {e}")),
+            }
+            continue;
+        }
         match serde_json::from_value::<SurfaceConfig>(v.clone()) {
             Ok(s) => ok.push(s),
             Err(e) => errors.push(format!("Surface {} is not valid: {e}", i + 1)),
@@ -129,6 +140,15 @@ impl World for EngineWorld<'_> {
     fn value(&self, path: &str) -> Option<Value> {
         let id = ParamId::new(self.device, path).ok()?;
         self.server.engine.value(&id)
+    }
+
+    fn var(&self, name: &str) -> Option<Value> {
+        Some(match self.server.vars.lock().unwrap().get(name)? {
+            serde_json::Value::Bool(b) => Value::Bool(*b),
+            serde_json::Value::Number(n) => Value::Number(n.as_f64()?),
+            serde_json::Value::String(t) => Value::Text(t.clone()),
+            _ => return None,
+        })
     }
 }
 
@@ -254,10 +274,14 @@ pub async fn run(server: Arc<Server>, config: SurfaceConfig, link: impl Into<Lin
             }
             n = notices.recv() => {
                 let Ok(sb_sync::Message::Vars { values }) = n else { continue };
-                let Some(name) = config.follow.as_deref() else { continue };
-                let Some(channel) = values.get(name).and_then(|v| v.as_f64()) else { continue };
                 let Some(w) = world(&server, &config.device) else { continue };
-                let effects = surface.follow_channel(channel as u32, &w);
+                // Conditional bindings may now apply or stop applying.
+                let mut effects = if surface.is_conditional() { surface.refresh(&w) } else { Vec::new() };
+                if let Some(name) = config.follow.as_deref()
+                    && let Some(channel) = values.get(name).and_then(|v| v.as_f64())
+                {
+                    effects.extend(surface.follow_channel(channel as u32, &w));
+                }
                 drop(w);
                 if !apply(&server, &mut surface, &link, effects).await {
                     return;

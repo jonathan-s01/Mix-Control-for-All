@@ -1926,6 +1926,7 @@ version = "0.1.0"
 dependencies = [
  "sb-driver-x32",
  "sb-model",
+ "sb-ui",
  "serde",
 ]
 
