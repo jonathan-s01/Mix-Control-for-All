@@ -11,6 +11,7 @@ pub mod editor;
 pub mod hardware;
 #[cfg(feature = "midi")]
 pub mod midi_port;
+mod snapshots;
 pub mod speak;
 pub mod surfaces;
 pub mod web;
@@ -125,6 +126,8 @@ pub struct Server {
     vars: Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
     /// Folder of dashboard files that thin clients can open, beside the config file.
     dashboards_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Folder of saved whole-system snapshots, beside the config file.
+    snapshots_dir: Mutex<Option<std::path::PathBuf>>,
     /// Dashboards loaded from the config, so surfaces can follow their components.
     dashboards: Mutex<Vec<sb_ui::Dashboard>>,
 }
@@ -149,6 +152,7 @@ impl Server {
             notices: tokio::sync::broadcast::channel(256).0,
             vars: Mutex::new(std::collections::BTreeMap::new()),
             dashboards_dir: Mutex::new(None),
+            snapshots_dir: Mutex::new(None),
             dashboards: Mutex::new(Vec::new()),
         })
     }
@@ -158,6 +162,7 @@ impl Server {
     pub fn set_files(&self, files: Files) {
         if let Some(dir) = files.config.as_ref().and_then(|c| c.parent()) {
             *self.dashboards_dir.lock().unwrap() = Some(dir.join("dashboards"));
+            *self.snapshots_dir.lock().unwrap() = Some(dir.join("snapshots"));
         }
         *self.editor.lock().unwrap() = Editor::open(files);
     }
@@ -997,6 +1002,18 @@ impl ClientSession {
                 }
             }
             Message::DashList => self.send(self.server.dash_items()),
+            Message::SnapshotCmd {
+                req,
+                action,
+                name,
+                scope,
+            } => {
+                if action != "list" && action != "plan" && !self.can_control(&None) {
+                    return;
+                }
+                let reply = self.server.snapshot_cmd(req, &action, &name, scope).await;
+                self.send(reply);
+            }
             Message::DashView {
                 req,
                 source,

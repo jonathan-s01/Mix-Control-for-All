@@ -244,7 +244,26 @@ pub enum Message {
         #[serde(default)]
         pages: BTreeMap<String, u32>,
     },
+    /// Whole-system snapshots (spec/modular-av.md). `action` is list, save, plan, recall or
+    /// delete. `scope` limits save, plan and recall: {devices, prefixes, names}. Answered by
+    /// snapshot_reply with the same `req`.
+    SnapshotCmd {
+        req: u64,
+        action: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<Json>,
+    },
     // Server to client.
+    /// Answer to snapshot_cmd: a sentence to speak, and the snapshot names for list.
+    SnapshotReply {
+        req: u64,
+        ok: bool,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        names: Vec<String>,
+    },
     /// Answer to dash_list.
     DashItems {
         builtins: Vec<Json>,

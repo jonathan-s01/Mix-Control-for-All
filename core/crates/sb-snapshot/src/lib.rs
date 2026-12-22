@@ -46,6 +46,7 @@ pub struct Snapshot {
     /// When it was taken, in milliseconds since 1970.
     pub created_ms: u64,
     /// Values by parameter ID (`device:path`).
+    #[serde(with = "stored")]
     pub values: BTreeMap<String, Value>,
 }
 
@@ -204,4 +205,59 @@ pub async fn recall(engine: &Engine, changes: &[Change]) -> Report {
         }
     }
     r
+}
+
+/// File form of values. JSON has no negative infinity, which is how a fader at "off" is
+/// held, so it gets its own entry rather than silently becoming null.
+mod stored {
+    use std::collections::BTreeMap;
+
+    use sb_model::Value;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(tag = "type", content = "value", rename_all = "snake_case")]
+    enum Stored {
+        Number(f64),
+        Off,
+        Bool(bool),
+        Enum(String),
+        Text(String),
+        Trigger,
+    }
+
+    pub fn serialize<S: Serializer>(m: &BTreeMap<String, Value>, s: S) -> Result<S::Ok, S::Error> {
+        let out: BTreeMap<&String, Stored> = m
+            .iter()
+            .map(|(k, v)| {
+                let st = match v {
+                    Value::Number(n) if *n == f64::NEG_INFINITY => Stored::Off,
+                    Value::Number(n) => Stored::Number(*n),
+                    Value::Bool(b) => Stored::Bool(*b),
+                    Value::Enum(t) => Stored::Enum(t.clone()),
+                    Value::Text(t) => Stored::Text(t.clone()),
+                    Value::Trigger => Stored::Trigger,
+                };
+                (k, st)
+            })
+            .collect();
+        out.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Value>, D::Error> {
+        let m = BTreeMap::<String, Stored>::deserialize(d)?;
+        Ok(m.into_iter()
+            .map(|(k, v)| {
+                let v = match v {
+                    Stored::Number(n) => Value::Number(n),
+                    Stored::Off => Value::Number(f64::NEG_INFINITY),
+                    Stored::Bool(b) => Value::Bool(b),
+                    Stored::Enum(t) => Value::Enum(t),
+                    Stored::Text(t) => Value::Text(t),
+                    Stored::Trigger => Value::Trigger,
+                };
+                (k, v)
+            })
+            .collect())
+    }
 }

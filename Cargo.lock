@@ -1925,6 +1925,7 @@ dependencies = [
  "sb-hardware",
  "sb-model",
  "sb-panel",
+ "sb-snapshot",
  "sb-surface",
  "sb-sync",
  "sb-ui",

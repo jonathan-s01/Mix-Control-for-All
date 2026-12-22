@@ -138,6 +138,7 @@ const HELP: &[&str] = &[
     "mute ID, unmute ID, solo ID, unsolo ID: ID can be a channel, like ch/01.",
     "watch [PREFIX]: report changes made elsewhere under PREFIX. unwatch stops all watches.",
     "scenes: list scenes with names. recall NUMBER: recall a scene.",
+    "snapshot list, snapshot save NAME, snapshot plan NAME, snapshot recall NAME, snapshot delete NAME: whole-system snapshots, on a server.",
     "meter ID: speak a strip's peak level over the last second, for example meter ch/01.",
     "short on, short off: short spoken form, for example minus 12 instead of minus 12.5 dB.",
     "Panels, with a server: panels lists custom panels. panel ID reads one out, in order.",
@@ -411,6 +412,7 @@ impl Session {
                 ClientEvent::Error(m) => vec![m.clone()],
                 ClientEvent::Disconnected => vec!["The connection to the server closed.".into()],
                 ClientEvent::Vars(_) => vec![],
+                ClientEvent::Snapshot { text, .. } => vec![text.clone()],
                 ClientEvent::LockState { locked: true, .. } => vec!["The controls are locked.".into()],
                 ClientEvent::LockState { locked: false, .. } => vec!["The controls are unlocked.".into()],
                 ClientEvent::Learned { param, name } => vec![format!("Learned {name}: {param}")],
@@ -670,6 +672,15 @@ impl Session {
                     allow,
                 })
             }
+            ("snapshot", [action @ ("list" | "save" | "plan" | "recall" | "delete"), name @ ..]) => {
+                self.remote_send(Message::SnapshotCmd {
+                    req: 0,
+                    action: action.to_string(),
+                    name: name.join(" "),
+                    scope: None,
+                })
+            }
+            ("snapshot", _) => vec!["Say list, save, plan, recall or delete, then the snapshot name.".into()],
             ("unlock", pin) => self.remote_send(Message::Unlock { pin: pin.join("") }),
             ("meter", _) => vec!["Say which strip, for example meter ch/01.".into()],
             ("scenes", _) => self.scenes().await,

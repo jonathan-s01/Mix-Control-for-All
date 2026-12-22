@@ -114,6 +114,12 @@
     },
     {
       "$ref": "#/$defs/dash_resolved"
+    },
+    {
+      "$ref": "#/$defs/snapshot_cmd"
+    },
+    {
+      "$ref": "#/$defs/snapshot_reply"
     }
   ],
   "$defs": {
@@ -1103,6 +1109,90 @@
         },
         "outline": {
           "type": "object"
+        }
+      }
+    },
+    "snapshot_cmd": {
+      "description": "Client to server: list, save, plan, recall or delete a whole-system snapshot. scope is {devices, prefixes, names}. Plan speaks what recall would change; recall applies it but never changes dangerous parameters. Answered by snapshot_reply with the same req.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "action"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "snapshot_cmd"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "enum": [
+            "list",
+            "save",
+            "plan",
+            "recall",
+            "delete"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "devices": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "prefixes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "names": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "snapshot_reply": {
+      "description": "Server to client: the result of a snapshot_cmd, as a sentence to speak, and the snapshot names for list.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "ok",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "snapshot_reply"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

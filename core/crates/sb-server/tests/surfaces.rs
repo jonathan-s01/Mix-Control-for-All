@@ -254,3 +254,66 @@ async fn a_stream_deck_works_the_console_and_shows_it() {
     drop(press);
     said(&mut ipad, "Deck disconnected.").await;
 }
+
+#[tokio::test]
+async fn snapshots_save_plan_recall_and_refuse_while_locked() {
+    let (mock, server, url, codes) = rig().await;
+    let dir = std::env::temp_dir().join(format!("sb-snaps-{}", std::process::id()));
+    server.set_files(sb_server::editor::Files::beside(dir.join("config.json")));
+    let mut ipad = paired(&url, &codes, "ipad").await;
+    let ask = |action: &str, name: &str, req: u64| sb_sync::Message::SnapshotCmd {
+        req,
+        action: action.into(),
+        name: name.into(),
+        scope: None,
+    };
+    async fn reply(r: &mut Ready, req: u64) -> (bool, String, Vec<String>) {
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(5), r.events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let ClientEvent::Snapshot {
+                req: q,
+                ok,
+                text,
+                names,
+            } = e
+                && q == req
+            {
+                return (ok, text, names);
+            }
+        }
+    }
+    ipad.client.send(ask("list", "", 1)).unwrap();
+    assert_eq!(reply(&mut ipad, 1).await.1, "There are no snapshots.");
+    ipad.client.send(ask("save", "Sunday", 2)).unwrap();
+    let (ok, text, _) = reply(&mut ipad, 2).await;
+    assert!(ok && text.starts_with("Saved Sunday with"), "{text}");
+    ipad.client.send(ask("list", "", 3)).unwrap();
+    let l = reply(&mut ipad, 3).await;
+    assert_eq!(l.2, vec!["Sunday".to_string()], "{l:?}");
+    // Change a fader on the console, plan, then recall.
+    mock.surface_set("/ch/01/mix/fader", vec![sb_driver_mock::x32::OscArg::Float(0.2)])
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ipad.client.send(ask("plan", "Sunday", 4)).unwrap();
+    let (_, text, _) = reply(&mut ipad, 4).await;
+    assert!(text.starts_with("1 change"), "{text}");
+    ipad.client.send(ask("recall", "Sunday", 5)).unwrap();
+    let (ok, text, _) = reply(&mut ipad, 5).await;
+    assert!(ok && text.starts_with("Recalled Sunday. 1 changed"), "{text}");
+    ipad.client.send(ask("recall", "Missing", 6)).unwrap();
+    assert_eq!(reply(&mut ipad, 6).await.1, "There is no snapshot called Missing.");
+    ipad.client
+        .send(sb_sync::Message::Lock {
+            pin: "1234".into(),
+            allow: vec![],
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ipad.client.send(ask("recall", "Sunday", 7)).unwrap();
+    let (ok, text, _) = reply(&mut ipad, 7).await;
+    assert!(!ok && text.starts_with("Locked."), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}

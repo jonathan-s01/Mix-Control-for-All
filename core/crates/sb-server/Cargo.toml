@@ -23,6 +23,7 @@ sb-config.workspace = true
 sb-panel.workspace = true
 sb-surface.workspace = true
 sb-hardware.workspace = true
+sb-snapshot.workspace = true
 sb-ui.workspace = true
 sb-driver-dmx.workspace = true
 sb-driver-ha.workspace = true

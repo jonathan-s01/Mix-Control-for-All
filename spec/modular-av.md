@@ -45,4 +45,4 @@ Save the values of chosen parameters across any number of devices, then recall t
 - Dangerous parameters (main mute, for one) are never changed by a recall. They are reported by name so the person can confirm them one at a time.
 - Snapshots are JSON files, one per name, written so a crash cannot leave half a file.
 
-Not yet done: server and sync messages, CLI commands, and iPad and web screens. The scene-recall button on the mixer itself is separate and unchanged.
+Available through the sync protocol (snapshot_cmd and snapshot_reply, stored in a snapshots folder beside the server config) and the command line (snapshot list, save, plan, recall, delete NAME). Recall is refused while the performance lock is on. Not yet done: iPad and web screens (the iPad core ignores the reply for now). The scene-recall button on the mixer itself is separate and unchanged.

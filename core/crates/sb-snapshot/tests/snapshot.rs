@@ -122,6 +122,8 @@ fn store_saves_lists_loads_and_deletes_by_spoken_name() {
         values: Default::default(),
     };
     snap.values.insert("x32-main:ch/01/fader".into(), Value::Number(-6.0));
+    snap.values
+        .insert("x32-main:ch/02/fader".into(), Value::Number(f64::NEG_INFINITY));
     store.save(&snap).unwrap();
     assert_eq!(store.list(), vec!["Sunday service!".to_string()]);
     assert_eq!(store.load("Sunday service!").unwrap(), snap);

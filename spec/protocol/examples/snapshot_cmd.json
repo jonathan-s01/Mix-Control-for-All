@@ -1,0 +1,11 @@
+{
+  "type": "snapshot_cmd",
+  "req": 1,
+  "action": "plan",
+  "name": "Sunday service",
+  "scope": {
+    "prefixes": [
+      "bus/"
+    ]
+  }
+}

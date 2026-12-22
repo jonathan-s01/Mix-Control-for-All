@@ -94,6 +94,17 @@ pub enum ClientEvent {
     },
     /// Shared dashboard variables arrived (all, or only the changed ones).
     Vars(std::collections::BTreeMap<String, Json>),
+    /// The answer to a snapshot command.
+    Snapshot {
+        /// The request number it answers.
+        req: u64,
+        /// False if it failed.
+        ok: bool,
+        /// A sentence to speak.
+        text: String,
+        /// Snapshot names, for a list.
+        names: Vec<String>,
+    },
     /// The performance lock changed.
     LockState {
         /// Locked.
@@ -504,6 +515,14 @@ async fn background(
             }
             Message::Vars { values } => {
                 let _ = events.send(ClientEvent::Vars(values.clone()));
+            }
+            Message::SnapshotReply { req, ok, text, names } => {
+                let _ = events.send(ClientEvent::Snapshot {
+                    req: *req,
+                    ok: *ok,
+                    text: text.clone(),
+                    names: names.clone(),
+                });
             }
             Message::LockState { locked, allow } => {
                 let _ = events.send(ClientEvent::LockState {

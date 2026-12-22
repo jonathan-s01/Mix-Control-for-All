@@ -772,6 +772,8 @@ impl SwitchboardClient {
                         // Fetch the new config; on_panels_changed fires when it arrives.
                         let _ = inner.send(sb_sync::Message::ConfigGet);
                     }
+                    // No screen for snapshots in the apps yet.
+                    ClientEvent::Snapshot { .. } => {}
                     ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
                     ClientEvent::Vars(values) => listener.on_variables(
                         values

@@ -1,0 +1,6 @@
+{
+  "type": "snapshot_reply",
+  "req": 1,
+  "ok": true,
+  "text": "2 changes: x32-main bus 2."
+}
