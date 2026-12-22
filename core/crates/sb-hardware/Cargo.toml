@@ -1,0 +1,18 @@
+[package]
+name = "sb-hardware"
+description = "Switchboard custom hardware protocol (spec 11): descriptors, events, feedback, framing and liveness for modular control surfaces"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sb-surface.workspace = true
+serde.workspace = true
+ciborium = "0.2"
+thiserror.workspace = true

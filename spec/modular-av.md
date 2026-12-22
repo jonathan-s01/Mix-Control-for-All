@@ -1,0 +1,32 @@
+# Switchboard and the modular AV and control system
+
+Source: CONCEPT.md in github.com/jonathan-s01/modular-av-and-control-system (published 13 November 2026). That repo is the overarching idea: modular audio, video, lighting and control hardware, plus a modular control surface. Switchboard is the software part that works with real devices today. The code stays in this repo. The modular repo is read-only reference.
+
+Note: the modular repo contains no Switchboard spec of its own. Switchboard spec v0.2 (spec/switchboard-spec.md) is the only Switchboard spec.
+
+## How they connect
+
+- Switchboard is the control app and server for the modular system, and it works with other gear too.
+- The modular hub serves its own web interface and speaks OSC and AES70. Switchboard talks to modules as a device driver (later).
+- The modular control surface is a hardware device. Switchboard is its host: it receives touch, value and button events and sends feedback. This is spec section 11, the custom hardware protocol.
+- Home Assistant, Companion, DMX and MIDI drivers already cover the "third-party control" ideas in modular section 4.4.
+
+## Ideas that fit, in order of value
+
+1. Custom hardware protocol (modular 6.1 to 6.5, spec 11). Built: crate sb-hardware. Descriptor of blocks in physical order, touch mandatory on every control, CBOR with length framing, unknown messages ignored, conversion to surface events and feedback, and fault reports by physical position.
+2. Touch to identify (modular 6.4). Already in Switchboard as preview on touch (spec 10.3). The modular idea of selecting a channel by touching any control of it matches the surface follow feature; no new work.
+3. Faults by physical position (modular 4.6). Built in sb-hardware as Liveness. Not yet spoken through the announcement engine.
+4. Mapping logic: banks, layers, modes, focus, groups, snapshots (modular section 7). Banks, layers, focus and shared variables exist. Whole-system snapshots across several devices do not; candidate for later.
+5. Three ways to configure: node editor, text file, wizard (modular 7). Switchboard has the list-based editor. Text files belong to the spec-gaps work. A guided wizard for adding a surface is a candidate.
+6. AES70 and mDNS discovery of modules (modular 4.4). Needs a real hub to test; not started.
+
+## Not built, and why
+
+- Modules, hubs, PTP, AES67 and video are hardware and audio transport. Switchboard does not carry audio (spec 3.3).
+- Nothing was tested against real blocks; none exist yet.
+
+## Still to do for the hardware protocol
+
+- Wire a hardware surface into the surface runtime (sb-surface currently builds controls from a MIDI profile).
+- A serial and TCP transport in sb-server.
+- Speak Liveness faults through the announcement engine.

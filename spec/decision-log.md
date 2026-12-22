@@ -282,3 +282,5 @@ Spec 10.3 had the preview button only for button presses. While the preview butt
 ## 2026-12-20: A mixer in DAW mode is treated as an ordinary Mackie Control surface
 No new code. The existing surface runtime already speaks the host side of Mackie Control, which is what a mixer in DAW remote mode expects. DAW mode cannot control the same mixer's own mix, so direct USB control of an SQ would be a separate NRPN driver, not built yet. See docs/daw-mode.md.
 Reason: reuse, and honesty about what DAW mode can do.
+
+- 2026-12-22: Wrote spec/modular-av.md linking the modular AV concept to Switchboard. Added crate sb-hardware as the first draft of spec section 11. It reuses sb-surface control and event types and is not yet wired into the surface runtime.
