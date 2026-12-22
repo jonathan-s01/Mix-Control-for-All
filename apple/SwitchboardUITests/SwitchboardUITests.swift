@@ -182,6 +182,56 @@ final class SwitchboardUITests: XCTestCase {
         }
     }
 
+    /// The pan knob's name must not wrap a letter at a time in the details sheet, at the default
+    /// size and at the largest accessibility size.
+    func testPanLabelStaysOnOneLine() throws {
+        for size in [nil, "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = XCUIApplication()
+            app.launchArguments += ["-layout", "compact", "-lastAddress", address, "-resetKiosk"]
+            if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+            app.launch()
+            connect(app).tap()
+            let pan = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pan'")).firstMatch
+            XCTAssertTrue(pan.waitForExistence(timeout: 5), "The pan control did not appear (\(size ?? "default size")).")
+            // One line of text is well under 100 points tall, even at the largest size; a name
+            // wrapped a letter at a time is taller than that.
+            XCTAssertLessThan(pan.frame.height, size == nil ? 60 : 100, "Pan wraps at \(size ?? "the default size"): \(pan.frame)")
+            XCTAssertGreaterThan(pan.frame.width, 70, "Pan is squeezed at \(size ?? "the default size"): \(pan.frame)")
+            app.terminate()
+        }
+    }
+
+    /// A screenshot of the details sheet for measuring the Done button. Skipped unless
+    /// SWITCHBOARD_AUDIT_DIR names a folder. SWITCHBOARD_SHOT_NAME names the file. Set the
+    /// simulator to light or dark first with `xcrun simctl ui booted appearance`.
+    func testDoneButtonScreenshot() throws {
+        guard let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] else {
+            throw XCTSkip("Set SWITCHBOARD_AUDIT_DIR to save the screenshot.")
+        }
+        let name = ProcessInfo.processInfo.environment["SWITCHBOARD_SHOT_NAME"] ?? "done"
+        let app = launch(layout: "compact")
+        connect(app).tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        sleep(1)
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        NSLog("DONEFRAME %@ %@", name, "\(done.frame)")
+    }
+
+    /// The Done button of a sheet is at least 44 by 44 points to tap.
+    func testDoneButtonHasA44PointTarget() throws {
+        let app = launch(layout: "compact")
+        connect(app).tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44, "Done is too short to tap: \(done.frame)")
+        XCTAssertGreaterThanOrEqual(done.frame.width, 44, "Done is too narrow to tap: \(done.frame)")
+        done.tap()
+        let gone = NSPredicate { _, _ in !done.exists }
+        expectation(for: gone, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+    }
+
     func testDetailsAndEntryAccessibilityAudit() throws {
         let app = launch(layout: "compact")
         connect(app).tap()

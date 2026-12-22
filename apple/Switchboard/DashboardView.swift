@@ -877,15 +877,15 @@ struct StripNode: View {
             if let strip {
                 NavigationStack {
                     ChannelStripView(strip: strip)
-                        .toolbar { DoneToolbar { channelStrip = false } }
                 }
+                .doneHeader { channelStrip = false }
             }
         }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
-                    .toolbar { DoneToolbar { sends = nil } }
             }
+            .doneHeader { sends = nil }
         }
     }
 

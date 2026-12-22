@@ -27,33 +27,41 @@ enum Palette {
     }
 }
 
-/// The Done button of a sheet, drawn on an opaque fill. The system's own see-through button
-/// background lets whatever is behind the sheet change the contrast, which Xcode's audit
-/// reports as low contrast on the Done label.
-struct DoneToolbar: ToolbarContent {
-    let action: () -> Void
-
-    var body: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .cancellationAction) { DoneButton(action: action) }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .cancellationAction) { DoneButton(action: action) }
+/// A row above a sheet's navigation bar with a Done button on its leading edge. The system
+/// toolbar caps its buttons at 36 points high; this one answers taps in at least 44 by 44, and
+/// it is drawn on an opaque fill, since the system's see-through button background let the
+/// contrast audit fail on the Done label.
+extension View {
+    func doneHeader(_ action: @escaping () -> Void) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                DoneButton(action: action)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
         }
     }
 }
 
 private struct DoneButton: View {
     let action: () -> Void
+    /// Both grow with the text size. The capsule is 36 points high at the default size; the
+    /// area that answers a tap is at least 44 by 44.
+    @ScaledMetric(relativeTo: .body) private var capsuleHeight = 36
+    @ScaledMetric(relativeTo: .body) private var tapSize = 44
 
     var body: some View {
         Button(action: action) {
             Text("Done")
                 .foregroundStyle(Palette.accent)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 36)
+                .frame(minHeight: capsuleHeight)
                 .background(Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground)))
                 .overlay(Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 1))
+                .frame(minWidth: tapSize, minHeight: tapSize)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Done")
     }

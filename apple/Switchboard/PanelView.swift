@@ -348,14 +348,14 @@ struct CompactStripRow: View {
         .sheet(isPresented: $channelStrip) {
             NavigationStack {
                 ChannelStripView(strip: strip)
-                    .toolbar { DoneToolbar { channelStrip = false } }
             }
+            .doneHeader { channelStrip = false }
         }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
-                    .toolbar { DoneToolbar { sends = nil } }
             }
+            .doneHeader { sends = nil }
         }
     }
 }
@@ -466,8 +466,8 @@ struct ExpandedStripRow: View {
                 .sheet(isPresented: $channelStrip) {
                     NavigationStack {
                         ChannelStripView(strip: strip)
-                            .toolbar { DoneToolbar { channelStrip = false } }
                     }
+                    .doneHeader { channelStrip = false }
                 }
             }
         }
@@ -539,27 +539,51 @@ struct KnobControl: View {
     @State private var entry: EntryTarget?
 
     var body: some View {
-        HStack(spacing: 6) {
-            StepButton(systemImage: "chevron.left", label: down) { model.nudge(path, steps: -1, coarse: false) }
+        // Arrows either side of the label when they fit; the label above the arrows when the
+        // sheet is narrow or the text is large, so the name never wraps a letter at a time.
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
-                Text(name)
-                Text(model.valueText(path))
-                    .font(.body.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(Color(uiColor: .label))
-                    .frame(minWidth: 80)
+                stepDown
+                readout
+                stepUp
             }
-            .contentShape(Rectangle())
-            .onTapGesture { entry = EntryTarget(path: path) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(name)
-            .accessibilityValue(model.valueText(path))
-            .accessibilityAdjustableAction { d in
-                model.nudge(path, steps: d == .increment ? 1 : -1, coarse: false)
+            VStack(alignment: .leading, spacing: 6) {
+                readout
+                HStack(spacing: 6) {
+                    stepDown
+                    stepUp
+                }
             }
-            .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
-            StepButton(systemImage: "chevron.right", label: up) { model.nudge(path, steps: 1, coarse: false) }
         }
         .sheet(item: $entry) { EntrySheet(target: $0) }
+    }
+
+    private var stepDown: some View {
+        StepButton(systemImage: "chevron.left", label: down) { model.nudge(path, steps: -1, coarse: false) }
+    }
+
+    private var stepUp: some View {
+        StepButton(systemImage: "chevron.right", label: up) { model.nudge(path, steps: 1, coarse: false) }
+    }
+
+    private var readout: some View {
+        HStack(spacing: 6) {
+            Text(name)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(model.valueText(path))
+                .font(.body.monospacedDigit().weight(.semibold))
+                .foregroundStyle(Color(uiColor: .label))
+                .frame(minWidth: 80)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { entry = EntryTarget(path: path) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(model.valueText(path))
+        .accessibilityAdjustableAction { d in
+            model.nudge(path, steps: d == .increment ? 1 : -1, coarse: false)
+        }
+        .accessibilityAction(named: "Set exact value") { entry = EntryTarget(path: path) }
     }
 }
 
@@ -652,8 +676,8 @@ struct StripDetails: View {
                 }
             }
             .navigationTitle("\(strip.name), \(strip.numberLabel)")
-            .toolbar { DoneToolbar { dismiss() } }
         }
+        .doneHeader { dismiss() }
     }
 }
 
