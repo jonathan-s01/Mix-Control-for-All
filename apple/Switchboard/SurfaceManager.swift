@@ -18,8 +18,24 @@ final class SurfaceManager: @unchecked Sendable {
     private var sourceUID: Int32?
     private var started = false
 
-    /// Starts watching for surfaces. Call after connecting in direct mode.
+    private var generation = 0
+
+    /// Starts watching for surfaces. Call after connecting in direct mode. Setting up CoreMIDI
+    /// can take most of a second, so it runs off the main thread.
     func start(client: SwitchboardClient) {
+        lock.lock()
+        generation += 1
+        let mine = generation
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).async { [self] in
+            lock.lock()
+            let current = generation == mine
+            lock.unlock()
+            if current { startNow(client: client) }
+        }
+    }
+
+    private func startNow(client: SwitchboardClient) {
         lock.lock()
         self.client = client
         let first = !started
@@ -40,6 +56,7 @@ final class SurfaceManager: @unchecked Sendable {
     /// Stops using the surface, for example on disconnect.
     func stop() {
         lock.lock()
+        generation += 1
         let h = handle
         handle = nil
         sourceUID = nil

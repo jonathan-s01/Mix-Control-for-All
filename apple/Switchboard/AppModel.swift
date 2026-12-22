@@ -121,7 +121,9 @@ final class AppModel {
             screenReaderActive: UIAccessibility.isVoiceOverRunning
         )
         do {
+            let t0 = CFAbsoluteTimeGetCurrent()
             let client = try await Switchboard.connectDirect(options: options)
+            if Perf.enabled { NSLog("SBTIME connectDirect %.0f ms", (CFAbsoluteTimeGetCurrent() - t0) * 1000) }
             direct = true
             attach(client)
         } catch {
@@ -168,12 +170,16 @@ final class AppModel {
     }
 
     private func attach(_ client: SwitchboardClient) {
-        client.setShortForm(enabled: Settings.shortForm)
+        Perf.time("attach") { attachNow(client) }
+    }
+
+    private func attachNow(_ client: SwitchboardClient) {
+        Perf.time("setShortForm") { client.setShortForm(enabled: Settings.shortForm) }
         let l = Listener(model: self)
-        client.setListener(listener: l)
+        Perf.time("setListener") { client.setListener(listener: l) }
         self.listener = l
         self.client = client
-        devices = client.devices()
+        devices = Perf.time("devices") { client.devices() }
         if deviceId == nil || !devices.contains(where: { $0.id == deviceId }) {
             // A mixer first, if there is one: the server lists devices by ID.
             deviceId = (devices.first { !client.pages(device: $0.id).isEmpty } ?? devices.first)?.id
@@ -181,13 +187,13 @@ final class AppModel {
         reloadPages()
         phase = .connected
         Perf.startStress(model: self)
-        if direct { surfaces.start(client: client) }
+        if direct { Perf.time("surfaces.start") { surfaces.start(client: client) } }
         if let d = devices.first(where: { $0.id == deviceId }) {
             status = "Connected. \(d.name), \(d.status)."
         } else {
             status = "Connected. The server has no devices yet."
         }
-        announcer.say(status)
+        Perf.time("announce") { announcer.say(status) }
     }
 
     func reloadPages() {
@@ -196,8 +202,8 @@ final class AppModel {
             controlPages = []
             return
         }
-        pages = client.pages(device: deviceId)
-        controlPages = client.controlPages(device: deviceId)
+        pages = Perf.time("pages") { client.pages(device: deviceId) }
+        controlPages = Perf.time("controlPages") { client.controlPages(device: deviceId) }
         bump()
     }
 
@@ -453,8 +459,16 @@ final class AppModel {
     @ObservationIgnored private var speechDebounce: [String: Task<Void, Never>] = [:]
 
     func onTreeChanged() {
-        reloadPages()
+        // The tree arrives in several pieces while connecting; rebuild the pages once per burst.
+        guard !reloadPending else { return }
+        reloadPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            self?.reloadPending = false
+            self?.reloadPages()
+        }
     }
+    @ObservationIgnored private var reloadPending = false
 
     func onHealth(device: String, connected: Bool, text: String) {
         devices = client?.devices() ?? []

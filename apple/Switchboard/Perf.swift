@@ -27,6 +27,14 @@ enum Perf {
         }
     }
 
+    /// Runs `body` and logs how long it took on the main thread, when measuring.
+    static func time<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        guard enabled else { return try body() }
+        let t = CFAbsoluteTimeGetCurrent()
+        defer { NSLog("SBTIME %@ %.0f ms", name, (CFAbsoluteTimeGetCurrent() - t) * 1000) }
+        return try body()
+    }
+
     private static func cpuSeconds() -> Double {
         var u = rusage()
         getrusage(RUSAGE_SELF, &u)

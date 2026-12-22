@@ -92,6 +92,25 @@ final class SwitchboardUITests: XCTestCase {
         sleep(32)
     }
 
+    /// Opening the built-in demo console, timed from the tap to the first strip. Skipped unless
+    /// SWITCHBOARD_PERF_HZ is set. See testPerfUnderValueStream for reading the log.
+    func testPerfDemoConsole() throws {
+        guard ProcessInfo.processInfo.environment["SWITCHBOARD_PERF_HZ"] != nil else {
+            throw XCTSkip("Set SWITCHBOARD_PERF_HZ to run the performance probe.")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["SB_PERF"] = "1"
+        app.launchArguments += ["-layout", "expanded", "-resetKiosk"]
+        app.launch()
+        let demo = app.buttons["demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        let start = Date()
+        demo.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["level ch/01"].waitForExistence(timeout: 30))
+        NSLog("SBTIME tap to first strip %.0f ms", Date().timeIntervalSince(start) * 1000)
+        sleep(12)
+    }
+
     func testCompactStripIsOneElement() throws {
         let app = launch(layout: "compact")
         let strip = connect(app)
