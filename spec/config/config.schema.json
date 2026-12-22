@@ -592,6 +592,33 @@
         "follow": {
           "type": "string",
           "description": "A shared dashboard variable holding a channel number. When it changes the bank moves to show that channel, so the surface follows a screen."
+        },
+        "feedback": {
+          "type": "array",
+          "description": "Rules that set a control's light or display text from expressions. Matching rules apply in order; later ones win.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "control"
+            ],
+            "properties": {
+              "control": {
+                "type": "string"
+              },
+              "when": {
+                "type": "string"
+              },
+              "led": {
+                "type": "string",
+                "description": "An expression; the light is on when it is true."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text with {variables} filled in."
+              }
+            }
+          }
         }
       }
     },

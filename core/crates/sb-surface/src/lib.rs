@@ -12,7 +12,8 @@ mod runtime;
 pub mod text;
 
 pub use config::{
-    Action, Announcer, BankConfig, ControlKind, LayerConfig, LayerMode, ProfileConfig, SurfaceBinding, SurfaceConfig,
+    Action, Announcer, BankConfig, ControlKind, FeedbackRule, LayerConfig, LayerMode, ProfileConfig, SurfaceBinding,
+    SurfaceConfig,
 };
 pub use profile::{ControlInfo, Feedback, Input, InputEvent, Out, Profile};
 pub use runtime::{CONFIRM_MS, Effect, SayKind, Surface, World};

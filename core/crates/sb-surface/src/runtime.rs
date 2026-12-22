@@ -195,7 +195,7 @@ impl Surface {
     /// True if any binding has a condition, so the owner should call `refresh` when shared
     /// variables change.
     pub fn is_conditional(&self) -> bool {
-        self.layers.iter().any(|l| l.bindings.iter().any(|b| b.when.is_some()))
+        !self.config.feedback.is_empty() || self.layers.iter().any(|l| l.bindings.iter().any(|b| b.when.is_some()))
     }
 
     /// The config.
@@ -706,6 +706,9 @@ impl Surface {
                 ..
             }) = self.resolve(&id, world)
             else {
+                if self.config.feedback.iter().any(|r| matches_control(&r.control, &id)) {
+                    out.extend(self.feedback_for(&id, world));
+                }
                 continue;
             };
             if target == path || target.rsplit_once('/').map(|g| g.0) == Some(group) {
@@ -722,6 +725,28 @@ impl Surface {
             }
         }
         out
+    }
+
+    /// Lets feedback rules override a control's light and text.
+    fn apply_rules(&self, id: &str, outs: &mut Vec<Out>, world: &dyn World) {
+        let env = CondEnv { surface: self, world };
+        for rule in self
+            .config
+            .feedback
+            .iter()
+            .filter(|r| matches_control(&r.control, id) && holds(r.when.as_deref(), self, world))
+        {
+            if let Some(src) = &rule.led {
+                let on = sb_ui::Expr::parse(src).and_then(|e| e.eval_bool(&env)).unwrap_or(false);
+                outs.retain(|o| !matches!(o, Out::Led(_)));
+                outs.push(Out::Led(on));
+            }
+            if let Some(t) = &rule.text {
+                let text = sb_ui::interpolate(t, &env).unwrap_or_default();
+                outs.retain(|o| !matches!(o, Out::Text(_)));
+                outs.push(Out::Text(text));
+            }
+        }
     }
 
     fn feedback_for(&mut self, id: &str, world: &dyn World) -> Vec<Effect> {
@@ -787,6 +812,7 @@ impl Surface {
                 ControlKind::Jog => {}
             }
         }
+        self.apply_rules(id, &mut outs, world);
         let mut effects = Vec::new();
         for o in outs {
             let key = match &o {
