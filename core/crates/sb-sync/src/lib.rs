@@ -225,7 +225,48 @@ pub enum Message {
         name: String,
         value: Json,
     },
+    /// Lists the dashboards the server can resolve for a web or other thin client: built-in
+    /// ones, files in the server's dashboards folder, and the themes.
+    DashList,
+    /// Resolves one view of a dashboard against the live values (spec/dashboards.md, web
+    /// client). `source` is {"builtin": ID, "device": DEVICE} or {"file": NAME}. `variables`
+    /// are this client's local variables, `pages` the page of each paged repeat. The server
+    /// keeps the rules for this connection and answers with dash_view.
+    DashView {
+        req: u64,
+        source: Json,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<String>,
+        screen: String,
+        view: String,
+        #[serde(default)]
+        variables: BTreeMap<String, Json>,
+        #[serde(default)]
+        pages: BTreeMap<String, u32>,
+    },
     // Server to client.
+    /// Answer to dash_list.
+    DashItems {
+        builtins: Vec<Json>,
+        files: Vec<Json>,
+        themes: Vec<Json>,
+    },
+    /// Answer to dash_view: the resolved tree, what rules just did, and the checker's
+    /// sentences. `error` replaces them all when the view could not be made.
+    DashResolved {
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<Json>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        effects: Vec<Json>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        issues: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        /// Screens and views of the dashboard, for tabs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<Json>,
+    },
     Welcome {
         server_id: String,
         protocol: String,

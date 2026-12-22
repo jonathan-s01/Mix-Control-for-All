@@ -102,6 +102,18 @@
     },
     {
       "$ref": "#/$defs/vars"
+    },
+    {
+      "$ref": "#/$defs/dash_list"
+    },
+    {
+      "$ref": "#/$defs/dash_view"
+    },
+    {
+      "$ref": "#/$defs/dash_items"
+    },
+    {
+      "$ref": "#/$defs/dash_resolved"
     }
   ],
   "$defs": {
@@ -955,6 +967,142 @@
               "string"
             ]
           }
+        }
+      }
+    },
+    "dash_list": {
+      "description": "Client to server: ask which dashboards and themes the server offers. Answered by dash_items.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_list"
+        }
+      }
+    },
+    "dash_view": {
+      "description": "Client to server: resolve one view of a dashboard against the live values. source is {builtin, device} or {file}. Empty screen or view means the first. Answered by dash_resolved with the same req.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "source",
+        "screen",
+        "view"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_view"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source": {
+          "type": "object"
+        },
+        "theme": {
+          "type": "string"
+        },
+        "screen": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        },
+        "variables": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "pages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "dash_items": {
+      "description": "Server to client: the built-in dashboards, the dashboard files on the server, and the themes.",
+      "type": "object",
+      "required": [
+        "type",
+        "builtins",
+        "files",
+        "themes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_items"
+        },
+        "builtins": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "dash_resolved": {
+      "description": "Server to client: a resolved view (an sb-ui RNode tree), what rules just did, the checker's sentences and the dashboard's outline, or an error sentence.",
+      "type": "object",
+      "required": [
+        "type",
+        "req"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_resolved"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tree": {
+          "type": "object"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "outline": {
+          "type": "object"
         }
       }
     }

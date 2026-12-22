@@ -1,0 +1,5 @@
+{
+  "type": "dash_resolved",
+  "req": 1,
+  "error": "The dashboard has no view mix on screen main, or its theme is broken."
+}

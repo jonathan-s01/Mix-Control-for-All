@@ -72,6 +72,10 @@ export class Client {
     this.meters = new Map();
     this.failures = 0;
     this.lastTxn = 0;
+    /** Shared dashboard variables, as the server keeps them. */
+    this.sharedVars = new Map();
+    this.dashWaiting = new Map();
+    this.lastDash = 0;
   }
 
   on(name, fn) {
@@ -132,8 +136,11 @@ export class Client {
 
   lost() {
     this.ws = null;
-    for (const w of this.waiting.values()) w.reject(new Error("The connection to the server was lost."));
+    for (const w of [...this.waiting.values(), ...this.dashWaiting.values()]) {
+      w.reject(new Error("The connection to the server was lost."));
+    }
     this.waiting.clear();
+    this.dashWaiting.clear();
     clearTimeout(this.meterStop);
     this.meterId = null;
     this.setState("offline", this.refusal);
@@ -190,10 +197,72 @@ export class Client {
           this.meters.get(f.param).push([Date.now(), f.db]);
         }
         break;
+      case "vars":
+        for (const [k, v] of Object.entries(m.values)) this.sharedVars.set(k, v);
+        this.emit("vars", Object.keys(m.values));
+        break;
+      case "dash_items":
+        this.settleDash("items", m);
+        break;
+      case "dash_resolved":
+        this.settleDash(m.req, m);
+        break;
       case "error":
         this.refused(m);
         break;
     }
+  }
+
+  settleDash(key, reply) {
+    const w = this.dashWaiting.get(key);
+    if (!w) return;
+    this.dashWaiting.delete(key);
+    w.resolve(reply);
+  }
+
+  /** The dashboards the server offers: {builtins, files, themes}. */
+  dashList() {
+    return this.dashRequest("items", { type: "dash_list" });
+  }
+
+  /**
+   * Asks the server to resolve one view of a dashboard against the live values. `source` is
+   * {builtin, device} or {file}. A newer request for the same screen replaces an older one.
+   */
+  dashView({ source, theme, screen, view, variables, pages }) {
+    const req = ++this.lastDash;
+    return this.dashRequest(req, {
+      type: "dash_view",
+      req,
+      source,
+      ...(theme ? { theme } : {}),
+      screen: screen ?? "",
+      view: view ?? "",
+      variables: variables ?? {},
+      pages: pages ?? {},
+    });
+  }
+
+  dashRequest(key, message) {
+    if (this.state !== "online") return Promise.reject(new Error("Not connected to the server."));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.dashWaiting.delete(key);
+        reject(new Error("The server did not reply in time."));
+      }, REPLY_TIMEOUT * 2);
+      const done = (fn) => (x) => {
+        clearTimeout(timer);
+        fn(x);
+      };
+      this.dashWaiting.set(key, { resolve: done(resolve), reject: done(reject) });
+      this.send(message);
+    });
+  }
+
+  /** Sets a shared dashboard variable on the server, which tells every screen. */
+  setShared(name, value) {
+    this.sharedVars.set(name, value);
+    this.send({ type: "var_set", name, value });
   }
 
   refused(m) {

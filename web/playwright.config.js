@@ -13,7 +13,7 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${port}` },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "phone", use: { ...devices["Pixel 7"] }, testMatch: /accessibility/ },
+    { name: "phone", use: { ...devices["Pixel 7"] }, testMatch: /accessibility|dashboards/ },
   ],
   webServer: {
     command: `rm -rf test-results/data && cargo run -q -p sb-server -- --mock --no-mdns --listen 127.0.0.1:${port} --data-dir test-results/data --test-pairing-code 123456`,

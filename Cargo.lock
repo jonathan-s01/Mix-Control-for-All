@@ -1924,6 +1924,7 @@ dependencies = [
  "sb-panel",
  "sb-surface",
  "sb-sync",
+ "sb-ui",
  "serde",
  "serde_json",
  "sha2",

@@ -192,6 +192,8 @@ JSON, with stable key order and versions (spec 16). A dashboard is one file or a
 
 ## 15. Open questions
 
+Settled 2026-12-22: the web client gets resolved views from the server (decision log), not from sb-ui compiled to WebAssembly.
+
 - Which screens matter first for Jonathan's own use? (Traditional faders is the plan.)
 - Where is the line for the plugin rung: WASM only, or also a scripting language for rules?
 - Do wall panels need an on-screen way to switch screens for other roles, or is that configured only by an admin?
