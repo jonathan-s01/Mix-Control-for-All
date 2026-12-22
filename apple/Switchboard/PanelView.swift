@@ -88,19 +88,6 @@ struct PanelView: View {
                     }
                     .sidebarRow(selected: selection == .settings)
                 }
-                if !model.isDirect {
-                    // Both need a server: it keeps the snapshots and asks the setup questions.
-                    Section {
-                        NavigationLink(value: Destination.snapshots) {
-                            Text("Snapshots")
-                        }
-                        .sidebarRow(selected: selection == .snapshots)
-                        NavigationLink(value: Destination.wizard) {
-                            Text("Set up a control surface")
-                        }
-                        .sidebarRow(selected: selection == .wizard)
-                    }
-                }
                 Section {
                     SidebarHeading("Pages").sidebarRow(selected: false)
                     ForEach(model.pages, id: \.id) { page in
@@ -114,6 +101,19 @@ struct PanelView: View {
                             Text(page.title)
                         }
                         .sidebarRow(selected: selection == .controls(page.id))
+                    }
+                }
+                if !model.isDirect {
+                    // Both need a server: it keeps the snapshots and asks the setup questions.
+                    Section {
+                        NavigationLink(value: Destination.snapshots) {
+                            Text("Snapshots")
+                        }
+                        .sidebarRow(selected: selection == .snapshots)
+                        NavigationLink(value: Destination.wizard) {
+                            Text("Set up a control surface")
+                        }
+                        .sidebarRow(selected: selection == .wizard)
                     }
                 }
                 Section {
