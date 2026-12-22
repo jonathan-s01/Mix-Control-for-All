@@ -1861,6 +1861,8 @@ name = "sb-hardware"
 version = "0.1.0"
 dependencies = [
  "ciborium",
+ "sb-driver-x32",
+ "sb-model",
  "sb-surface",
  "serde",
  "thiserror",
@@ -1907,6 +1909,7 @@ dependencies = [
  "sb-driver-mock",
  "sb-driver-x32",
  "sb-engine",
+ "sb-hardware",
  "sb-model",
  "sb-panel",
  "sb-surface",

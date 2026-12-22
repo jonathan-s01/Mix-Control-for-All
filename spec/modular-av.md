@@ -25,8 +25,14 @@ Note: the modular repo contains no Switchboard spec of its own. Switchboard spec
 - Modules, hubs, PTP, AES67 and video are hardware and audio transport. Switchboard does not carry audio (spec 3.3).
 - Nothing was tested against real blocks; none exist yet.
 
-## Still to do for the hardware protocol
+## Hardware protocol status
 
-- Wire a hardware surface into the surface runtime (sb-surface currently builds controls from a MIDI profile).
-- A serial and TCP transport in sb-server.
-- Speak Liveness faults through the announcement engine.
+Built and tested against a simulated device only:
+- The surface runtime accepts a hardware profile. Controls are numbered by kind across the whole device in physical order (fader1, fader2, button1), so faders in different blocks run on in channel order.
+- The server listens on TCP for devices (surface config with profile type "hardware"; the port field is the address to listen on, default 127.0.0.1:7340). Touch previews, fader moves and motor feedback work through the normal surface code.
+- A block that stops sending is spoken by position, for example "Column 1, block 2 stopped responding, between block 1 and block 3".
+
+Still to do:
+- USB serial transport.
+- Authentication for devices on the network (see spec/verify.md).
+- Moving the surface's layers and bank to follow blocks that are added or removed while connected.

@@ -177,6 +177,16 @@ impl Profile {
             ProfileConfig::MackieControl { strips, touch, master } => mc_controls(*strips, *touch, *master),
             ProfileConfig::StreamDeck { columns, rows, knobs } => deck::controls(*columns, *rows, *knobs),
             ProfileConfig::Generic { controls } => controls.iter().map(generic_info).collect(),
+            ProfileConfig::Hardware { controls } => controls
+                .iter()
+                .map(|c| ControlInfo {
+                    id: c.id.clone(),
+                    kind: c.kind,
+                    touch: c.touch,
+                    feedback: c.feedback,
+                    position: c.position.clone(),
+                })
+                .collect(),
         };
         Self {
             config,
@@ -198,8 +208,8 @@ impl Profile {
         for m in msgs {
             match &self.config {
                 ProfileConfig::MackieControl { strips, .. } => mc_decode(*strips, &m, &mut out),
-                // Not MIDI: its input arrives as events.
-                ProfileConfig::StreamDeck { .. } => {}
+                // Not MIDI: input arrives as events.
+                ProfileConfig::StreamDeck { .. } | ProfileConfig::Hardware { .. } => {}
                 ProfileConfig::Generic { controls } => {
                     let wide = match m {
                         MidiMsg::Cc { ch, cc, val } => self.combiner.feed(ch, cc, val),
@@ -216,7 +226,7 @@ impl Profile {
     pub fn encode(&self, f: &Feedback) -> Vec<MidiMsg> {
         match &self.config {
             ProfileConfig::MackieControl { strips, .. } => mc_encode(*strips, f),
-            ProfileConfig::StreamDeck { .. } => Vec::new(),
+            ProfileConfig::StreamDeck { .. } | ProfileConfig::Hardware { .. } => Vec::new(),
             ProfileConfig::Generic { controls } => controls
                 .iter()
                 .find(|c| c.id == f.control)
@@ -251,6 +261,24 @@ impl Profile {
         match &self.config {
             ProfileConfig::MackieControl { strips, .. } => mc_layers(*strips),
             ProfileConfig::StreamDeck { columns, rows, knobs } => deck::layers(*columns, *rows, *knobs),
+            ProfileConfig::Hardware { .. } => {
+                // The nth fader in physical order shows the nth channel of the bank, so blocks of
+                // faders read left to right however they are split into blocks.
+                let b = self
+                    .controls
+                    .iter()
+                    .filter(|c| matches!(c.kind, ControlKind::Fader))
+                    .map(|c| bind(&c.id, param("ch/${nn}/fader")))
+                    .collect();
+                vec![LayerConfig {
+                    id: "base".into(),
+                    name: "Channels".into(),
+                    mode: LayerMode::Base,
+                    key: None,
+                    bank: None,
+                    bindings: b,
+                }]
+            }
             ProfileConfig::Generic { controls } => {
                 // Bind numbered faders to channels.
                 // The number at the end of a control's ID is its strip, so `fader3` shows the

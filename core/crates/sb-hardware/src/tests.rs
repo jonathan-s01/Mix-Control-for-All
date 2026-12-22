@@ -43,10 +43,13 @@ fn valid_descriptor_names_positions_by_physical_order() {
     assert_eq!(d.validate(), Ok(()));
     let c = d.controls();
     assert_eq!(c.len(), 5);
-    assert_eq!(c[0].id, "c1b1.f1");
+    assert_eq!(c[0].id, "fader1");
+    assert_eq!(c[4].id, "fader4");
     assert_eq!(c[0].position, "Column 1, block 1, fader 1");
+    assert_eq!(c[2].id, "button1");
     assert_eq!(c[2].position, "Column 1, block 2, button");
     assert_eq!(c[4].position, "Column 1, block 3, fader 2");
+    assert_eq!(d.mapping()[3].0, "c1b3.f1");
     assert!(c.iter().all(|x| x.touch));
 }
 
@@ -157,4 +160,148 @@ fn silent_block_is_reported_once_by_position() {
     l.heard("A3", 2600);
     assert!(l.check(3000).is_empty());
     assert_eq!(l.check(4000).len(), 3);
+}
+
+mod session_tests {
+    use std::collections::HashMap;
+
+    use sb_driver_x32::map::AddressMap;
+    use sb_model::{ParamTree, Value};
+    use sb_surface::{Announcer, BankConfig, Effect, ProfileConfig, SurfaceConfig, World};
+
+    use super::sample;
+    use crate::*;
+
+    struct W {
+        tree: ParamTree,
+        values: HashMap<String, Value>,
+    }
+    impl World for W {
+        fn tree(&self) -> &ParamTree {
+            &self.tree
+        }
+        fn value(&self, path: &str) -> Option<Value> {
+            self.values.get(path).cloned()
+        }
+    }
+
+    fn world() -> W {
+        let names = HashMap::from([("ch/03".to_string(), "Keys".to_string())]);
+        let mut values = HashMap::new();
+        for i in 1..=32 {
+            values.insert(format!("ch/{i:02}/fader"), Value::Number(-6.0));
+        }
+        W {
+            tree: AddressMap::v1().build_tree(&names),
+            values,
+        }
+    }
+
+    fn template() -> SurfaceConfig {
+        SurfaceConfig {
+            id: "col".into(),
+            name: "Test column".into(),
+            profile: ProfileConfig::Hardware { controls: vec![] },
+            port: None,
+            device: "x32".into(),
+            announcer: Announcer::All,
+            bank: BankConfig::default(),
+            layers: vec![],
+            preview_modifier: None,
+            publish: None,
+            follow: None,
+        }
+    }
+
+    fn hello() -> Vec<u8> {
+        encode(&Device::Hello { descriptor: sample() }).unwrap()
+    }
+
+    #[test]
+    fn faders_in_different_blocks_run_on_in_channel_order_and_touch_previews() {
+        let w = world();
+        let mut s = Session::new(template());
+        let out = s.feed(&hello(), &w, 0);
+        assert!(out.refused.is_none());
+        // Block 3, fader 1 is the third fader, so channel 3. Touch speaks, changes nothing.
+        let touch = encode(&Device::Event {
+            control: "c1b3.f1".into(),
+            input: WireInput::Touch,
+        })
+        .unwrap();
+        let out = s.feed(&touch, &w, 10);
+        let said: Vec<_> = out
+            .effects
+            .iter()
+            .filter_map(|e| {
+                if let Effect::Say { text, .. } = e {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("Keys"), "{said:?}");
+        assert!(!out.effects.iter().any(|e| matches!(e, Effect::Set { .. })));
+        // Moving it sets channel 3.
+        let mv = encode(&Device::Event {
+            control: "c1b3.f1".into(),
+            input: WireInput::Position { v: 0.75 },
+        })
+        .unwrap();
+        let out = s.feed(&mv, &w, 20);
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::Set { path, .. } if path == "ch/03/fader")),
+            "{:?}",
+            out.effects
+        );
+    }
+
+    #[test]
+    fn startup_moves_the_motors_using_wire_ids() {
+        let w = world();
+        let mut s = Session::new(template());
+        let out = s.feed(&hello(), &w, 0);
+        let mut dec = Decoder::new();
+        let msgs: Vec<Host> = dec.push::<Host>(&out.send).into_iter().map(|r| r.unwrap()).collect();
+        assert!(
+            msgs.iter().any(
+                |m| matches!(m, Host::Feedback { control, out: WireOut::Position { .. } } if control == "c1b1.f1")
+            ),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn a_device_without_touch_is_refused_in_words() {
+        let mut d = sample();
+        d.columns[0][0].controls[0].touch = false;
+        let bytes = encode(&Device::Hello { descriptor: d }).unwrap();
+        let out = Session::new(template()).feed(&bytes, &world(), 0);
+        assert!(out.refused.unwrap().contains("cannot sense touch"));
+    }
+
+    #[test]
+    fn a_silent_block_is_spoken_and_identify_names_its_serial() {
+        let w = world();
+        let mut s = Session::new(template());
+        s.feed(&hello(), &w, 0);
+        let alive = |x: &str| encode(&Device::Alive { serial: x.into() }).unwrap();
+        s.feed(&alive("A1"), &w, 2900);
+        s.feed(&alive("A3"), &w, 2900);
+        let out = s.tick(4000);
+        assert_eq!(out.effects.len(), 1);
+        assert!(matches!(&out.effects[0], Effect::Say { text, .. } if text.starts_with("Column 1, block 2 stopped")));
+        let id = s.identify(2).unwrap();
+        let m: Vec<Host> = Decoder::new()
+            .push::<Host>(&id)
+            .into_iter()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(m, vec![Host::Identify { serial: "A2".into() }]);
+        assert!(s.identify(0).is_none() && s.identify(9).is_none());
+    }
 }

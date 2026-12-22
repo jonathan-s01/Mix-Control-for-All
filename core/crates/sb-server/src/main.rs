@@ -287,6 +287,15 @@ fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
     for s in surfaces {
         match s.profile {
             sb_surface::ProfileConfig::StreamDeck { .. } => start_deck(server, s),
+            sb_surface::ProfileConfig::Hardware { .. } => {
+                // The port field is the address to listen on. Local only unless it is set.
+                let addr = s
+                    .port
+                    .clone()
+                    .unwrap_or_else(|| sb_server::hardware::DEFAULT_ADDR.into());
+                println!("Waiting for hardware surface {} on {addr}.", s.name);
+                tokio::spawn(sb_server::hardware::listen(server.clone(), s, addr));
+            }
             _ => start_midi(server, s),
         }
     }

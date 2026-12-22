@@ -15,11 +15,13 @@ pub mod descriptor;
 pub mod frame;
 pub mod liveness;
 pub mod message;
+pub mod session;
 
 pub use descriptor::{BlockDesc, ControlDesc, ControlType, Descriptor, DescriptorError, PROTOCOL_VERSION};
 pub use frame::{Decoder, FrameError, encode};
 pub use liveness::{Fault, Liveness};
 pub use message::{Device, Host, WireInput, WireOut};
+pub use session::{Output, SILENT_MS, Session};
 
 #[cfg(test)]
 mod tests;

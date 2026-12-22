@@ -376,6 +376,9 @@ pub fn to_text(c: &SurfaceConfig) -> Result<String, String> {
             let _ = writeln!(s, "profile streamdeck columns={columns} rows={rows} knobs={knobs}");
         }
         ProfileConfig::Generic { .. } => return Err("Generic MIDI profiles cannot be written as text.".into()),
+        ProfileConfig::Hardware { .. } => {
+            return Err("Hardware profiles come from the device and cannot be written as text.".into());
+        }
     }
     if let Some(p) = &c.port {
         let _ = writeln!(s, "port {p}");

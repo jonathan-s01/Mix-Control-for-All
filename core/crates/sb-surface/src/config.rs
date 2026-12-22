@@ -72,6 +72,13 @@ pub enum ProfileConfig {
         #[serde(default)]
         knobs: u8,
     },
+    /// A device on the custom hardware protocol (spec 11, crate sb-hardware). Its controls come
+    /// from the descriptor it sends when it connects, not from a file.
+    Hardware {
+        /// The controls, in physical order. Empty in a config file.
+        #[serde(default)]
+        controls: Vec<HardwareControl>,
+    },
     /// Generic MIDI: every control is listed with the message it sends.
     Generic {
         /// The controls.
@@ -103,6 +110,21 @@ impl Default for ProfileConfig {
             master: false,
         }
     }
+}
+
+/// A control on a custom hardware device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HardwareControl {
+    /// Control ID.
+    pub id: String,
+    /// What it is.
+    pub kind: ControlKind,
+    /// Reports touch.
+    pub touch: bool,
+    /// The host can move or light it.
+    pub feedback: bool,
+    /// Spoken position.
+    pub position: String,
 }
 
 /// A control on a generic MIDI surface.

@@ -16,3 +16,7 @@ sb-surface.workspace = true
 serde.workspace = true
 ciborium = "0.2"
 thiserror.workspace = true
+sb-model.workspace = true
+
+[dev-dependencies]
+sb-driver-x32.workspace = true

@@ -2,7 +2,7 @@
 
 //! What a device is: blocks in physical order, each with controls (spec 11).
 
-use sb_surface::{ControlInfo, ControlKind};
+use sb_surface::{ControlInfo, ControlKind, HardwareControl, ProfileConfig};
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this crate speaks. DRAFT.
@@ -32,6 +32,16 @@ impl ControlType {
             Self::Encoder => "encoder",
             Self::Button => "button",
             Self::Jog => "jog wheel",
+        }
+    }
+
+    fn id_prefix(self) -> &'static str {
+        match self {
+            Self::Fader => "fader",
+            Self::Knob => "knob",
+            Self::Encoder => "encoder",
+            Self::Button => "button",
+            Self::Jog => "jog",
         }
     }
 
@@ -140,39 +150,85 @@ impl Descriptor {
         format!("Column {}, block {}, {}", column + 1, block + 1, name)
     }
 
-    /// Every control as a surface control, with a global ID "c1b2.id" and a spoken position
-    /// built from the physical order, for example "Column 1, block 2, fader 3".
-    pub fn controls(&self) -> Vec<ControlInfo> {
+    /// Every control as a surface control, with the wire ID the device uses for it.
+    ///
+    /// Surface IDs count each kind across the whole device in physical order: `fader1`,
+    /// `fader2`, `button1`, `knob1`. That is the convention the surface layers use, so a block
+    /// of faders in the middle of a column simply carries on the numbering. The spoken position
+    /// comes from the physical order, for example "Column 1, block 2, fader 3".
+    pub fn mapping(&self) -> Vec<(String, ControlInfo)> {
         let mut out = Vec::new();
+        let mut counts = std::collections::HashMap::new();
         for (c, col) in self.columns.iter().enumerate() {
             for (b, block) in col.iter().enumerate() {
-                let mut counts = std::collections::HashMap::new();
                 let totals = |t: ControlType| block.controls.iter().filter(|x| x.kind == t).count();
+                let mut local = std::collections::HashMap::new();
                 for ctl in &block.controls {
                     let n = counts.entry(ctl.kind as u8).or_insert(0usize);
                     *n += 1;
+                    let l = local.entry(ctl.kind as u8).or_insert(0usize);
+                    *l += 1;
                     let ordinal = if totals(ctl.kind) > 1 {
-                        format!(" {n}")
+                        format!(" {l}")
                     } else {
                         String::new()
                     };
                     let place = ctl.place.as_deref().map(|p| format!(", {p}")).unwrap_or_default();
-                    out.push(ControlInfo {
-                        id: control_id(c, b, &ctl.id),
-                        kind: ctl.kind.kind(),
-                        touch: ctl.touch,
-                        feedback: ctl.feedback,
-                        position: format!(
-                            "Column {}, block {}, {}{ordinal}{place}",
-                            c + 1,
-                            b + 1,
-                            ctl.kind.spoken()
-                        ),
-                    });
+                    out.push((
+                        control_id(c, b, &ctl.id),
+                        ControlInfo {
+                            id: format!("{}{n}", ctl.kind.id_prefix()),
+                            kind: ctl.kind.kind(),
+                            touch: ctl.touch,
+                            feedback: ctl.feedback,
+                            position: format!(
+                                "Column {}, block {}, {}{ordinal}{place}",
+                                c + 1,
+                                b + 1,
+                                ctl.kind.spoken()
+                            ),
+                        },
+                    ));
                 }
             }
         }
         out
+    }
+
+    /// The serial of the block that owns each wire control ID. Anything a block sends shows it
+    /// is alive.
+    pub fn owners(&self) -> std::collections::HashMap<String, String> {
+        let mut m = std::collections::HashMap::new();
+        for (c, col) in self.columns.iter().enumerate() {
+            for (b, block) in col.iter().enumerate() {
+                for ctl in &block.controls {
+                    m.insert(control_id(c, b, &ctl.id), block.serial.clone());
+                }
+            }
+        }
+        m
+    }
+
+    /// The surface profile for this device.
+    pub fn profile(&self) -> ProfileConfig {
+        ProfileConfig::Hardware {
+            controls: self
+                .controls()
+                .into_iter()
+                .map(|c| HardwareControl {
+                    id: c.id,
+                    kind: c.kind,
+                    touch: c.touch,
+                    feedback: c.feedback,
+                    position: c.position,
+                })
+                .collect(),
+        }
+    }
+
+    /// The surface controls only.
+    pub fn controls(&self) -> Vec<ControlInfo> {
+        self.mapping().into_iter().map(|(_, c)| c).collect()
     }
 
     /// Spoken positions of all blocks in physical order, with their serial numbers.
@@ -187,7 +243,7 @@ impl Descriptor {
     }
 }
 
-/// The global ID of a control: column, block and the block's own ID.
+/// The wire ID of a control: column, block and the block's own ID.
 pub fn control_id(column: usize, block: usize, id: &str) -> String {
     format!("c{}b{}.{id}", column + 1, block + 1)
 }
