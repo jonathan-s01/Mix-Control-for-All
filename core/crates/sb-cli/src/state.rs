@@ -94,15 +94,17 @@ impl StateFile {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
+        // Write a temporary file and rename it, so a crash never leaves half a file.
+        let tmp = p.with_extension("json.tmp");
         std::fs::write(
-            p,
+            &tmp,
             serde_json::to_string_pretty(&self.data).map_err(std::io::Error::other)? + "\n",
         )?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
         }
-        Ok(())
+        std::fs::rename(&tmp, p)
     }
 }

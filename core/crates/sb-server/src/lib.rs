@@ -42,6 +42,61 @@ static NEXT_WATCHER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 pub const PAIRING_ATTEMPTS: u32 = 5;
 /// How long a pairing code is valid.
 pub const PAIRING_TTL: Duration = Duration::from_secs(300);
+/// How long a new connection may take to send its first message.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Pairing codes shown across all connections within [`PAIRING_PROMPT_WINDOW`].
+pub const PAIRING_PROMPTS: usize = 5;
+/// The window for [`PAIRING_PROMPTS`].
+pub const PAIRING_PROMPT_WINDOW: Duration = Duration::from_secs(60);
+/// Wrong codes allowed across all connections within [`PAIRING_FAIL_WINDOW`].
+pub const PAIRING_FAILS: usize = 10;
+/// The window for [`PAIRING_FAILS`]. Once it is full, pairing is refused until it clears.
+pub const PAIRING_FAIL_WINDOW: Duration = Duration::from_secs(300);
+
+/// Server-wide limits on pairing, so one device on the network cannot flood the spoken codes
+/// or keep guessing by reconnecting.
+#[derive(Debug)]
+struct PairingGuard {
+    prompts: std::collections::VecDeque<Instant>,
+    fails: std::collections::VecDeque<Instant>,
+    max_prompts: usize,
+    max_fails: usize,
+}
+
+impl PairingGuard {
+    fn new() -> Self {
+        Self {
+            prompts: Default::default(),
+            fails: Default::default(),
+            max_prompts: PAIRING_PROMPTS,
+            max_fails: PAIRING_FAILS,
+        }
+    }
+
+    fn trim(q: &mut std::collections::VecDeque<Instant>, window: Duration) {
+        while q.front().is_some_and(|t| t.elapsed() > window) {
+            q.pop_front();
+        }
+    }
+
+    /// Whether a new code may be shown now. Counts it if so.
+    fn allow_prompt(&mut self) -> bool {
+        Self::trim(&mut self.prompts, PAIRING_PROMPT_WINDOW);
+        Self::trim(&mut self.fails, PAIRING_FAIL_WINDOW);
+        if self.fails.len() >= self.max_fails || self.prompts.len() >= self.max_prompts {
+            return false;
+        }
+        self.prompts.push_back(Instant::now());
+        true
+    }
+
+    /// Counts a wrong code. Returns true once pairing is locked.
+    fn fail(&mut self) -> bool {
+        Self::trim(&mut self.fails, PAIRING_FAIL_WINDOW);
+        self.fails.push_back(Instant::now());
+        self.fails.len() >= self.max_fails
+    }
+}
 
 /// Called with (device name, code) when a client needs pairing, so the server can show and
 /// speak the code.
@@ -59,6 +114,7 @@ pub struct Server {
     pub config: Arc<Mutex<serde_json::Value>>,
     pairing_display: PairingDisplay,
     fixed_code: Mutex<Option<String>>,
+    pairing_guard: Mutex<PairingGuard>,
     /// Panel editing and the performance lock.
     pub editor: Mutex<Editor>,
     /// Messages for every connected client: config changes and lock state.
@@ -82,6 +138,7 @@ impl Server {
             config: Arc::new(Mutex::new(serde_json::json!({}))),
             pairing_display: display,
             fixed_code: Mutex::new(None),
+            pairing_guard: Mutex::new(PairingGuard::new()),
             editor: Mutex::new(Editor::default()),
             notices: tokio::sync::broadcast::channel(256).0,
             vars: Mutex::new(std::collections::BTreeMap::new()),
@@ -115,6 +172,14 @@ impl Server {
                 values: std::collections::BTreeMap::from([(name.to_string(), v)]),
             });
         }
+    }
+
+    /// Changes how many codes may be shown and how many wrong codes are allowed within their
+    /// windows. For tests.
+    pub fn set_pairing_limits(&self, prompts: usize, fails: usize) {
+        let mut g = self.pairing_guard.lock().unwrap();
+        g.max_prompts = prompts;
+        g.max_fails = fails;
     }
 
     fn notify(&self, m: Message) {
@@ -194,13 +259,14 @@ impl Server {
 
     /// Runs one client connection to the end.
     pub async fn handle(self: Arc<Self>, mut conn: Connection) {
+        let first = tokio::time::timeout(HELLO_TIMEOUT, conn.rx.recv()).await.ok().flatten();
         let Some(Ok(Message::Hello {
             protocol,
             client_id,
             device_name,
             token,
             ..
-        })) = conn.rx.recv().await
+        })) = first
         else {
             let _ = conn.tx.send(Message::error(
                 "expected_hello",
@@ -255,6 +321,14 @@ impl Server {
     }
 
     async fn pair(&self, conn: &mut Connection, client_id: &str, device_name: &str) -> Option<Role> {
+        if !self.pairing_guard.lock().unwrap().allow_prompt() {
+            let _ = conn.tx.send(Message::error(
+                "pairing_busy",
+                "Too many pairing attempts. Wait a few minutes and try again.",
+                None,
+            ));
+            return None;
+        }
         let code = self
             .fixed_code
             .lock()
@@ -267,7 +341,10 @@ impl Server {
         });
         let started = Instant::now();
         let mut left = PAIRING_ATTEMPTS;
-        while let Some(m) = conn.rx.recv().await {
+        while let Some(left_time) = PAIRING_TTL.checked_sub(started.elapsed()) {
+            let Ok(Some(m)) = tokio::time::timeout(left_time, conn.rx.recv()).await else {
+                break;
+            };
             if started.elapsed() > PAIRING_TTL {
                 let _ = conn.tx.send(Message::error(
                     "pairing_expired",
@@ -296,7 +373,8 @@ impl Server {
                 }
                 Ok(Message::Pair { .. }) => {
                     left -= 1;
-                    if left == 0 {
+                    let locked = self.pairing_guard.lock().unwrap().fail();
+                    if locked || left == 0 {
                         let _ = conn.tx.send(Message::error(
                             "pairing_failed",
                             "Too many wrong codes. Connect again for a new code.",

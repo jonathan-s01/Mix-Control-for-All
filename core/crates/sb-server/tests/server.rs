@@ -541,3 +541,38 @@ async fn shared_variables_reach_every_client_and_late_joiners() {
         })
         .unwrap();
 }
+
+#[tokio::test]
+async fn pairing_prompts_are_limited_across_connections() {
+    let rig = rig().await;
+    rig.server.set_pairing_limits(2, 100);
+    for _ in 0..2 {
+        assert!(matches!(
+            SyncClient::connect(opts(&rig, "a", None)).await.unwrap(),
+            Handshake::NeedsPairing(_)
+        ));
+    }
+    let _ = SyncClient::connect(opts(&rig, "a", None)).await;
+    assert_eq!(rig.codes.lock().unwrap().len(), 2, "no third code shown");
+}
+
+#[tokio::test]
+async fn wrong_codes_lock_pairing_across_connections() {
+    let rig = rig().await;
+    rig.server.set_pairing_limits(100, 3);
+    let mut last = String::new();
+    for _ in 0..3 {
+        let Handshake::NeedsPairing(p) = SyncClient::connect(opts(&rig, "a", None)).await.unwrap() else {
+            panic!()
+        };
+        let code = rig.codes.lock().unwrap().last().cloned().unwrap();
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        if let Err((_, e)) = p.pair(wrong).await {
+            last = e.to_string();
+        }
+    }
+    assert!(last.contains("Too many") || last.contains("not right"), "{last}");
+    let before = rig.codes.lock().unwrap().len();
+    let _ = SyncClient::connect(opts(&rig, "a", None)).await;
+    assert_eq!(rig.codes.lock().unwrap().len(), before, "locked: no new code");
+}
