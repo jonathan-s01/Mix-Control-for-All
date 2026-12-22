@@ -94,6 +94,8 @@ pub enum ClientEvent {
     },
     /// Shared dashboard variables arrived (all, or only the changed ones).
     Vars(std::collections::BTreeMap<String, Json>),
+    /// The answer to a surface setup step (a `WizardReply` message).
+    Wizard(crate::Message),
     /// The answer to a snapshot command.
     Snapshot {
         /// The request number it answers.
@@ -515,6 +517,9 @@ async fn background(
             }
             Message::Vars { values } => {
                 let _ = events.send(ClientEvent::Vars(values.clone()));
+            }
+            Message::WizardReply { .. } => {
+                let _ = events.send(ClientEvent::Wizard(m.clone()));
             }
             Message::SnapshotReply { req, ok, text, names } => {
                 let _ = events.send(ClientEvent::Snapshot {

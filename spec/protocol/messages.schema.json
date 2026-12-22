@@ -126,6 +126,12 @@
     },
     {
       "$ref": "#/$defs/dash_edited"
+    },
+    {
+      "$ref": "#/$defs/wizard_cmd"
+    },
+    {
+      "$ref": "#/$defs/wizard_reply"
     }
   ],
   "$defs": {
@@ -1254,6 +1260,76 @@
         },
         "made": {
           "type": "object"
+        }
+      }
+    },
+    "wizard_cmd": {
+      "description": "Client to server: step through the guided surface setup. start begins, answer gives the reply to the current question, back goes back one question, cancel stops. Answered by wizard_reply with the same req.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "action"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "wizard_cmd"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "enum": [
+            "start",
+            "answer",
+            "back",
+            "cancel"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "wizard_reply": {
+      "description": "Server to client: the next question with its numbered options, a spoken problem with the last answer, or the finished mapping.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "wizard_reply"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "mapping": {
+          "type": "string"
         }
       }
     }

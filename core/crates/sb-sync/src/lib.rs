@@ -255,7 +255,32 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<Json>,
     },
+    /// Guided surface setup (sb-surface wizard). `action` is start, answer, back or cancel.
+    /// Answered by wizard_reply with the same `req`.
+    WizardCmd {
+        req: u64,
+        action: String,
+        #[serde(default)]
+        text: String,
+    },
     // Server to client.
+    /// Answer to wizard_cmd: the question to ask, or the finished mapping.
+    WizardReply {
+        req: u64,
+        ok: bool,
+        /// A spoken problem with the last answer, or a note about the result.
+        #[serde(default)]
+        message: String,
+        #[serde(default)]
+        question: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default)]
+        done: bool,
+        /// The finished mapping, as text, when `done`.
+        #[serde(default)]
+        mapping: String,
+    },
     /// Answer to snapshot_cmd: a sentence to speak, and the snapshot names for list.
     SnapshotReply {
         req: u64,

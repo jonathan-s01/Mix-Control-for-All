@@ -1,0 +1,6 @@
+{
+  "type": "wizard_cmd",
+  "req": 2,
+  "action": "answer",
+  "text": "1"
+}

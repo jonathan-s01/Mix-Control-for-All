@@ -15,6 +15,7 @@ mod snapshots;
 pub mod speak;
 pub mod surfaces;
 pub mod web;
+mod wizard;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -364,6 +365,7 @@ impl Server {
             meter_peaks: BTreeMap::new(),
             learning: false,
             dash: dashboards::DashSession::default(),
+            wizard: None,
             started: Instant::now(),
         }
         .run()
@@ -496,6 +498,8 @@ struct ClientSession {
     learning: bool,
     /// Rules of the dashboard this client is showing.
     dash: dashboards::DashSession,
+    /// A surface setup in progress for this client.
+    wizard: Option<sb_surface::wizard::Wizard>,
     /// For the rules' clock.
     started: Instant,
 }
@@ -1017,6 +1021,13 @@ impl ClientSession {
                 }
             }
             Message::DashList => self.send(self.server.dash_items()),
+            Message::WizardCmd { req, action, text } => {
+                if !self.can_control(&None) {
+                    return;
+                }
+                let reply = self.wizard_cmd(req, &action, &text);
+                self.send(reply);
+            }
             Message::SnapshotCmd {
                 req,
                 action,

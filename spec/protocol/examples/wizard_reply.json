@@ -1,0 +1,11 @@
+{
+  "type": "wizard_reply",
+  "req": 2,
+  "ok": true,
+  "question": "What kind of surface is it?",
+  "options": [
+    "A Mackie Control surface, with faders and buttons",
+    "An Elgato Stream Deck",
+    "A modular control column that connects over the network"
+  ]
+}

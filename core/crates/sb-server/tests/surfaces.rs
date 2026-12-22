@@ -317,3 +317,51 @@ async fn snapshots_save_plan_recall_and_refuse_while_locked() {
     assert!(!ok && text.starts_with("Locked."), "{text}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn the_setup_wizard_runs_over_the_protocol_and_saves_the_mapping() {
+    let (_mock, server, url, codes) = rig().await;
+    let dir = std::env::temp_dir().join(format!("sb-wiz-{}", std::process::id()));
+    server.set_files(sb_server::editor::Files::beside(dir.join("config.json")));
+    let mut ipad = paired(&url, &codes, "ipad").await;
+    async fn step(r: &mut Ready, req: u64, action: &str, text: &str) -> sb_sync::Message {
+        r.client
+            .send(sb_sync::Message::WizardCmd {
+                req,
+                action: action.into(),
+                text: text.into(),
+            })
+            .unwrap();
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(5), r.events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let ClientEvent::Wizard(w) = m {
+                return w;
+            }
+        }
+    }
+    let sb_sync::Message::WizardReply { question, .. } = step(&mut ipad, 1, "start", "").await else {
+        panic!()
+    };
+    assert_eq!(question, "What should this surface be called?");
+    let sb_sync::Message::WizardReply { ok, message, .. } = step(&mut ipad, 2, "answer", "  ").await else {
+        panic!()
+    };
+    assert!(!ok && message == "Give the surface a name.");
+    let mut last = None;
+    for (i, a) in ["Desk", "1", "8", "yes", "no", "1", "1", "yes"].iter().enumerate() {
+        last = Some(step(&mut ipad, 3 + i as u64, "answer", a).await);
+    }
+    let Some(sb_sync::Message::WizardReply {
+        done, mapping, message, ..
+    }) = last
+    else {
+        panic!()
+    };
+    assert!(done && mapping.contains("surface desk"), "{mapping}");
+    assert!(message.contains("mapping_file"), "{message}");
+    assert!(dir.join("surfaces/desk.map").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}

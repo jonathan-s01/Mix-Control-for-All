@@ -424,6 +424,7 @@ impl Session {
                 ClientEvent::Disconnected => vec!["The connection to the server closed.".into()],
                 ClientEvent::Vars(_) => vec![],
                 ClientEvent::Snapshot { text, .. } => vec![text.clone()],
+                ClientEvent::Wizard(_) => vec![],
                 ClientEvent::LockState { locked: true, .. } => vec!["The controls are locked.".into()],
                 ClientEvent::LockState { locked: false, .. } => vec!["The controls are unlocked.".into()],
                 ClientEvent::Learned { param, name } => vec![format!("Learned {name}: {param}")],

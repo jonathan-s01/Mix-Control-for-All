@@ -10,6 +10,15 @@ use serde_json::Value as Json;
 use crate::Server;
 
 impl Server {
+    /// Where finished surface setups are saved: beside the config file.
+    pub(crate) fn surfaces_dir(&self) -> Option<std::path::PathBuf> {
+        self.snapshots_dir
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|d| d.parent().map(|p| p.join("surfaces")))
+    }
+
     fn snapshot_store(&self) -> Option<Store> {
         self.snapshots_dir.lock().unwrap().as_ref().map(Store::new)
     }

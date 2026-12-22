@@ -773,7 +773,7 @@ impl SwitchboardClient {
                         let _ = inner.send(sb_sync::Message::ConfigGet);
                     }
                     // No screen for snapshots in the apps yet.
-                    ClientEvent::Snapshot { .. } => {}
+                    ClientEvent::Snapshot { .. } | ClientEvent::Wizard(_) => {}
                     ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
                     ClientEvent::Vars(values) => listener.on_variables(
                         values
