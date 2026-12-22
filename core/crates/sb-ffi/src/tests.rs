@@ -631,3 +631,19 @@ fn control_info_gives_choices_and_positions() {
     assert!(pan.choices.is_empty());
     assert!(c.control_info("x32-main".into(), "nothing/here".into()).is_none());
 }
+
+#[test]
+fn direct_mode_rejects_unknown_mixers_and_demo_for_others() {
+    let opts = || DirectOptions {
+        console_address: "127.0.0.1:9".into(),
+        demo: false,
+        device_name: "Test iPad".into(),
+        screen_reader_active: false,
+    };
+    assert!(block(connect_direct_mixer(opts(), "nope".into(), String::new())).is_err());
+    assert!(block(connect_direct_mixer(opts(), "xair".into(), "xr99".into())).is_err());
+    let mut demo = opts();
+    demo.demo = true;
+    assert!(block(connect_direct_mixer(demo, "wing".into(), String::new())).is_err());
+    assert_eq!(direct_mixer_types().len(), 5);
+}

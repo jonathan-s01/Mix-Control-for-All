@@ -1879,8 +1879,11 @@ name = "sb-ffi"
 version = "0.1.0"
 dependencies = [
  "sb-announce",
+ "sb-driver-allenheath",
  "sb-driver-api",
  "sb-driver-mock",
+ "sb-driver-soundcraft",
+ "sb-driver-wing",
  "sb-driver-x32",
  "sb-engine",
  "sb-model",

@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use sb_driver_api::Driver;
 use sb_driver_api::{DeviceConfig, RefreshScope};
 use sb_driver_mock::{MockX32, MockX32Options};
 use sb_driver_x32::X32Driver;
@@ -49,7 +50,7 @@ impl Drop for LocalCore {
     }
 }
 
-async fn resolve(address: &str) -> Result<std::net::SocketAddr, SwitchboardError> {
+async fn resolve(address: &str, default_port: u16) -> Result<std::net::SocketAddr, SwitchboardError> {
     let a = address.trim();
     if a.is_empty() {
         return Err(fail("Enter the console's address, for example 192.168.1.50."));
@@ -58,7 +59,7 @@ async fn resolve(address: &str) -> Result<std::net::SocketAddr, SwitchboardError
         if a.contains(':') {
             format!("[{a}]:{X32_PORT}")
         } else {
-            format!("{a}:{X32_PORT}")
+            format!("{a}:{default_port}")
         }
     } else {
         a.to_string()
@@ -70,7 +71,53 @@ async fn resolve(address: &str) -> Result<std::net::SocketAddr, SwitchboardError
         .ok_or_else(|| fail(format!("Could not find the address {a}.")))
 }
 
-async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore), SwitchboardError> {
+/// The mixer families direct mode can drive. Only the X32 has a built-in demo console.
+fn mixer_driver(kind: &str, model: &str) -> Result<(Box<dyn Driver>, u16, &'static str), SwitchboardError> {
+    match kind.trim().to_lowercase().as_str() {
+        "" | "x32" => Ok((Box::new(X32Driver::default()), X32_PORT, "X32")),
+        "xair" => {
+            let m = match model.trim().to_lowercase().as_str() {
+                "" | "xr18" => sb_driver_x32::XAirModel::Xr18,
+                "xr16" => sb_driver_x32::XAirModel::Xr16,
+                "xr12" => sb_driver_x32::XAirModel::Xr12,
+                other => return Err(fail(format!("Unknown X Air model {other}. Use xr12, xr16 or xr18."))),
+            };
+            Ok((
+                Box::new(X32Driver::xair(sb_driver_x32::X32Options::default(), m)),
+                10024,
+                "X Air",
+            ))
+        }
+        "wing" => Ok((
+            Box::new(sb_driver_wing::WingDriver::default()),
+            sb_driver_wing::DEFAULT_PORT,
+            "WING",
+        )),
+        "sq" => Ok((
+            Box::new(sb_driver_allenheath::SqDriver::default()),
+            sb_driver_allenheath::DEFAULT_PORT,
+            "SQ",
+        )),
+        "soundcraft" => Ok((
+            Box::new(sb_driver_soundcraft::SoundcraftDriver::default()),
+            sb_driver_soundcraft::DEFAULT_PORT,
+            "Soundcraft Ui",
+        )),
+        other => Err(fail(format!(
+            "Unknown mixer type {other}. Use x32, xair, wing, sq or soundcraft."
+        ))),
+    }
+}
+
+async fn start(
+    options: DirectOptions,
+    mixer: String,
+    model: String,
+) -> Result<(SwitchboardClient, LocalCore), SwitchboardError> {
+    let (driver, port, kind_name) = mixer_driver(&mixer, &model)?;
+    if options.demo && !matches!(mixer.trim().to_lowercase().as_str(), "" | "x32") {
+        return Err(fail("The built-in demo console only imitates an X32."));
+    }
     let (address, mock, name) = if options.demo {
         let m = MockX32::start(MockX32Options {
             demo_names: true,
@@ -80,7 +127,7 @@ async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore),
         .map_err(|e| fail(format!("Could not start the demo console. {e}")))?;
         (m.addr(), Some(m), "Demo X32")
     } else {
-        (resolve(&options.console_address).await?, None, "X32")
+        (resolve(&options.console_address, port).await?, None, kind_name)
     };
     let mut engine = Engine::new();
     let cfg = DeviceConfig {
@@ -90,7 +137,7 @@ async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore),
         max_messages_per_second: mock.as_ref().map(|_| 5000),
     };
     engine
-        .add_device(name, Box::new(X32Driver::default()), cfg)
+        .add_device(name, driver, cfg)
         .await
         .map_err(|e| fail(format!("Could not connect to the console. {e}")))?;
     if let Some(d) = engine.driver(DIRECT_DEVICE) {
@@ -134,7 +181,27 @@ async fn start(options: DirectOptions) -> Result<(SwitchboardClient, LocalCore),
 /// Connects straight to a console, or to a built-in demo console, with no separate server.
 #[uniffi::export]
 pub async fn connect_direct(options: DirectOptions) -> Result<Arc<SwitchboardClient>, SwitchboardError> {
-    let (client, core) = on_runtime(start(options)).await??;
+    let (client, core) = on_runtime(start(options, "x32".into(), String::new())).await??;
     *client.local.lock().unwrap() = Some(core);
     Ok(Arc::new(client))
+}
+
+/// Like `connect_direct`, but for any supported mixer. `mixer` is x32, xair, wing, sq or
+/// soundcraft. `model` matters only for xair (xr12, xr16 or xr18) and may be empty.
+/// The demo console is X32 only.
+#[uniffi::export]
+pub async fn connect_direct_mixer(
+    options: DirectOptions,
+    mixer: String,
+    model: String,
+) -> Result<Arc<SwitchboardClient>, SwitchboardError> {
+    let (client, core) = on_runtime(start(options, mixer, model)).await??;
+    *client.local.lock().unwrap() = Some(core);
+    Ok(Arc::new(client))
+}
+
+/// The mixer types `connect_direct_mixer` accepts, in the order to offer them.
+#[uniffi::export]
+pub fn direct_mixer_types() -> Vec<String> {
+    ["x32", "xair", "wing", "sq", "soundcraft"].map(String::from).to_vec()
 }
