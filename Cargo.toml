@@ -29,6 +29,7 @@ sb-driver-dmx = { path = "core/crates/sb-driver-dmx" }
 sb-driver-ha = { path = "core/crates/sb-driver-ha" }
 sb-driver-companion = { path = "core/crates/sb-driver-companion" }
 sb-hardware = { path = "core/crates/sb-hardware" }
+sb-driver-wing = { path = "core/crates/sb-driver-wing" }
 tokio-tungstenite = "0.30"
 httparse = "1.10"
 data-encoding = "2.11"

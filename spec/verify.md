@@ -47,6 +47,18 @@ X Air and Midas MR (sb-driver-x32, module xair; fake: sb-driver-mock xair). Writ
 - XA10. Meters are not offered. Behringer's document says /meters takes a string such as /meters/1 and the reply is a blob of signed 16 bit values at 1/256 dB; the layout of each bank is not in the published document. Needs a real mixer.
 - XA11. Channel strip sections (gate, compressor, EQ) and solo are not mapped.
 
+Behringer WING (sb-driver-wing; fake: sb-driver-mock wing). Written from Behringer's "WING Remote Protocols" document (Patrick-Gilles Maillot, version 3.0.5; OSC chapter) and the property list shipped with the libwing project (firmware 3.0.x). Of all the added mixers this is the best documented, but it has never been tried on a real console:
+
+- WG1. OSC on UDP 2223: a query is an address with no arguments; the reply is text, raw 0 to 1, real value (,sff or ,sfi), or just text for strings. /*S subscribes, lasts 10 seconds, events carry one value, sets are not echoed. The driver renews every 8 seconds and probes health with /?.
+- WG2. /? reply "WING,address,name,model,serial,firmware" (the document's example shows a comma separated string). Model names ngc-full, wing-compact, wing-rack and so on.
+- WG3. Strip addresses: /ch/N/{fdr,mute,pan,name,col} for 40 channels; the same for /aux (8), /bus (16), /main (4), /mtx (8); /dca/N/{fdr,mute,name,col} (16); /mgrp/N/mute (8). Sends /ch/N/send/M/{lvl,on} and /aux/N/send/M/{lvl,on} for buses 1 to 16.
+- WG4. Fader values are dB, -144 means off; the model treats anything at or below -90 as off and sends -144. Maximum +10. The driver rounds to a tenth.
+- WG5. Mute is 1 when muted. Colours are 1 to 12 with no names known, so they are spoken as "colour 3". Names are up to 16 characters.
+- WG6. Scene stepping: set /$ctl/lib/$actionidx to 0, then /$ctl/lib/$action to GONEXT or GOPREV. Scene names and jumping to a scene by number are not read (the scene list is not in the OSC property list).
+- WG7. Not mapped: meters (a separate native UDP channel), head amp gain and phantom (/io/in/LCL/N/g and vph, which depend on routing), channel strip sections, solo, bus sends to matrices and main sends.
+- WG8. Full refresh speed: about 3000 single queries at 300 messages per second takes about 10 seconds. The document describes node requests that return many values at once; not used yet.
+- WG9. Wildcard characters in addresses are reserved by the console and never used by the driver except /*S.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).

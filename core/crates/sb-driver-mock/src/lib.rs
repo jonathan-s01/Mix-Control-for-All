@@ -2,8 +2,10 @@
 
 //! Deterministic fake devices for tests and demos (spec section 7.5).
 
+pub mod wing;
 pub mod x32;
 pub mod xair;
 
+pub use wing::{MockWing, MockWingOptions, WingValue};
 pub use x32::{MockX32, MockX32Options};
 pub use xair::{MockXAir, MockXAirOptions};

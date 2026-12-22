@@ -168,6 +168,10 @@ fn device_driver(
     let host = || d.host.as_deref().ok_or_else(|| "it has no host.".to_string());
     match d.driver.as_str() {
         "x32" => Ok((Box::new(X32Driver::default()), resolve(host()?, port(10023))?)),
+        "wing" => Ok((
+            Box::new(sb_driver_wing::WingDriver::default()),
+            resolve(host()?, port(sb_driver_wing::DEFAULT_PORT))?,
+        )),
         "xair" => {
             let model = match d.model.as_deref() {
                 None => sb_driver_x32::XAirModel::Xr18,
