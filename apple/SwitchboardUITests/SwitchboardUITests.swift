@@ -729,7 +729,14 @@ final class SwitchboardUITests: XCTestCase {
 
     private func openMappings(_ app: XCUIApplication) {
         let row = app.buttons["mappings"]
-        showSidebarRow(app, row, "Mappings")
+        var tries = 0
+        while tries < 10, !(row.exists && row.isHittable) {
+            // The sidebar is the first list on iPad. On iPhone it is the screen.
+            let list = app.collectionViews.firstMatch
+            if list.exists { list.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+            tries += 1
+        }
+        waitHittable(row, "The Mappings row")
         row.tap()
         XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 10), "The Mappings screen did not open.")
     }
