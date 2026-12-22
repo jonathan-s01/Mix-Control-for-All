@@ -60,6 +60,8 @@ final class AppModel {
     /// MIDI control surfaces, used in direct mode only.
     private let surfaces = SurfaceManager()
     private var direct = false
+    /// True when talking to the console itself, without a server.
+    var isDirect: Bool { direct }
     private var listener: Listener?
     @ObservationIgnored private var revisionPending = false
 

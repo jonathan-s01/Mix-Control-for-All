@@ -13,6 +13,8 @@ enum Destination: Hashable {
     case compactList
     case managePanels
     case scenes
+    case snapshots
+    case wizard
     case settings
 }
 
@@ -85,6 +87,19 @@ struct PanelView: View {
                         Text("Settings")
                     }
                     .sidebarRow(selected: selection == .settings)
+                }
+                if !model.isDirect {
+                    // Both need a server: it keeps the snapshots and asks the setup questions.
+                    Section {
+                        NavigationLink(value: Destination.snapshots) {
+                            Text("Snapshots")
+                        }
+                        .sidebarRow(selected: selection == .snapshots)
+                        NavigationLink(value: Destination.wizard) {
+                            Text("Set up a control surface")
+                        }
+                        .sidebarRow(selected: selection == .wizard)
+                    }
                 }
                 Section {
                     SidebarHeading("Pages").sidebarRow(selected: false)
@@ -178,6 +193,10 @@ struct PanelView: View {
                     PanelManagerView()
                 case .scenes:
                     ScenesView()
+                case .snapshots:
+                    SnapshotsView()
+                case .wizard:
+                    WizardView()
                 case .settings:
                     SettingsView()
                 case nil:
