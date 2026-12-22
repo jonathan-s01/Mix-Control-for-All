@@ -6,6 +6,8 @@
 import { Announcer } from "./announcer.js";
 import { Client, splitId } from "./client.js";
 import { Controls, el } from "./controls.js";
+import { DashboardPage } from "./dashboard.js";
+import { sourceKey, sourceOf } from "./dashlayout.js";
 import { pages, sendsOf, stripFor, stripLabel } from "./pages.js";
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +40,7 @@ const [settings, saveSettings] = stored("switchboard-settings", {
   compact: false,
   short: false,
   aloud: false,
+  dashTheme: "",
   name: "Web browser",
 });
 const [saved, savePairing] = stored("switchboard-pairing", { clientId: newId(), token: null });
@@ -52,7 +55,11 @@ const client = new Client({
   saved,
   save: savePairing,
 });
-const app = { client, announcer, settings };
+const app = { client, announcer, settings, saveSettings };
+
+/** The dashboard on screen now, if any, and what the server offers (loaded once). */
+let dash = null;
+let dashItems = null;
 
 /** The controls on screen now, and a description of what they were built from. */
 let controls = null;
@@ -78,7 +85,70 @@ function homeScreen() {
   if (!client.devices.length) {
     return ["Devices", el("p", {}, "The server has no devices yet. Add one to its config file.")];
   }
-  return ["Devices", el("ul", { class: "links" }, ...client.devices.map((d) => linkItem(deviceName(d), [d.id])))];
+  return [
+    "Devices",
+    el("ul", { class: "links" }, ...client.devices.map((d) => linkItem(deviceName(d), [d.id]))),
+    el("h2", {}, "Dashboards"),
+    el("ul", { class: "links" }, linkItem("Dashboards: layouts, themes and rules", ["dashboards"])),
+  ];
+}
+
+const setTitle = (text) => {
+  $("title").textContent = text;
+  document.title = `${text} - Switchboard`;
+};
+
+async function loadDashboards() {
+  dashItems ??= await client.dashList();
+  return dashItems;
+}
+
+/** Every dashboard the server offers, and a theme to see them in. */
+function dashboardsScreen() {
+  const host = el("div", {}, el("p", { role: "status" }, "Loading the dashboards."));
+  const mixers = () => client.devices.filter((d) => pages(client.trees.get(d.id)).some((p) => p.id === "inputs"));
+  loadDashboards()
+    .then((items) => {
+      const link = (key, name, about) =>
+        el(
+          "li",
+          {},
+          el("a", { href: address("dash", key), "data-key": `dash ${key}` }, name),
+          about && el("p", { class: "about" }, about),
+        );
+      const built = items.builtins.flatMap((b) =>
+        mixers().map((d) =>
+          link(sourceKey({ builtin: b.id, device: d.id }), mixers().length > 1 ? `${b.name}, ${d.name}` : b.name, b.about),
+        ),
+      );
+      const files = items.files.map((f) => link(sourceKey({ file: f.file }), f.name, f.file));
+      host.replaceChildren(
+        el("h2", {}, "Built in"),
+        built.length ? el("ul", { class: "links" }, ...built) : el("p", {}, "No mixer is connected, so the built-in dashboards have nothing to show."),
+        el("h2", {}, "Saved on the server"),
+        files.length
+          ? el("ul", { class: "links" }, ...files)
+          : el("p", {}, "No dashboard files yet. Put dashboard files, ending in .json, in the dashboards folder beside the server's config file."),
+      );
+    })
+    .catch((e) => host.replaceChildren(el("p", { role: "alert", class: "error" }, e.message)));
+  return ["Dashboards", host];
+}
+
+/** One dashboard. The server resolves the view; the page draws it. */
+function dashboardScreen() {
+  const [, key, screenId, viewId] = route();
+  const source = sourceOf(key);
+  if (!source) return ["Dashboards", el("p", {}, "That is not a dashboard."), linkItem("All dashboards", ["dashboards"])];
+  const host = el("div", { class: "dash-host" }, el("p", { role: "status" }, "Loading the dashboard."));
+  const go = (s, v) => (location.hash = address("dash", key, s, v));
+  loadDashboards()
+    .then((items) => {
+      dash = new DashboardPage(app, { source, screen: screenId ?? "", view: viewId ?? "", go, title: setTitle, host, themes: items.themes });
+      return dash.start();
+    })
+    .catch((e) => host.replaceChildren(el("p", { role: "alert", class: "error" }, e.message)));
+  return ["Dashboard", host];
 }
 
 const linkItem = (text, to) => el("li", {}, el("a", { href: address(...to), "data-key": to.join(" ") }, text));
@@ -263,6 +333,8 @@ function screen() {
   const [first, second, third] = route();
   if (first === "settings") return settingsScreen();
   if (first === "messages") return messagesScreen();
+  if (first === "dashboards") return dashboardsScreen();
+  if (first === "dash") return dashboardScreen();
   const device = client.devices.find((d) => d.id === first);
   const tree = device && client.trees.get(first);
   if (!tree) return homeScreen();
@@ -283,7 +355,7 @@ function navigation() {
       if (!p.sends) links.push([p.title, address(device.id, p.id)]);
     }
   }
-  links.push(["Settings", address("settings")], ["Messages", address("messages")]);
+  links.push(["Dashboards", address("dashboards")], ["Settings", address("settings")], ["Messages", address("messages")]);
   $("nav-list").replaceChildren(
     ...links.map(([text, href]) =>
       el("li", {}, el("a", { href, "data-key": `nav ${href}`, "aria-current": here === href && "page" }, text)),
@@ -297,6 +369,8 @@ function navigation() {
  */
 function draw({ moved = false } = {}) {
   const [first] = route();
+  dash?.stop();
+  dash = null;
   controls = client.trees.has(first) ? new Controls(app, first) : null;
   const key = document.activeElement?.dataset?.key;
   if (client.state !== "pairing") client.on("pairError", null);
@@ -358,7 +432,9 @@ client.on("state", (state, text) => {
 client.on("value", (id) => {
   const [device, path] = splitId(id);
   if (controls?.device === device) controls.changed(path);
+  dash?.changed(device, path);
 });
+client.on("vars", (names) => dash?.varsChanged(names));
 client.on("tree", redraw);
 client.on("devices", redraw);
 client.on("announce", (a) => announcer.announce(a));

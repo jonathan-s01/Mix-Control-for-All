@@ -34,7 +34,7 @@
 //! as a sentence that can be spoken.
 
 use crate::config::{
-    Action, Announcer, BankConfig, LayerConfig, LayerMode, ProfileConfig, SurfaceBinding, SurfaceConfig,
+    Action, Announcer, BankConfig, FeedbackRule, LayerConfig, LayerMode, ProfileConfig, SurfaceBinding, SurfaceConfig,
 };
 
 /// Reads a text mapping. Returns the config, or every problem found.
@@ -52,6 +52,7 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
         preview_modifier: None,
         publish: None,
         follow: None,
+        feedback: Vec::new(),
     };
     let mut seen_surface = false;
     for (i, raw) in text.lines().enumerate() {
@@ -61,6 +62,13 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
             continue;
         }
         let mut err = |m: String| errors.push(format!("Line {n}: {m}"));
+        if let Some(rest) = line.strip_prefix("feedback ") {
+            match feedback(rest) {
+                Ok(r) => cfg.feedback.push(r),
+                Err(m) => err(m),
+            }
+            continue;
+        }
         if line.contains("->") && !line.starts_with("layer ") {
             let Some(layer) = cfg.layers.last_mut() else {
                 err("A binding needs a layer line above it, for example \"layer base\".".into());
@@ -201,6 +209,18 @@ pub fn parse(text: &str) -> Result<SurfaceConfig, Vec<String>> {
             }
         }
     }
+    for r in &cfg.feedback {
+        for (what, src) in [("condition", &r.when), ("light expression", &r.led)] {
+            if let Some(src) = src
+                && let Err(e) = sb_ui::Expr::parse(src)
+            {
+                errors.push(format!(
+                    "Feedback for {}: the {what} \"{src}\" is not valid. {e}",
+                    r.control
+                ));
+            }
+        }
+    }
     if errors.is_empty() { Ok(cfg) } else { Err(errors) }
 }
 
@@ -288,6 +308,34 @@ fn bank(rest: &str) -> Result<BankConfig, String> {
         .ok_or("\"bank\" needs a count and a word, for example \"bank 32 channel\".")?;
     let noun = it.next().unwrap_or("channel").to_string();
     Ok(BankConfig { count, noun })
+}
+
+fn feedback(rest: &str) -> Result<FeedbackRule, String> {
+    let usage = "A feedback line is \"feedback control led condition\" or \"feedback control text words with {variables}\", then optionally \"when condition\".";
+    let (rest, when) = match rest.split_once(" when ") {
+        Some((a, w)) => (a.trim(), Some(w.trim().to_string())),
+        None => (rest.trim(), None),
+    };
+    let mut it = rest.splitn(3, char::is_whitespace);
+    let (Some(control), Some(kind), Some(body)) = (it.next(), it.next(), it.next()) else {
+        return Err(usage.into());
+    };
+    let body = body.trim().to_string();
+    match kind {
+        "led" => Ok(FeedbackRule {
+            control: control.into(),
+            when,
+            led: Some(body),
+            text: None,
+        }),
+        "text" => Ok(FeedbackRule {
+            control: control.into(),
+            when,
+            led: None,
+            text: Some(body),
+        }),
+        _ => Err(usage.into()),
+    }
 }
 
 fn binding(line: &str) -> Result<SurfaceBinding, String> {
@@ -397,6 +445,15 @@ pub fn to_text(c: &SurfaceConfig) -> Result<String, String> {
     ] {
         if let Some(v) = v {
             let _ = writeln!(s, "{k} {v}");
+        }
+    }
+    for r in &c.feedback {
+        let when = r.when.as_ref().map(|w| format!(" when {w}")).unwrap_or_default();
+        if let Some(l) = &r.led {
+            let _ = writeln!(s, "feedback {} led {l}{when}", r.control);
+        }
+        if let Some(t) = &r.text {
+            let _ = writeln!(s, "feedback {} text {t}{when}", r.control);
         }
     }
     for l in &c.layers {

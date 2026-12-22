@@ -41,6 +41,7 @@ pub fn surface_config_json(id: String, name: String) -> String {
         preview_modifier: Some("shift".into()),
         publish: None,
         follow: None,
+        feedback: Vec::new(),
     };
     serde_json::to_string(&config).unwrap_or_default()
 }

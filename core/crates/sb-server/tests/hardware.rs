@@ -140,6 +140,7 @@ async fn a_hardware_device_connects_previews_and_moves_the_console() {
         preview_modifier: None,
         publish: None,
         follow: None,
+        feedback: vec![],
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

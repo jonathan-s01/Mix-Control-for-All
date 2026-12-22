@@ -100,6 +100,7 @@
           "enum": [
             "x32",
             "xair",
+            "wing",
             "mock",
             "home_assistant",
             "artnet",
@@ -120,7 +121,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535,
-          "description": "Defaults: X32 10023, X Air 10024, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000, Companion buttons 16622."
+          "description": "Defaults: X32 10023, X Air 10024, WING 2223, Home Assistant 8123, Art-Net 6454, sACN 5568, Companion 8000, Companion buttons 16622."
         },
         "max_messages_per_second": {
           "type": "integer",
@@ -591,6 +592,33 @@
         "follow": {
           "type": "string",
           "description": "A shared dashboard variable holding a channel number. When it changes the bank moves to show that channel, so the surface follows a screen."
+        },
+        "feedback": {
+          "type": "array",
+          "description": "Rules that set a control's light or display text from expressions. Matching rules apply in order; later ones win.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "control"
+            ],
+            "properties": {
+              "control": {
+                "type": "string"
+              },
+              "when": {
+                "type": "string"
+              },
+              "led": {
+                "type": "string",
+                "description": "An expression; the light is on when it is true."
+              },
+              "text": {
+                "type": "string",
+                "description": "Display text with {variables} filled in."
+              }
+            }
+          }
         }
       }
     },

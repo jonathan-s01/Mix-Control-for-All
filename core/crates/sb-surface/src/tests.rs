@@ -63,6 +63,7 @@ fn surface(strips: u8) -> Surface {
         preview_modifier: Some("shift".into()),
         publish: None,
         follow: None,
+        feedback: Vec::new(),
     })
 }
 
@@ -618,4 +619,41 @@ fn the_shipped_example_mapping_reads_and_resolves_on_the_x32_tree() {
     assert_eq!(sets(&s.handle(&ev("fader1", Input::Position(0.5)), &w, 0)).len(), 1);
     w.vars.insert("mode".into(), Value::Enum("locked".into()));
     assert!(sets(&s.handle(&ev("fader1", Input::Position(0.6)), &w, 0)).is_empty());
+}
+
+#[test]
+fn feedback_rules_drive_lights_and_text_from_expressions() {
+    let mut w = world();
+    let mut cfg = text::parse(two_layer_text()).unwrap();
+    cfg.feedback = text::parse(
+        "surface s\ndevice x32\nfeedback f1 led {mode} == \"show\"\nfeedback f1 text Mode {mode} when {mode} != \"off\"\n",
+    )
+    .unwrap()
+    .feedback;
+    assert_eq!(cfg.feedback.len(), 2);
+    let mut s = Surface::new(cfg);
+    w.vars.insert("mode".into(), Value::Enum("show".into()));
+    let fb = s.refresh_all(&w);
+    let f1: Vec<_> = fb
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Feedback(f) if f.control == "f1" => Some(f.out.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(f1.contains(&Out::Led(true)), "{f1:?}");
+    assert!(f1.contains(&Out::Text("Mode show".into())), "{f1:?}");
+    // The variable changes; a refresh turns the light off.
+    w.vars.insert("mode".into(), Value::Enum("locked".into()));
+    let fb = s.refresh_all(&w);
+    assert!(
+        fb.iter()
+            .any(|e| matches!(e, Effect::Feedback(f) if f.control == "f1" && f.out == Out::Led(false)))
+    );
+    // Rules survive a text round trip.
+    let cfg = s.config().clone();
+    assert_eq!(
+        text::parse(&text::to_text(&cfg).unwrap()).unwrap().feedback,
+        cfg.feedback
+    );
 }

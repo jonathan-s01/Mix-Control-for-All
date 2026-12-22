@@ -4,6 +4,7 @@
 //! pairing, snapshots and coalesced deltas.
 
 pub mod clients;
+mod dashboards;
 #[cfg(feature = "streamdeck")]
 pub mod deck_port;
 pub mod editor;
@@ -122,6 +123,8 @@ pub struct Server {
     notices: tokio::sync::broadcast::Sender<Message>,
     /// Shared dashboard variables.
     vars: Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Folder of dashboard files that thin clients can open, beside the config file.
+    dashboards_dir: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Server {
@@ -143,12 +146,16 @@ impl Server {
             editor: Mutex::new(Editor::default()),
             notices: tokio::sync::broadcast::channel(256).0,
             vars: Mutex::new(std::collections::BTreeMap::new()),
+            dashboards_dir: Mutex::new(None),
         })
     }
 
     /// Saves panels, edit history and lock state to these files, loading any saved history
     /// and lock first. Without this, editing state lives in memory only.
     pub fn set_files(&self, files: Files) {
+        if let Some(dir) = files.config.as_ref().and_then(|c| c.parent()) {
+            *self.dashboards_dir.lock().unwrap() = Some(dir.join("dashboards"));
+        }
         *self.editor.lock().unwrap() = Editor::open(files);
     }
 
@@ -315,6 +322,8 @@ impl Server {
             meters: None,
             meter_peaks: BTreeMap::new(),
             learning: false,
+            dash: dashboards::DashSession::default(),
+            started: Instant::now(),
         }
         .run()
         .await;
@@ -444,6 +453,10 @@ struct ClientSession {
     meter_peaks: BTreeMap<String, Option<f64>>,
     /// Learn mode: report the next parameter moved on a device.
     learning: bool,
+    /// Rules of the dashboard this client is showing.
+    dash: dashboards::DashSession,
+    /// For the rules' clock.
+    started: Instant,
 }
 
 impl ClientSession {
@@ -961,6 +974,39 @@ impl ClientSession {
                     }
                     Err(e) => self.send(Message::error("bad_pin", e, None)),
                 }
+            }
+            Message::DashList => self.send(self.server.dash_items()),
+            Message::DashView {
+                req,
+                source,
+                theme,
+                screen,
+                view,
+                variables,
+                pages,
+            } => {
+                let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let answer = self.server.dash_view(
+                    &mut self.dash,
+                    req,
+                    &source,
+                    theme,
+                    &screen,
+                    &view,
+                    &variables,
+                    &pages,
+                    now,
+                );
+                if let Message::DashResolved { effects, .. } = &answer {
+                    for e in effects {
+                        if e["kind"] == "announce"
+                            && let Some(t) = e["value"].as_str()
+                        {
+                            self.say(t.to_string());
+                        }
+                    }
+                }
+                self.send(answer);
             }
             Message::Learn { on } => {
                 self.learning = on;

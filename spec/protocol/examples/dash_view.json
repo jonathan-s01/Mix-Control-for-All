@@ -1,0 +1,17 @@
+{
+  "type": "dash_view",
+  "req": 1,
+  "source": {
+    "builtin": "traditional-faders",
+    "device": "x32-main"
+  },
+  "theme": "high-contrast-dark",
+  "screen": "",
+  "view": "",
+  "variables": {
+    "sel.channel": 3
+  },
+  "pages": {
+    "strip": 1
+  }
+}

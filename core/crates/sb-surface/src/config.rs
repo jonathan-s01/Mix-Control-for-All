@@ -42,6 +42,26 @@ pub struct SurfaceConfig {
     /// to show that channel, so the surface follows a screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<String>,
+    /// Rules that set a control's light or display text from expressions. Every matching
+    /// rule whose condition holds applies in order, so later rules win.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feedback: Vec<FeedbackRule>,
+}
+
+/// A feedback rule (dashboards design section 8): what a control's light or text shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedbackRule {
+    /// Control ID or pattern such as `f*`.
+    pub control: String,
+    /// Only while this condition holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// An expression for the light: on when it is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub led: Option<String>,
+    /// Display text, with `{variables}` filled in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// The MIDI dialect of a surface.

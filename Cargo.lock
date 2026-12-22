@@ -1810,6 +1810,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-driver-wing"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rosc",
+ "sb-driver-api",
+ "sb-driver-mock",
+ "sb-model",
+ "tokio",
+]
+
+[[package]]
 name = "sb-driver-x32"
 version = "0.1.0"
 dependencies = [
@@ -1907,6 +1919,7 @@ dependencies = [
  "sb-driver-dmx",
  "sb-driver-ha",
  "sb-driver-mock",
+ "sb-driver-wing",
  "sb-driver-x32",
  "sb-engine",
  "sb-hardware",
@@ -1914,6 +1927,7 @@ dependencies = [
  "sb-panel",
  "sb-surface",
  "sb-sync",
+ "sb-ui",
  "serde",
  "serde_json",
  "sha2",

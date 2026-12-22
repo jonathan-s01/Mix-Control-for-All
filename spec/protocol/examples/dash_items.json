@@ -1,0 +1,28 @@
+{
+  "type": "dash_items",
+  "builtins": [
+    {
+      "id": "focus",
+      "name": "Focus",
+      "about": "One channel with everything about it, very large."
+    }
+  ],
+  "files": [
+    {
+      "file": "wall.json",
+      "name": "Wall panel"
+    }
+  ],
+  "themes": [
+    {
+      "id": "high-contrast-dark",
+      "name": "High contrast, white on black",
+      "appearance": "dark",
+      "colors": {
+        "surface": "#000000",
+        "text": "#FFFFFF"
+      },
+      "animations": true
+    }
+  ]
+}

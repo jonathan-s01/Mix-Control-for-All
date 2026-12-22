@@ -210,6 +210,7 @@ mod session_tests {
             preview_modifier: None,
             publish: None,
             follow: None,
+            feedback: vec![],
         }
     }
 
