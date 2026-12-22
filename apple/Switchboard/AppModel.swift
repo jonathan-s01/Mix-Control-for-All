@@ -193,6 +193,9 @@ final class AppModel {
         reloadPages()
         phase = .connected
         Perf.startStress(model: self)
+        surfaces.announce = { [weak self] text in
+            Task { @MainActor in self?.announcer.say(text, priority: .high) }
+        }
         if direct { Perf.time("surfaces.start") { surfaces.start(client: client) } }
         if let d = devices.first(where: { $0.id == deviceId }) {
             status = "Connected. \(d.name), \(d.status)."
@@ -226,7 +229,7 @@ final class AppModel {
         announcer.say(text, priority: .high)
     }
 
-    static func message(_ e: Error) -> String {
+    nonisolated static func message(_ e: Error) -> String {
         if case let SwitchboardError.Failed(text) = e { return text }
         return e.localizedDescription
     }

@@ -20,6 +20,9 @@ final class SurfaceManager: @unchecked Sendable {
 
     private var generation = 0
 
+    /// Speaks a message through the app's announcement path. Set by the app model.
+    var announce: (@Sendable (String) -> Void)?
+
     /// Starts watching for surfaces. Call after connecting in direct mode. Setting up CoreMIDI
     /// can take most of a second, so it runs off the main thread.
     func start(client: SwitchboardClient) {
@@ -92,7 +95,7 @@ final class SurfaceManager: @unchecked Sendable {
         guard handle == nil, let p = pairs.first else { return }
         do {
             let sink = Sink(port: outPort, destination: p.dst)
-            let config = surfaceConfigJson(id: "midi-surface", name: p.name)
+            let config = loadConfig(name: p.name, client: client)
             handle = try client.attachSurface(configJson: config, sink: sink)
             sourceUID = p.uid
             MIDIPortConnectSource(inPort, p.src, nil)
@@ -101,6 +104,31 @@ final class SurfaceManager: @unchecked Sendable {
             handle = nil
             sourceUID = nil
         }
+    }
+
+    /// The first valid text mapping in Documents/Mappings, by name, else the default. Mappings
+    /// that cannot be used, and layouts the core could not read, are spoken, never silent.
+    private func loadConfig(name: String, client: SwitchboardClient) -> String {
+        do {
+            let failed = try client.setSurfaceDashboards(dashboards: MappingStore.dashboardJSONs())
+            for sentence in failed { announce?(sentence) }
+        } catch {
+            announce?(AppModel.message(error))
+        }
+        for stem in MappingStore.stems() {
+            guard let text = try? String(contentsOf: MappingStore.url(stem), encoding: .utf8) else {
+                announce?("The mapping \(stem) could not be read, so it was skipped.")
+                continue
+            }
+            do {
+                let json = try surfaceConfigFromText(text: text)
+                announce?("Using the mapping \(stem).")
+                return json
+            } catch {
+                announce?("The mapping \(stem) was skipped. \(AppModel.message(error))")
+            }
+        }
+        return surfaceConfigJson(id: "midi-surface", name: name)
     }
 
     /// Surfaces speak MIDI 1.0, delivered as Universal MIDI Packets. The core wants plain bytes.

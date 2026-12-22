@@ -12,6 +12,7 @@ enum Destination: Hashable {
     case dashboard(String)
     case compactList
     case managePanels
+    case mappings
     case scenes
     case snapshots
     case wizard
@@ -140,6 +141,14 @@ struct PanelView: View {
                                 .sidebarRow(selected: false)
                         }
                     }
+                    Button {
+                        selection = .mappings
+                    } label: {
+                        Text("Surface mappings").foregroundStyle(Color(uiColor: .label))
+                    }
+                    .sidebarRow(selected: selection == .mappings)
+                    .accessibilityHint("Edit surface mapping files.")
+                    .accessibilityIdentifier("mappings")
                     Button("Disconnect", role: .destructive) { model.disconnect() }
                         .sidebarRow(selected: false)
                 }
@@ -191,6 +200,8 @@ struct PanelView: View {
                     }
                 case .managePanels:
                     PanelManagerView()
+                case .mappings:
+                    MappingsView()
                 case .scenes:
                     ScenesView()
                 case .snapshots:
