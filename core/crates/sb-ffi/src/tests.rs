@@ -20,6 +20,11 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_in(None)
+}
+
+/// A rig whose server keeps files (snapshots among them) in this folder.
+fn rig_in(dir: Option<std::path::PathBuf>) -> Rig {
     RUNTIME.block_on(async {
         let mock = MockX32::start(MockX32Options {
             demo_names: true,
@@ -55,6 +60,9 @@ fn rig() -> Rig {
             "Rack Pi",
             Arc::new(move |_: &str, code: &str| c.lock().unwrap().push(code.into())),
         );
+        if let Some(dir) = dir {
+            server.set_files(sb_server::Files::beside(dir.join("config.json")));
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         tokio::spawn(server.serve(listener));
@@ -646,4 +654,71 @@ fn direct_mode_rejects_unknown_mixers_and_demo_for_others() {
     demo.demo = true;
     assert!(block(connect_direct_mixer(demo, "wing".into(), String::new())).is_err());
     assert_eq!(direct_mixer_types().len(), 6);
+}
+
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("sb-ffi-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn snapshots_save_plan_recall_delete() {
+    let dir = temp_dir("snap");
+    let rig = rig_in(Some(dir.clone()));
+    let c = paired(&rig);
+    c.set_listener(Box::new(Collect(Arc::default())));
+    let snap = |action: &str, name: &str, prefixes: &[&str], names: bool| {
+        block(c.snapshot_command(
+            action.into(),
+            name.into(),
+            prefixes.iter().map(|p| p.to_string()).collect(),
+            names,
+        ))
+    };
+    let r = snap("list", "", &[], false);
+    assert!(r.ok && r.names.is_empty(), "{r:?}");
+    let r = snap("save", "Sunday", &["ch/04/"], true);
+    assert!(r.ok && r.text.starts_with("Saved Sunday"), "{r:?}");
+    assert_eq!(snap("list", "", &[], false).names, vec!["Sunday".to_string()]);
+    block(c.set_text("x32-main".into(), "ch/04/fader".into(), "-20".into())).unwrap();
+    let r = snap("plan", "Sunday", &["ch/04/"], false);
+    assert!(r.ok && !r.text.is_empty(), "{r:?}");
+    let r = snap("recall", "Sunday", &["ch/04/"], false);
+    assert!(r.ok && r.text.starts_with("Recalled Sunday"), "{r:?}");
+    let r = snap("plan", "Nope", &[], false);
+    assert!(!r.ok && !r.text.is_empty());
+    let r = snap("delete", "Sunday", &[], false);
+    assert!(r.ok, "{r:?}");
+    assert!(snap("list", "", &[], false).names.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn snapshots_without_a_data_folder_say_so() {
+    let rig = rig();
+    let c = paired(&rig);
+    c.set_listener(Box::new(Collect(Arc::default())));
+    let r = block(c.snapshot_command("list".into(), String::new(), vec![], false));
+    assert!(!r.ok);
+    assert!(r.text.contains("config file"), "{r:?}");
+}
+
+#[test]
+fn wizard_asks_questions_and_rejects_nonsense() {
+    let dir = temp_dir("wiz");
+    let rig = rig_in(Some(dir.clone()));
+    let c = paired(&rig);
+    c.set_listener(Box::new(Collect(Arc::default())));
+    let w = |action: &str, text: &str| block(c.wizard_command(action.into(), text.into()));
+    let r = w("answer", "1");
+    assert!(!r.ok && r.message.contains("No setup is running"), "{r:?}");
+    let r = w("start", "");
+    assert!(r.ok && !r.question.is_empty() && !r.done, "{r:?}");
+    let r = w("back", "");
+    assert!(!r.ok && r.message.contains("first question"), "{r:?}");
+    let r = w("cancel", "");
+    assert!(r.ok && r.message.contains("cancelled"), "{r:?}");
+    let _ = std::fs::remove_dir_all(dir);
 }

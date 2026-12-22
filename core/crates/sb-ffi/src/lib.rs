@@ -338,6 +338,8 @@ pub struct SwitchboardClient {
     local: Mutex<Option<direct::LocalCore>>,
     /// Test mode: actions say what they would do instead of doing it.
     test_mode: std::sync::atomic::AtomicBool,
+    /// Snapshot and setup calls waiting for the server's answer.
+    replies: snapshots::Replies,
 }
 
 type MeterWatch = Arc<Mutex<Option<(String, Instant, Instant)>>>;
@@ -381,6 +383,7 @@ impl SwitchboardClient {
             meter_watch: Arc::default(),
             local: Mutex::new(None),
             test_mode: std::sync::atomic::AtomicBool::new(false),
+            replies: snapshots::Replies::default(),
         }
     }
 
@@ -742,6 +745,7 @@ impl SwitchboardClient {
         };
         let inner = self.inner.clone();
         let fmt = self.fmt.clone();
+        let replies = self.replies.clone();
         let handle = RUNTIME.spawn(async move {
             while let Some(e) = rx.recv().await {
                 match e {
@@ -772,8 +776,14 @@ impl SwitchboardClient {
                         // Fetch the new config; on_panels_changed fires when it arrives.
                         let _ = inner.send(sb_sync::Message::ConfigGet);
                     }
-                    // No screen for snapshots in the apps yet.
-                    ClientEvent::Snapshot { .. } | ClientEvent::Wizard(_) => {}
+                    ClientEvent::Snapshot { req, ok, text, names } => {
+                        replies.deliver(req, snapshots::Routed::Snapshot { ok, text, names })
+                    }
+                    ClientEvent::Wizard(m) => {
+                        if let sb_sync::Message::WizardReply { req, .. } = &m {
+                            replies.deliver(*req, snapshots::Routed::Wizard(m))
+                        }
+                    }
                     ClientEvent::LockState { locked, .. } => listener.on_lock_state(locked),
                     ClientEvent::Vars(values) => listener.on_variables(
                         values
@@ -814,11 +824,13 @@ impl Drop for SwitchboardClient {
 mod custom;
 mod dashboard;
 mod direct;
+mod snapshots;
 mod surface;
 mod ump;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
 pub use dashboard::{ThemeInfo, builtin_dashboard, check_dashboard, dashboard_themes, fader_position};
 pub use direct::{DirectOptions, connect_direct, connect_direct_mixer, direct_mixer_types};
+pub use snapshots::{SnapshotReply, WizardStep};
 pub use surface::{SurfaceHandle, SurfaceSink, surface_config_json};
 pub use ump::{midi_to_ump, ump_to_midi};
 
