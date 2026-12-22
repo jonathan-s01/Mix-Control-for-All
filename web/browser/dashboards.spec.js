@@ -141,3 +141,28 @@ test("a dashboard that does not exist says so", async ({ page }) => {
   await open(page, "#/dash/file~missing.json");
   await expect(page.getByRole("alert").filter({ hasText: "no dashboard file called missing.json" })).toBeVisible();
 });
+
+test("the EQ and compressor are graphs with a spoken summary and a slider for the chosen band", async ({ page }) => {
+  await open(page, TRADITIONAL, { dashTheme: "high-contrast-dark" });
+  const eq = page.getByRole("slider", { name: "Equaliser" });
+  await expect(eq).toBeVisible();
+  // The console reads its settings at a gentle pace, so the numbers can take a while to arrive.
+  await expect(eq).toHaveAttribute("aria-valuetext", /EQ (on|off), 4 bands\. Band 1, .*hertz.*Adjusting band 1/, { timeout: 60_000 });
+  await expect(page.locator("svg.graph-svg").first()).toHaveAttribute("aria-hidden", "true");
+  // Keys move the chosen band, and choosing another band says which.
+  const before = await eq.getAttribute("aria-valuetext");
+  await eq.focus();
+  await page.keyboard.press("]");
+  await expect(eq).toHaveAttribute("aria-valuetext", /Adjusting band 2/);
+  await heard(page, /Band 2/);
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => eq.getAttribute("aria-valuetext")).not.toBe(before);
+  // Each band has its own controls, so nothing needs the graph.
+  await page.getByText("Band 1, edit").click();
+  await expect(page.getByRole("slider", { name: /Gain|gain/ }).first()).toBeVisible();
+  const comp = page.getByRole("slider", { name: "Compressor" });
+  await expect(comp).toHaveAttribute("aria-valuetext", /^Compressor (on|off), threshold/, { timeout: 60_000 });
+  await comp.focus();
+  await page.keyboard.press("ArrowDown");
+  await axe(page);
+});

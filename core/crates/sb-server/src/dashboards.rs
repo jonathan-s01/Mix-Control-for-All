@@ -184,6 +184,20 @@ fn now_secs() -> u64 {
 }
 
 impl Server {
+    /// Answers `dash_graph`: the EQ, compressor or gate view of a strip from live values.
+    pub(crate) fn dash_graph(&self, req: u64, device: &str, strip: &str, section: &str) -> sb_sync::Message {
+        let view = self.engine.tree(device).ok().and_then(|tree| {
+            let value = |p: &str| -> Option<Value> { self.engine.value(&format!("{device}:{p}").parse().ok()?) };
+            let fmt = sb_model::FormatOptions::default();
+            if section == "eq" {
+                serde_json::to_value(sb_panel::eq_view(&tree, strip, &value, fmt)?).ok()
+            } else {
+                serde_json::to_value(sb_panel::dynamics_view(&tree, strip, section, &value, fmt)?).ok()
+            }
+        });
+        sb_sync::Message::DashGraphed { req, view }
+    }
+
     fn dash_dir(&self) -> Result<std::path::PathBuf, String> {
         self.dashboards_dir
             .lock()

@@ -204,6 +204,9 @@ export class Client {
       case "dash_items":
         this.settleDash("items", m);
         break;
+      case "dash_graphed":
+        this.settleDash(`graph${m.req}`, m);
+        break;
       case "dash_edited":
         this.settleDash(`edit${m.req}`, m);
         break;
@@ -250,6 +253,12 @@ export class Client {
       variables: variables ?? {},
       pages: pages ?? {},
     });
+  }
+
+  /** The EQ, compressor or gate of one strip, as the apps draw it: {view} or {view: null}. */
+  dashGraph(device, strip, section) {
+    const req = ++this.lastDash;
+    return this.dashRequest(`graph${req}`, { type: "dash_graph", req, device, strip, section });
   }
 
   /** Edits a dashboard file on the server (admins). See DashEdit in the protocol. */

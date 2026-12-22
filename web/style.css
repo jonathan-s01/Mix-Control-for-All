@@ -163,3 +163,22 @@ body.kiosk #status { font-weight: 700; }
 .kiosk-leave { position: fixed; right: 0.5rem; bottom: 0.5rem; z-index: 5; min-height: 3.5rem; opacity: 0.9; }
 body.dim { filter: brightness(0.25); }
 @media (prefers-reduced-motion: no-preference) { body { transition: filter 1s; } }
+
+/* EQ and dynamics graphs. Colours follow the theme through the same custom properties. */
+.graph-focus { display: block; max-width: 40rem; border: 2px solid var(--edge); border-radius: 0.5rem; padding: 0.25rem; background: var(--back); }
+.graph-focus:focus-visible { outline: 4px solid var(--accent); outline-offset: 2px; }
+.graph-svg { display: block; width: 100%; height: auto; }
+.graph-svg .g-grid line { stroke: var(--edge); stroke-opacity: 0.4; stroke-width: 1; }
+.graph-svg .g-zero, .graph-svg .g-frame { stroke: var(--edge); stroke-width: 2; }
+.graph-svg .g-unity { stroke: var(--edge); stroke-width: 2; stroke-dasharray: 6 6; }
+.graph-svg .g-threshold { stroke: var(--text); stroke-width: 3; stroke-dasharray: 8 5; }
+.graph-svg .g-curve { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.graph-svg .g-curve.off { stroke-dasharray: 10 8; }
+.graph-svg .g-label { fill: var(--text); font: 600 14px system-ui, sans-serif; }
+.graph-svg .g-label.strong { font-weight: 800; font-size: 16px; }
+.graph-svg .g-dot { fill: var(--text); }
+.graph-svg .g-dot-text { fill: var(--back); font: 800 15px system-ui, sans-serif; }
+.graph-svg .g-ring { stroke: var(--accent); stroke-width: 4; }
+.graph-summary, .band-summary { margin: 0.25rem 0; }
+.graph-bands { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+@media (forced-colors: active) { .graph-svg .g-curve, .graph-svg .g-ring { stroke: Highlight; } }

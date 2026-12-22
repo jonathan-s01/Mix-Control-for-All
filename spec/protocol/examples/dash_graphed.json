@@ -1,0 +1,8 @@
+{
+  "type": "dash_graphed",
+  "req": 4,
+  "view": {
+    "summary": "Vocal 1 EQ on, 4 bands. Band 1, parametric, 100 hertz, plus 2 dB, Q 1.",
+    "bands": []
+  }
+}

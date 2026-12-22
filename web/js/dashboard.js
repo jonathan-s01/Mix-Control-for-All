@@ -20,6 +20,7 @@ import {
   weightOf,
 } from "./dashlayout.js";
 import { numberLabel, stripFor } from "./pages.js";
+import { drawGraph, graphPlace } from "./graphs.js";
 import { speakMeter } from "./values.js";
 
 /** How long to wait after a value changes before asking the server for the view again. */
@@ -708,12 +709,18 @@ export class DashboardPage {
     return e;
   }
 
+  /** Drawn as a graph when it is bound to a strip's EQ, compressor or gate; otherwise as its settings. */
+  graph(n, depth) {
+    const place = graphPlace(n.targets[0]);
+    return (place && drawGraph(this, n, place, heading(depth))) || this.settings(n, depth);
+  }
+
   draw_eq_graph(n, depth) {
-    return this.settings(n, depth);
+    return this.graph(n, depth);
   }
 
   draw_dynamics_curve(n, depth) {
-    return this.settings(n, depth);
+    return this.graph(n, depth);
   }
 
   draw_xy_pad(n, depth) {

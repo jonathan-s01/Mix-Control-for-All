@@ -313,6 +313,21 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<Json>,
     },
+    /// Asks for the EQ (`section` "eq"), compressor ("dyn") or gate ("gate") of one strip of
+    /// a device, as the same view the apps draw: a spoken summary, the curve and every
+    /// parameter path. Answered by dash_graphed with the same `req`.
+    DashGraph {
+        req: u64,
+        device: String,
+        strip: String,
+        section: String,
+    },
+    /// Answer to dash_graph. `view` is null if the strip has no such section.
+    DashGraphed {
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<Json>,
+    },
     /// Answer to dash_list.
     DashItems {
         builtins: Vec<Json>,

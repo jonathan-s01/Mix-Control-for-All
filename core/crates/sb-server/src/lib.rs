@@ -1065,6 +1065,15 @@ impl ClientSession {
                 let reply = self.wizard_cmd(req, &action, &text);
                 self.send(reply);
             }
+            Message::DashGraph {
+                req,
+                device,
+                strip,
+                section,
+            } => {
+                let answer = self.server.dash_graph(req, &device, &strip, &section);
+                self.send(answer);
+            }
             Message::SnapshotCmd {
                 req,
                 action,

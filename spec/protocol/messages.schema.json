@@ -132,6 +132,12 @@
     },
     {
       "$ref": "#/$defs/wizard_reply"
+    },
+    {
+      "$ref": "#/$defs/dash_graph"
+    },
+    {
+      "$ref": "#/$defs/dash_graphed"
     }
   ],
   "$defs": {
@@ -1330,6 +1336,65 @@
         },
         "mapping": {
           "type": "string"
+        }
+      }
+    },
+    "dash_graph": {
+      "description": "Client to server: ask for the drawing data and spoken summary of a strip's EQ, compressor or gate. section is eq, dyn or gate. Answered by dash_graphed.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "device",
+        "strip",
+        "section"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_graph"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "device": {
+          "type": "string"
+        },
+        "strip": {
+          "type": "string"
+        },
+        "section": {
+          "enum": [
+            "eq",
+            "dyn",
+            "gate"
+          ]
+        }
+      }
+    },
+    "dash_graphed": {
+      "description": "Server to client: the answer to dash_graph. view is the same data the iPad draws (sb-panel eq_view or dynamics_view): a summary sentence, the bands or curve and the paths of the controls, or null when the strip has no such section.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "view"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_graphed"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "view": {
+          "type": [
+            "object",
+            "null"
+          ]
         }
       }
     }

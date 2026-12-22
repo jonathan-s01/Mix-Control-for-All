@@ -1,0 +1,7 @@
+{
+  "type": "dash_graph",
+  "req": 4,
+  "device": "x32-main",
+  "strip": "ch/01",
+  "section": "eq"
+}
