@@ -18,6 +18,36 @@ function field(label, value = "", { multi = false, hint = "", key = "" } = {}) {
   return { input, box: el("div", { class: "field" }, el("label", { for: id }, label), input, hint && el("p", { id: `${id}-h`, class: "hint" }, hint)) };
 }
 
+/** A rule's selector as a phrase, in the words the form uses. */
+export function describeSelector(m) {
+  if (m === "all") return "Every item inside";
+  const [k, v] = Object.entries(m ?? {})[0] ?? [];
+  const odd = v?.odd ? "second of each pair" : "first of each pair";
+  return (
+    {
+      kind: `Items of kind ${v}`,
+      tag: `Items tagged ${v}`,
+      id: `The item ${v}`,
+      row: `Row ${v}`,
+      column: `Column ${v}`,
+      alternating_rows: `Every other row, starting with the ${odd}`,
+      alternating_columns: `Every other column, starting with the ${odd}`,
+      checkerboard: `Chessboard pattern, ${odd}`,
+    }[k] ?? "Unknown choice"
+  );
+}
+
+/** What a style rule sets, as a phrase. */
+export function describeStyle(st = {}) {
+  const parts = [];
+  if (st.background) parts.push(`background ${st.background}`);
+  if (st.text?.color) parts.push(`text colour ${st.text.color}`);
+  if (st.text?.size) parts.push(`text size ${st.text.size}`);
+  if (st.outline?.color) parts.push(`outline colour ${st.outline.color}`);
+  if (st.outline?.width) parts.push(`outline width ${st.outline.width}`);
+  return parts.join(", ") || "no changes";
+}
+
 const num = (text) => (text.trim() === "" ? undefined : Number(text));
 
 export class EditorPage {
@@ -62,7 +92,10 @@ export class EditorPage {
       this.say(e.message, true);
       return null;
     }
-    if (r.state) this.state = r.state;
+    if (r.state) {
+      this.state = r.state;
+      this.setTitle(`Edit ${r.state.name}`);
+    }
     if (r.error) {
       this.say(r.error, true);
       this.problem = r.error;
@@ -289,6 +322,9 @@ export class EditorPage {
     // Style.
     sec.append(this.styleForm(s, n, form));
 
+    // Style rules for what is inside, for containers only.
+    if (s.rows.find((r) => r.row === "node" && r.id === n.id)?.container) sec.append(this.styleRulesForm(s, n, form));
+
     // Properties.
     sec.append(this.propsForm(n, form));
 
@@ -336,6 +372,82 @@ export class EditorPage {
         }),
         this.button("Clear own style", "clear-style", () => this.op({ op: "clear_style", id: n.id })),
       ),
+    );
+  }
+
+  /** Style rules that reach the items inside a container: by kind, tag, ID, row, column or pattern. */
+  styleRulesForm(s, n, form) {
+    const rules = n.styles ?? [];
+    const KINDS = [
+      ["all", "Every item inside", false],
+      ["kind", "Items of one kind, such as fader", true],
+      ["tag", "Items with one tag, such as mute", true],
+      ["id", "The item with one ID", true],
+      ["row", "One row of a grid, counting from 1", true],
+      ["column", "One column of a grid, counting from 1", true],
+      ["alternating_rows", "Every other row", false],
+      ["alternating_columns", "Every other column", false],
+      ["checkerboard", "Like a chessboard", false],
+    ];
+    const pick = el("select", { id: nextId("f"), "data-key": "rule-kind" }, ...KINDS.map(([v, t]) => el("option", { value: v }, t)));
+    const value = field("Which one", "", { hint: "The kind, tag, ID, row number or column number the choice above needs.", key: "rule-value" });
+    const odd = el("input", { type: "checkbox", id: nextId("f"), "data-key": "rule-odd" });
+    const bg = field("Background colour", "", { key: "rule-bg" });
+    const fg = field("Text colour", "", { key: "rule-fg" });
+    const size = field("Text size in points", "", { key: "rule-size" });
+    const oc = field("Outline colour", "", { key: "rule-oc" });
+    const ow = field("Outline width", "", { key: "rule-ow" });
+    return form(
+      "Style rules for the items inside",
+      rules.length
+        ? el(
+            "ol",
+            { "data-key": "rule-list" },
+            ...rules.map((r, i) =>
+              el(
+                "li",
+                {},
+                `${describeSelector(r.match)}: ${describeStyle(r.style)}. `,
+                this.button(`Remove style rule ${i + 1}`, `rule-remove ${i + 1}`, () => this.op({ op: "remove_style_rule", id: n.id, number: i + 1 })),
+              ),
+            ),
+          )
+        : el("p", {}, "No style rules. Later rules win over earlier ones, and a rule with the same choice as the newest one updates it."),
+      el("label", { for: pick.id }, "Which items"),
+      pick,
+      value.box,
+      el("div", { class: "field" }, odd, el("label", { for: odd.id }, "The second of each pair instead of the first (every other row, column or chessboard)")),
+      bg.box,
+      fg.box,
+      size.box,
+      oc.box,
+      ow.box,
+      this.button("Add or update style rule", "add-style-rule", () => {
+        const kind = pick.value;
+        const text = value.input.value.trim();
+        let selector;
+        if (kind === "all") selector = "all";
+        else if (["kind", "tag", "id"].includes(kind)) {
+          if (!text) return this.say("Say which one: the kind, tag or ID to match.", true);
+          selector = { [kind]: text };
+        } else if (kind === "row" || kind === "column") {
+          const k = Number(text);
+          if (!Number.isInteger(k) || k < 1) return this.say("A row or column is a whole number from 1.", true);
+          selector = { [kind]: k };
+        } else selector = { [kind]: { odd: odd.checked } };
+        const patch = {};
+        if (bg.input.value.trim()) patch.background = bg.input.value.trim();
+        const t = {};
+        if (fg.input.value.trim()) t.color = fg.input.value.trim();
+        if (num(size.input.value) !== undefined) t.size = num(size.input.value);
+        if (Object.keys(t).length) patch.text = t;
+        const o = {};
+        if (oc.input.value.trim()) o.color = oc.input.value.trim();
+        if (num(ow.input.value) !== undefined) o.width = num(ow.input.value);
+        if (Object.keys(o).length) patch.outline = o;
+        if (!Object.keys(patch).length) return this.say("Give at least one colour, size or outline for the rule to apply.", true);
+        this.op({ op: "style_rule", id: n.id, selector, patch });
+      }),
     );
   }
 
@@ -466,6 +578,7 @@ export class EditorPage {
     const themes = this.app.dashThemes ?? [];
     const theme = el("select", { id: "dash-theme", "data-key": "dash-theme" }, el("option", { value: "" }, "Default"), ...themes.map((t) => el("option", { value: t.id }, t.name)));
     theme.value = s.theme ?? "";
+    const rename = field("Name of this dashboard", s.name ?? "", { key: "dash-name" });
     const vname = field("Variable name", "", { key: "var-name" });
     const vlabel = field("Spoken name", "", { key: "var-label" });
     const vdef = field("Starting value, as JSON", "1", { key: "var-default" });
@@ -475,6 +588,8 @@ export class EditorPage {
       "section",
       { "aria-labelledby": "settings-h" },
       el("h2", { id: "settings-h" }, "Whole dashboard"),
+      rename.box,
+      this.button("Rename dashboard", "rename-dash", () => this.op({ op: "set_name", name: rename.input.value })),
       el("label", { for: "dash-theme" }, "Theme"),
       theme,
       this.button("Set theme", "set-theme", () => this.op({ op: "set_theme", screen: null, theme: theme.value || null })),

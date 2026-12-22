@@ -1117,3 +1117,67 @@ fn a_component_reports_its_targets_with_variables_filled_in() {
         None
     );
 }
+
+#[test]
+fn renaming_the_dashboard_can_be_undone_and_needs_a_name() {
+    let mut e = Editor::new(Dashboard::empty());
+    let said = e
+        .apply(Op::SetName {
+            name: "  Wall panel ".into(),
+        })
+        .unwrap();
+    assert_eq!(said, "The dashboard is now called Wall panel.");
+    assert_eq!(e.dashboard().name, "Wall panel");
+    assert!(e.apply(Op::SetName { name: "   ".into() }).is_err());
+    assert_eq!(e.dashboard().name, "Wall panel");
+    e.undo().unwrap();
+    assert_ne!(e.dashboard().name, "Wall panel");
+}
+
+#[test]
+fn style_rules_are_added_updated_and_removed() {
+    let mut e = Editor::new(traditional_faders("x32-main"));
+    let root = e.dashboard().screens[0].views[0].root.id.clone();
+    let red = |c: &str| Style {
+        background: Some(c.into()),
+        ..Style::default()
+    };
+    e.apply(Op::StyleRule {
+        id: root.clone(),
+        selector: Selector::Kind("fader".into()),
+        patch: red("accent"),
+    })
+    .unwrap();
+    e.apply(Op::StyleRule {
+        id: root.clone(),
+        selector: Selector::AlternatingRows { odd: true },
+        patch: red("surface.alt"),
+    })
+    .unwrap();
+    let count = |e: &Editor| e.dashboard().screens[0].views[0].root.styles.len();
+    assert_eq!(count(&e), 2);
+    assert!(
+        e.apply(Op::RemoveStyleRule {
+            id: root.clone(),
+            number: 3
+        })
+        .is_err()
+    );
+    assert!(
+        e.apply(Op::RemoveStyleRule {
+            id: root.clone(),
+            number: 0
+        })
+        .is_err()
+    );
+    let said = e
+        .apply(Op::RemoveStyleRule {
+            id: root.clone(),
+            number: 1,
+        })
+        .unwrap();
+    assert!(said.starts_with("Removed style rule 1"));
+    assert_eq!(count(&e), 1);
+    e.undo().unwrap();
+    assert_eq!(count(&e), 2);
+}

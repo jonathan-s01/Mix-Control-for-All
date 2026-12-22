@@ -330,6 +330,31 @@
       ]
     },
     {
+      "description": "Removes one style rule from a container, counting from 1 in the order they apply.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Container ID.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Which rule, counting from 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "op": {
+          "type": "string",
+          "const": "remove_style_rule"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "number"
+      ]
+    },
+    {
       "description": "Sets or clears one kind-specific setting (columns, direction, scale, and so on).",
       "type": "object",
       "properties": {
@@ -625,6 +650,24 @@
       },
       "required": [
         "op"
+      ]
+    },
+    {
+      "description": "Renames the dashboard itself. The file keeps its name.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The new name.",
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "const": "set_name"
+        }
+      },
+      "required": [
+        "op",
+        "name"
       ]
     }
   ],

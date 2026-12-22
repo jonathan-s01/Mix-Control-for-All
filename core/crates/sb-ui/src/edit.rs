@@ -113,6 +113,13 @@ pub enum Op {
         /// Properties to set.
         patch: Style,
     },
+    /// Removes one style rule from a container, counting from 1 in the order they apply.
+    RemoveStyleRule {
+        /// Container ID.
+        id: String,
+        /// Which rule, counting from 1.
+        number: usize,
+    },
     /// Sets or clears one kind-specific setting (columns, direction, scale, and so on).
     SetProp {
         /// Node ID.
@@ -199,6 +206,11 @@ pub enum Op {
         screen: Option<String>,
         /// Theme ID, or none to inherit.
         theme: Option<String>,
+    },
+    /// Renames the dashboard itself. The file keeps its name.
+    SetName {
+        /// The new name.
+        name: String,
     },
 }
 
@@ -539,6 +551,22 @@ fn run(d: &mut Dashboard, op: Op) -> Result<String, EditError> {
                 n.styles.len()
             ))
         }
+        Op::RemoveStyleRule { id, number } => {
+            let n = container_mut(d, &id)?;
+            if number == 0 || number > n.styles.len() {
+                return fail(format!(
+                    "{} has {} style rules, so there is no rule {number}.",
+                    name_of(n),
+                    n.styles.len()
+                ));
+            }
+            n.styles.remove(number - 1);
+            Ok(format!(
+                "Removed style rule {number} from {}. There are now {}.",
+                name_of(n),
+                n.styles.len()
+            ))
+        }
         Op::SetProp { id, key, value } => with(d, &id, |n| {
             match value {
                 Some(v) => n.props.insert(key.clone(), v),
@@ -668,6 +696,14 @@ fn run(d: &mut Dashboard, op: Op) -> Result<String, EditError> {
             };
             v.scope = scope;
             Ok(format!("{} is now {}.", v.label, scope_words(scope)))
+        }
+        Op::SetName { name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return fail("A dashboard needs a name.");
+            }
+            d.name = name.to_string();
+            Ok(format!("The dashboard is now called {name}."))
         }
         Op::SetTheme { screen, theme } => match screen {
             None => {
