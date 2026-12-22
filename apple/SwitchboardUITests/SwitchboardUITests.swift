@@ -75,6 +75,23 @@ final class SwitchboardUITests: XCTestCase {
     /// screen as not growing.
     private let withoutFalseAlarms = XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .elementDetection])
 
+    /// Redraw cost under a stream of value changes. Skipped unless SWITCHBOARD_PERF_HZ is set, for
+    /// example 30. The app logs lines starting SBPERF every five seconds: CPU use and how often
+    /// each part of the screen was redrawn. Read them with
+    /// `xcrun simctl spawn booted log show --last 2m --predicate 'eventMessage CONTAINS "SBPERF"'`.
+    func testPerfUnderValueStream() throws {
+        guard let hz = ProcessInfo.processInfo.environment["SWITCHBOARD_PERF_HZ"] else {
+            throw XCTSkip("Set SWITCHBOARD_PERF_HZ to run the performance probe.")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment["SB_PERF"] = "1"
+        app.launchEnvironment["SB_STRESS"] = hz
+        app.launchArguments += ["-layout", ProcessInfo.processInfo.environment["SWITCHBOARD_PERF_LAYOUT"] ?? "expanded", "-lastAddress", address, "-resetKiosk"]
+        app.launch()
+        connect(app)
+        sleep(32)
+    }
+
     func testCompactStripIsOneElement() throws {
         let app = launch(layout: "compact")
         let strip = connect(app)

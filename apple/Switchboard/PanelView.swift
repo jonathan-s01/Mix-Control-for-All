@@ -215,6 +215,7 @@ struct PageView: View {
     @Namespace private var rotor
 
     var body: some View {
+        let _ = Perf.count("pageBody")
         List {
             ForEach(page.strips, id: \.id) { strip in
                 StripRow(strip: strip)
@@ -228,12 +229,12 @@ struct PageView: View {
             }
         }
         .accessibilityRotor("Muted channels") {
-            ForEach(page.strips.filter { model.state($0)?.attention == true }, id: \.id) { strip in
+            ForEach(model.strips(page.strips, soloed: false), id: \.id) { strip in
                 AccessibilityRotorEntry(Text(strip.name), id: strip.id, in: rotor)
             }
         }
         .accessibilityRotor("Soloed channels") {
-            ForEach(page.strips.filter { model.state($0)?.soloed == true }, id: \.id) { strip in
+            ForEach(model.strips(page.strips, soloed: true), id: \.id) { strip in
                 AccessibilityRotorEntry(Text(strip.name), id: strip.id, in: rotor)
             }
         }
@@ -273,6 +274,7 @@ struct CompactStripRow: View {
     @State private var channelStrip = false
 
     var body: some View {
+        let _ = Perf.count("compactBody")
         let s = model.state(strip)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {

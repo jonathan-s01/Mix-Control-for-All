@@ -403,7 +403,7 @@ struct DynCanvas: View {
 
 extension AppModel {
     func dynamicsView(strip: String, section: String) -> DynamicsView? {
-        _ = revision
+        watch(strip)
         guard let client, let deviceId else { return nil }
         return client.dynamicsView(device: deviceId, strip: strip, section: section)
     }
@@ -413,6 +413,7 @@ extension AppModel {
         guard let client, let deviceId else { return }
         Task {
             _ = try? await client.setText(device: deviceId, path: path, text: text)
+            touch(path)
             revision += 1
         }
     }

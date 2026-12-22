@@ -324,7 +324,7 @@ struct DashboardView: View {
             runRules()
             resolved = resolve()
         }
-        .onChange(of: model.revision) { _, _ in runRules() }
+        .onAnyValueChange { runRules() }
         .task(id: layoutJSON) {
             guard layoutJSON.contains("\"rules\"") else { return }
             while !Task.isCancelled {
@@ -1289,7 +1289,7 @@ extension AppModel {
 
     /// Whether a switch is on, or nil if it is not known.
     func switchState(_ path: String) -> Bool? {
-        _ = revision
+        watch(path)
         guard let client, let deviceId else { return nil }
         return client.switchState(device: deviceId, path: path)
     }
@@ -1299,6 +1299,7 @@ extension AppModel {
         guard let client, let deviceId else { return }
         do {
             _ = try client.setPosition(device: deviceId, path: path, position: position)
+            touch(path)
             revision += 1
         } catch {
             announcer.say(Self.message(error), priority: .high)

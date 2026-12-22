@@ -16,7 +16,7 @@ import SwiftUI
 extension AppModel {
     /// What a control is and where it stands now.
     func controlInfo(_ path: String) -> ControlInfo? {
-        _ = revision
+        watch(path)
         guard let client, let deviceId else { return nil }
         return client.controlInfo(device: deviceId, path: path)
     }

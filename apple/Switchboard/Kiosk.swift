@@ -202,7 +202,7 @@ struct KioskView: View {
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in wake() })
-        .onChange(of: model.revision) { _, _ in lastTouch = Date() }
+        .onAnyValueChange { lastTouch = Date() }
         .onAppear {
             Kiosk.shared.start()
             lastTouch = Date()

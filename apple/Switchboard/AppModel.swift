@@ -2,6 +2,7 @@
 
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 /// App state: connection, pages, and every action. Views stay thin.
@@ -31,8 +32,16 @@ final class AppModel {
     var pages: [Page] = []
     /// Pages of controls that are not strips, for devices such as Home Assistant.
     var controlPages: [ControlPage] = []
-    /// Bumped whenever values change, so strips re-read their state.
+    /// Bumped once per frame while values change. Only code that must hear about any change
+    /// (dashboard rules, the kiosk idle timer) reads it, through `onAnyValueChange`. Views read
+    /// the value they show through `watch`, so a change redraws only the views that show it.
     var revision = 0
+    /// Bumped on rare events that can change anything: a user action finishing, the tree or a
+    /// device's health changing. Every `watch` reader depends on it.
+    var epoch = 0
+    /// One counter per parameter path and per group path, created when a view first watches it.
+    @ObservationIgnored private var ticks: [String: Tick] = [:]
+    @ObservationIgnored private var pendingPaths = Set<String>()
     /// How the app last connected, for kiosk mode to connect the same way.
     var lastConnection: ConnectionRecipe?
     var confirmation: Confirmation?
@@ -52,7 +61,7 @@ final class AppModel {
     private let surfaces = SurfaceManager()
     private var direct = false
     private var listener: Listener?
-    private var revisionPending = false
+    @ObservationIgnored private var revisionPending = false
 
     // MARK: Connecting
 
@@ -171,6 +180,7 @@ final class AppModel {
         }
         reloadPages()
         phase = .connected
+        Perf.startStress(model: self)
         if direct { surfaces.start(client: client) }
         if let d = devices.first(where: { $0.id == deviceId }) {
             status = "Connected. \(d.name), \(d.status)."
@@ -209,16 +219,64 @@ final class AppModel {
         return e.localizedDescription
     }
 
+    // MARK: Watching values
+
+    /// A counter that changes whenever `key`, a parameter path or a group such as ch/01, or
+    /// anything under it, changes.
+    private func tick(_ key: String) -> Tick {
+        if let t = ticks[key] { return t }
+        let t = Tick()
+        ticks[key] = t
+        return t
+    }
+
+    /// Makes the calling view depend on these paths only. Call from a view's body, directly or
+    /// through a read function.
+    func watch(_ keys: String?...) {
+        _ = epoch
+        for k in keys {
+            if let k, !k.isEmpty { _ = tick(k).n }
+        }
+    }
+
+    /// Marks a path changed now: its own counter and those of the groups above it.
+    func touch(_ path: String) {
+        guard !ticks.isEmpty else { return }
+        var end = path.endIndex
+        while true {
+            ticks[String(path[path.startIndex..<end])]?.n += 1
+            guard let slash = path[path.startIndex..<end].lastIndex(of: "/") else { break }
+            end = slash
+        }
+    }
+
     // MARK: Reading
 
     func state(_ strip: Strip) -> StripState? {
-        _ = revision
+        // The strip's group covers its fader, switch and name; solo may live elsewhere.
+        watch(strip.id, strip.fader, strip.toggle, strip.solo, strip.pan, strip.nameParam)
+        return peekState(strip)
+    }
+
+    private func peekState(_ strip: Strip) -> StripState? {
+        Perf.count("stripState")
         guard let client, let deviceId else { return nil }
         return client.stripState(device: deviceId, strip: strip)
     }
 
+    /// The strips that are muted (or have their send off), or soloed. Depends only on those
+    /// switches, so moving a fader does not recompute it.
+    func strips(_ strips: [Strip], soloed: Bool) -> [Strip] {
+        for s in strips { watch(soloed ? s.solo : s.toggle) }
+        return strips.filter { s in
+            guard let st = peekState(s) else { return false }
+            return soloed ? st.soloed : st.attention
+        }
+    }
+
     func valueText(_ path: String) -> String {
-        _ = revision
+        watch(path)
+        Perf.count("valueText")
         guard let client, let deviceId else { return "" }
         return client.valueText(device: deviceId, path: path) ?? "unknown"
     }
@@ -234,19 +292,19 @@ final class AppModel {
     }
 
     func scenes() -> [SceneEntry] {
-        _ = revision
+        watch("scene")
         guard let client, let deviceId else { return [] }
         return client.scenes(device: deviceId)
     }
 
     func channelStrip(of strip: String) -> [StripSection] {
-        _ = revision
+        watch(strip)
         guard let client, let deviceId else { return [] }
         return client.channelStrip(device: deviceId, strip: strip)
     }
 
     func eqView(of strip: String) -> EqView? {
-        _ = revision
+        watch(strip)
         guard let client, let deviceId else { return nil }
         return client.eqView(device: deviceId, strip: strip)
     }
@@ -273,15 +331,27 @@ final class AppModel {
         }
     }
 
-    func bump() {
+    /// Records a change to `path` (or to everything, with nil). Bursts coalesce into one
+    /// redraw per frame, and only the views that watch a changed path redraw.
+    func bump(_ path: String? = nil) {
+        if let path { pendingPaths.insert(path) } else { epochPending = true }
         guard !revisionPending else { return }
         revisionPending = true
-        // Coalesce bursts of changes into one redraw per frame.
         DispatchQueue.main.async { [weak self] in
-            self?.revisionPending = false
-            self?.revision += 1
+            guard let self else { return }
+            revisionPending = false
+            let paths = pendingPaths
+            pendingPaths = []
+            if epochPending {
+                epochPending = false
+                epoch += 1
+            }
+            for p in paths { touch(p) }
+            revision += 1
+            Perf.count("flush")
         }
     }
+    @ObservationIgnored private var epochPending = false
 
     // MARK: Acting
 
@@ -290,6 +360,7 @@ final class AppModel {
         guard let path, let client, let deviceId else { return }
         do {
             try client.adjust(device: deviceId, path: path, steps: steps, coarse: coarse)
+            touch(path)
             revision += 1
         } catch {
             announcer.say(Self.message(error), priority: .high)
@@ -354,6 +425,7 @@ final class AppModel {
     private func handle(_ r: ActionResult, key: String, speak: Bool) {
         switch r {
         case let .done(spoken):
+            epoch += 1
             revision += 1
             if speak { announcer.say(spoken) }
         case let .needsConfirmation(token, text):
@@ -365,11 +437,20 @@ final class AppModel {
     // MARK: Events from the core (called on the main actor by Listener)
 
     func onValue(path: String, spoken: String, fromElsewhere: Bool) {
-        bump()
+        bump(path)
         if fromElsewhere && Settings.announceElsewhere {
-            announcer.say(spoken, priority: .low)
+            // A fader moved on the console sends a value per step. Say only where it settles,
+            // so VoiceOver's queue does not fill up and lag behind.
+            speechDebounce[path]?.cancel()
+            speechDebounce[path] = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self else { return }
+                speechDebounce[path] = nil
+                announcer.say(spoken, priority: .low)
+            }
         }
     }
+    @ObservationIgnored private var speechDebounce: [String: Task<Void, Never>] = [:]
 
     func onTreeChanged() {
         reloadPages()
@@ -377,7 +458,7 @@ final class AppModel {
 
     func onHealth(device: String, connected: Bool, text: String) {
         devices = client?.devices() ?? []
-        bump()
+        bump()  // anything may have changed
     }
 
     func onLockState(_ locked: Bool) {
@@ -422,7 +503,8 @@ final class AppModel {
     }
 
     func controlValue(_ c: CustomControl) -> String {
-        _ = revision
+        for t in c.targets { watch(t.split(separator: ":", maxSplits: 1).last.map(String.init)) }
+        watch(c.strip?.id)
         return client?.controlValue(control: c) ?? ""
     }
 
@@ -430,6 +512,7 @@ final class AppModel {
         guard let client else { return }
         do {
             try client.controlAdjust(control: c, steps: steps, coarse: coarse)
+            epoch += 1
             revision += 1
         } catch {
             announcer.say(Self.message(error), priority: .high)
@@ -520,5 +603,28 @@ final class Listener: EventListener, @unchecked Sendable {
 
     func onLearned(device: String, path: String, name: String) {
         Task { @MainActor [weak model] in model?.onLearned(path: path, name: name) }
+    }
+}
+
+/// A change counter for one path or group, so a view depends on just what it shows.
+@MainActor
+@Observable
+final class Tick {
+    var n = 0
+}
+
+/// Runs `action` after any value changes, without making the view that uses it redraw.
+private struct AnyValueChange: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.revision) { _, _ in action() }
+    }
+}
+
+extension View {
+    func onAnyValueChange(_ action: @escaping () -> Void) -> some View {
+        modifier(AnyValueChange(action: action))
     }
 }
