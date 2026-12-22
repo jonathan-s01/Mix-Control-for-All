@@ -105,6 +105,10 @@ pub struct DeviceEntry {
     /// Companion buttons: columns on a page. 8 if left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<u32>,
+    /// Mixers that come in sizes (X Air: xr12, xr16 or xr18; Wing: wing, compact, rack): which
+    /// one. When left out the biggest is assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -364,6 +368,7 @@ mod tests {
             pages: None,
             rows: None,
             columns: None,
+            model: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

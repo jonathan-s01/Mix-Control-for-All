@@ -31,6 +31,22 @@ Items the spec marks VERIFY, and assumptions the code makes, that must be checke
 
 23. Mixer DAW remote mode as a Mackie Control surface (docs/daw-mode.md). Written from the published protocol only. Check on a real X32 and SQ: the MIDI port name, that the console accepts our LCD and fader feedback, number of strips and whether the master fader is reported, and the SQ NRPN protocol for direct control over USB. Also unchecked: that the same X32 can be a surface over USB MIDI while the network driver controls it, and that the iPad sees the console as a MIDI device.
 
+## Open, other mixers (mock-tested only; no real mixer of these kinds has been available)
+
+X Air and Midas MR (sb-driver-x32, module xair; fake: sb-driver-mock xair). Written from Behringer's published "X AIR Remote Control Protocol" (UDP port 10024, /xremote with a 10 second timeout, /xinfo, /status, floats 0 to 1, ints as booleans) and the community address list. The published document does not list parameter addresses, so these are guesses to check on a real XR18, XR16 or XR12:
+
+- XA1. Strip addresses: /ch/NN/mix/{fader,on,pan}, /ch/NN/config/{name,color}, /bus/N (one digit), /rtn/N, /rtn/aux, /fxsend/N, /lr, /dca/N/{fader,on,config/name,config/color}.
+- XA2. Fader law. The code reuses the X32 law (0.75 is 0 dB, 1024 steps, up to plus 10 dB). Check the X Air law.
+- XA3. Channel sends: /ch/NN/mix/01 to 06 are the buses and 07 to 10 the four FX sends, with /level and /on. On XR12 and XR16 check the FX send numbers.
+- XA4. Counts: XR12 12 inputs and 2 buses, XR16 16 inputs and 4 buses, XR18 and MR18 16 inputs and 6 buses; 4 FX sends, 4 FX returns, 4 DCAs on all.
+- XA5. Head amp /headamp/NN/gain (-12 to +60 dB linear) and /headamp/NN/phantom, and that input N reads head amp N.
+- XA6. Mute groups at /config/mute/N (4 of them).
+- XA7. Snapshots: recall with an integer sent to /-snap/load (1 to 64) and names at /-snap/NN/name. The published document shows these as /snap/, so the dash may be wrong.
+- XA8. /xinfo reply: address, name, model, firmware, possibly each written as name=value (the driver strips the name= part). Whether the mixer answers /info at all (the driver does not ask it).
+- XA9. Colour values 0 to 15 are the same as the X32. Name length is 12.
+- XA10. Meters are not offered. Behringer's document says /meters takes a string such as /meters/1 and the reply is a blob of signed 16 bit values at 1/256 dB; the layout of each bank is not in the published document. Needs a real mixer.
+- XA11. Channel strip sections (gate, compressor, EQ) and solo are not mapped.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).

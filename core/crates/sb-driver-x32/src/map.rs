@@ -147,7 +147,7 @@ impl Scale {
     }
 
     /// The device-neutral description of this scale.
-    fn spec(&self) -> NumSpec {
+    pub(crate) fn spec(&self) -> NumSpec {
         NumSpec {
             min: self.a.min(self.b),
             max: self.a.max(self.b),
@@ -160,7 +160,7 @@ impl Scale {
 }
 
 const DB_TRIM: Scale = Scale::lin(-18.0, 18.0, Unit::Db, 0.5, 3.0);
-const DB_GAIN: Scale = Scale::lin(-12.0, 60.0, Unit::Db, 0.5, 3.0);
+pub(crate) const DB_GAIN: Scale = Scale::lin(-12.0, 60.0, Unit::Db, 0.5, 3.0);
 const HPF: Scale = Scale::log(20.0, 400.0, Unit::Hz);
 const GATE_THR: Scale = Scale::lin(-80.0, 0.0, Unit::Db, 0.5, 3.0);
 const GATE_RANGE: Scale = Scale::lin(3.0, 60.0, Unit::Db, 1.0, 6.0);
@@ -242,6 +242,8 @@ pub struct AddressMap {
     default_names: BTreeMap<String, String>,
     /// Channel strip capabilities by strip group path.
     strip_caps: BTreeMap<String, StripCaps>,
+    /// Top-level strip categories in order: model prefix and spoken category name.
+    categories: Vec<(String, String)>,
 }
 
 /// A strip type: model prefix, OSC prefix, count, default name, group kind, solo index base.
@@ -392,6 +394,10 @@ impl AddressMap {
             order: Vec::new(),
             default_names: BTreeMap::new(),
             strip_caps: BTreeMap::new(),
+            categories: STRIPS
+                .iter()
+                .map(|st| (st.model.to_string(), st.category.to_string()))
+                .collect(),
         };
         for st in STRIPS {
             for i in 1..=st.count {
@@ -455,6 +461,17 @@ impl AddressMap {
         m
     }
 
+    /// Fader, mute, pan (when the strip has one), name and colour: the part every strip shares.
+    pub(crate) fn basic_strip(&mut self, g: &str, o: &str, pan: bool) {
+        self.add(format!("{g}/fader"), format!("{o}/mix/fader"), Conv::Fader);
+        self.add(format!("{g}/mute"), format!("{o}/mix/on"), Conv::MuteInverted);
+        if pan {
+            self.add(format!("{g}/pan"), format!("{o}/mix/pan"), Conv::Pan);
+        }
+        self.add(format!("{g}/name"), format!("{o}/config/name"), Conv::Text);
+        self.add(format!("{g}/color"), format!("{o}/config/color"), Conv::Color);
+    }
+
     fn strip(&mut self, g: &str, o: &str, pan: bool, solo: usize) {
         self.add(format!("{g}/fader"), format!("{o}/mix/fader"), Conv::Fader);
         self.add(format!("{g}/mute"), format!("{o}/mix/on"), Conv::MuteInverted);
@@ -512,7 +529,27 @@ impl AddressMap {
         }
     }
 
-    fn add(&mut self, path: String, osc: String, conv: Conv) {
+    /// A map with nothing in it, for another OSC console in the same family.
+    pub(crate) fn blank(categories: Vec<(String, String)>) -> Self {
+        Self {
+            by_path: HashMap::new(),
+            by_osc: HashMap::new(),
+            order: Vec::new(),
+            default_names: BTreeMap::new(),
+            strip_caps: BTreeMap::new(),
+            categories,
+        }
+    }
+
+    pub(crate) fn set_default_name(&mut self, group: &str, name: String) {
+        self.default_names.insert(group.to_string(), name);
+    }
+
+    pub(crate) fn set_strip_caps(&mut self, group: &str, caps: StripCaps) {
+        self.strip_caps.insert(group.to_string(), caps);
+    }
+
+    pub(crate) fn add(&mut self, path: String, osc: String, conv: Conv) {
         if !matches!(conv, Conv::SceneRecall(_)) {
             self.by_osc.insert(osc.clone(), path.clone());
         }
@@ -554,8 +591,8 @@ impl AddressMap {
                 roles: BTreeMap::new(),
             });
         };
-        for st in STRIPS {
-            cat(&mut t, st.model, st.category, GroupKind::Device);
+        for (model, category) in &self.categories {
+            cat(&mut t, model, category, GroupKind::Device);
         }
         cat(&mut t, "main", "Main", GroupKind::Main);
         cat(&mut t, "dca", "DCAs", GroupKind::Device);
@@ -707,7 +744,7 @@ fn is_dsp_path(path: &str) -> bool {
 fn strip_kind(category: &str) -> GroupKind {
     match category {
         "ch" | "auxin" | "fxrtn" => GroupKind::Channel,
-        "bus" | "mtx" => GroupKind::Bus,
+        "bus" | "mtx" | "fxsend" => GroupKind::Bus,
         "main" => GroupKind::Main,
         "dca" => GroupKind::Dca,
         _ => GroupKind::Device,

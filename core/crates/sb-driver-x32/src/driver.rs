@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::map::{AddressMap, Conv, METER_BANK, decode_meter_blob, from_osc, meter_layout, to_osc};
+use crate::xair::XAirModel;
 
 /// Timing and pacing. Defaults follow spec 6.3 and 7.1; tests shorten them.
 #[derive(Debug, Clone)]
@@ -73,7 +74,42 @@ struct Outgoing {
     msg: OscMessage,
 }
 
+/// What differs between the X32 and the X Air in this driver: the address map, the name of the
+/// info request, and whether meters are supported.
+#[derive(Clone)]
+struct Flavor {
+    kind: &'static str,
+    map: AddressMap,
+    /// Address used to ask the console who it is: `/info` on the X32, `/xinfo` on the X Air.
+    info_addr: &'static str,
+    meters: bool,
+    xair: Option<XAirModel>,
+}
+
+impl Flavor {
+    fn x32() -> Self {
+        Self {
+            kind: "x32",
+            map: AddressMap::v1(),
+            info_addr: "/info",
+            meters: true,
+            xair: None,
+        }
+    }
+
+    fn xair(model: XAirModel) -> Self {
+        Self {
+            kind: "xair",
+            map: AddressMap::xair(model),
+            info_addr: "/xinfo",
+            meters: false,
+            xair: Some(model),
+        }
+    }
+}
+
 struct Shared {
+    flavor: Flavor,
     map: AddressMap,
     tree: RwLock<Arc<ParamTree>>,
     values: Mutex<HashMap<String, Value>>,
@@ -236,6 +272,41 @@ impl Shared {
                 );
                 *self.info.lock().unwrap() = Some(info);
             }
+            "/xinfo" if self.flavor.xair.is_some() => {
+                // The X Air answers with its address, name, model and firmware, each possibly
+                // written as name=value. VERIFY against a real mixer.
+                let s: Vec<String> = msg
+                    .args
+                    .iter()
+                    .map(|a| match a {
+                        OscType::String(s) => s.split_once('=').map_or(s.as_str(), |(_, v)| v).to_string(),
+                        other => format!("{other:?}"),
+                    })
+                    .collect();
+                let get = |i: usize| s.get(i).cloned().unwrap_or_default();
+                let info = X32Info {
+                    server_version: String::new(),
+                    name: get(1),
+                    model: get(2),
+                    firmware: get(3),
+                };
+                if let Some(configured) = self.flavor.xair
+                    && XAirModel::from_reported(&info.model) != configured
+                {
+                    self.log(
+                        LogLevel::Warn,
+                        format!(
+                            "The mixer says it is a {}, which does not match the configured model.",
+                            info.model
+                        ),
+                    );
+                }
+                self.log(
+                    LogLevel::Info,
+                    format!("Mixer {} model {} firmware {}", info.name, info.model, info.firmware),
+                );
+                *self.info.lock().unwrap() = Some(info);
+            }
             "/status" | "/xinfo" | "/xremote" => {}
             other => self.log(LogLevel::Debug, format!("Unhandled OSC address {other}")),
         }
@@ -244,6 +315,7 @@ impl Shared {
 
 /// The X32 / M32 driver.
 pub struct X32Driver {
+    flavor: Flavor,
     opts: X32Options,
     shared: Option<Arc<Shared>>,
     tasks: Vec<JoinHandle<()>>,
@@ -251,10 +323,20 @@ pub struct X32Driver {
 }
 
 impl X32Driver {
-    /// A new, unconnected driver.
+    /// A new, unconnected X32 or M32 driver.
     pub fn new(opts: X32Options) -> Self {
-        let tree = AddressMap::v1().build_tree(&HashMap::new());
+        Self::with_flavor(opts, Flavor::x32())
+    }
+
+    /// A new, unconnected driver for an X Air or MR mixer.
+    pub fn xair(opts: X32Options, model: XAirModel) -> Self {
+        Self::with_flavor(opts, Flavor::xair(model))
+    }
+
+    fn with_flavor(opts: X32Options, flavor: Flavor) -> Self {
+        let tree = flavor.map.build_tree(&HashMap::new());
         Self {
+            flavor,
             opts,
             shared: None,
             tasks: Vec::new(),
@@ -420,7 +502,7 @@ async fn supervise(sock: Arc<UdpSocket>, shared: Arc<Shared>, opts: X32Options) 
         args: vec![],
     };
     let info = || OscMessage {
-        addr: "/info".into(),
+        addr: shared.flavor.info_addr.into(),
         args: vec![],
     };
     let mut last_xremote = Instant::now();
@@ -482,14 +564,14 @@ async fn supervise(sock: Arc<UdpSocket>, shared: Arc<Shared>, opts: X32Options) 
 #[async_trait]
 impl Driver for X32Driver {
     fn kind(&self) -> &'static str {
-        "x32"
+        self.flavor.kind
     }
 
     fn capabilities(&self) -> Capabilities {
         // Discovery needs the multicast entitlement on iOS; later (spec 7.1).
         Capabilities {
             discovery: false,
-            meters: true,
+            meters: self.flavor.meters,
             scenes: true,
         }
     }
@@ -511,14 +593,14 @@ impl Driver for X32Driver {
             send(
                 &sock,
                 OscMessage {
-                    addr: "/info".into(),
+                    addr: self.flavor.info_addr.into(),
                     args: vec![],
                 },
             )
             .await;
             if let Ok(Ok(n)) = timeout(self.opts.connect_timeout, sock.recv(&mut buf)).await
                 && let Ok((_, OscPacket::Message(m))) = rosc::decoder::decode_udp(&buf[..n])
-                && m.addr == "/info"
+                && m.addr == self.flavor.info_addr
             {
                 info_reply = Some(m);
                 break;
@@ -529,9 +611,10 @@ impl Driver for X32Driver {
         };
 
         let (out_tx, out_rx) = mpsc::unbounded_channel();
-        let map = AddressMap::v1();
+        let map = self.flavor.map.clone();
         let tree = Arc::new(map.build_tree(&HashMap::new()));
         let shared = Arc::new(Shared {
+            flavor: self.flavor.clone(),
             map,
             tree: RwLock::new(tree),
             values: Mutex::new(HashMap::new()),
@@ -640,6 +723,9 @@ impl Driver for X32Driver {
 
     async fn meters(&self, req: MeterRequest) -> Result<()> {
         let s = self.shared()?;
+        if !self.flavor.meters {
+            return Err(DriverError::Unsupported("meters on this mixer yet"));
+        }
         match req {
             MeterRequest::Start(prefixes) => {
                 *s.meters.lock().unwrap() = Some(prefixes);

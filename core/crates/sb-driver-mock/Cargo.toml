@@ -20,3 +20,7 @@ clap.workspace = true
 [[bin]]
 name = "sb-mock-x32"
 path = "src/bin/sb-mock-x32.rs"
+
+[[bin]]
+name = "sb-mock-xair"
+path = "src/bin/sb-mock-xair.rs"

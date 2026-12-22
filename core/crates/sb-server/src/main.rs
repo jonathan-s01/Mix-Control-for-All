@@ -168,6 +168,17 @@ fn device_driver(
     let host = || d.host.as_deref().ok_or_else(|| "it has no host.".to_string());
     match d.driver.as_str() {
         "x32" => Ok((Box::new(X32Driver::default()), resolve(host()?, port(10023))?)),
+        "xair" => {
+            let model = match d.model.as_deref() {
+                None => sb_driver_x32::XAirModel::Xr18,
+                Some(w) => sb_driver_x32::XAirModel::from_config(w)
+                    .ok_or_else(|| format!("the model {w} is not known; use xr12, xr16 or xr18."))?,
+            };
+            Ok((
+                Box::new(X32Driver::xair(sb_driver_x32::X32Options::default(), model)),
+                resolve(host()?, port(10024))?,
+            ))
+        }
         "home_assistant" => {
             let file = d
                 .token_file
@@ -459,6 +470,7 @@ async fn main() -> anyhow::Result<()> {
             pages: None,
             rows: None,
             columns: None,
+            model: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());
