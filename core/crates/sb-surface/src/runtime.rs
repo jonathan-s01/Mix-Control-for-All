@@ -27,6 +27,11 @@ pub trait World {
     fn var(&self, _name: &str) -> Option<Value> {
         None
     }
+    /// The parameter path (on this surface's device) that a dashboard component is bound to
+    /// now, if the dashboard is known.
+    fn component_target(&self, _id: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Lets a binding's condition read variables, layers, the bank and parameters.
@@ -195,7 +200,12 @@ impl Surface {
     /// True if any binding has a condition, so the owner should call `refresh` when shared
     /// variables change.
     pub fn is_conditional(&self) -> bool {
-        !self.config.feedback.is_empty() || self.layers.iter().any(|l| l.bindings.iter().any(|b| b.when.is_some()))
+        !self.config.feedback.is_empty()
+            || self.layers.iter().any(|l| {
+                l.bindings
+                    .iter()
+                    .any(|b| b.when.is_some() || matches!(b.action, Action::Component { .. }))
+            })
     }
 
     /// The config.
@@ -611,6 +621,16 @@ impl Surface {
                     let exists = n <= count || !target.contains("${");
                     let exists = exists && world.tree().param(&t).is_some();
                     (Action::Param { target: t }, exists)
+                }
+                Action::Component { id } => {
+                    let t = world.component_target(&render(id));
+                    let exists = t.as_deref().is_some_and(|t| world.tree().param(t).is_some());
+                    (
+                        Action::Param {
+                            target: t.unwrap_or_default(),
+                        },
+                        exists,
+                    )
                 }
                 Action::Speak { target } => (Action::Speak { target: render(target) }, true),
                 other => (other.clone(), true),

@@ -1083,3 +1083,37 @@ fn builtin_dashboards_validate_against_the_schema() {
     bad["colour"] = serde_json::json!("red");
     assert!(!v.is_valid(&bad));
 }
+
+#[test]
+fn a_component_reports_its_targets_with_variables_filled_in() {
+    let mut d = Dashboard::empty();
+    let mut fader = Node::new("strip-fader", NodeKind::Fader).labelled("Fader");
+    fader.bind = Some(Bind {
+        targets: vec!["x32-main:ch/{sel.channel:02}/fader".into()],
+        ..Bind::default()
+    });
+    d.screens.push(Screen {
+        id: "s".into(),
+        name: "S".into(),
+        theme: None,
+        clients: vec![],
+        views: vec![View {
+            id: "v".into(),
+            title: "V".into(),
+            root: Node::new("root", NodeKind::Stack).with(fader),
+            styles: vec![],
+        }],
+        styles: vec![],
+    });
+    let env = std::collections::BTreeMap::from([("sel.channel".to_string(), crate::Value::Num(7.0))]);
+    assert_eq!(
+        d.component_targets("strip-fader", &env),
+        Some(vec!["x32-main:ch/07/fader".to_string()])
+    );
+    assert_eq!(d.component_targets("nope", &env), None);
+    // A missing variable gives no targets rather than a wrong one.
+    assert_eq!(
+        d.component_targets("strip-fader", &std::collections::BTreeMap::new()),
+        None
+    );
+}

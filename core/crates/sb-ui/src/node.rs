@@ -357,6 +357,25 @@ pub struct Dashboard {
 }
 
 impl Dashboard {
+    /// The targets of the first node with this ID that has a binding, with `{variables}` filled
+    /// in from `env`. A surface mapped to a component follows whatever it is bound to now.
+    pub fn component_targets(&self, id: &str, env: &dyn crate::expr::Env) -> Option<Vec<String>> {
+        let mut found = None;
+        for s in &self.screens {
+            for v in &s.views {
+                v.root.walk("", &mut |_, n| {
+                    if found.is_none()
+                        && n.id == id
+                        && let Some(b) = &n.bind
+                    {
+                        found = Some(b.targets.clone());
+                    }
+                });
+            }
+        }
+        found?.iter().map(|t| crate::expr::interpolate(t, env).ok()).collect()
+    }
+
     /// A dashboard with nothing in it, for ID generation and tests.
     pub fn empty() -> Self {
         Dashboard {

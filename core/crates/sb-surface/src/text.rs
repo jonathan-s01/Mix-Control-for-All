@@ -368,9 +368,16 @@ fn binding(line: &str) -> Result<SurfaceBinding, String> {
         }
     };
     let action = match words.first().copied() {
-        None => return Err("After -> say what the control does: param, speak, bank, whereami or setvar.".into()),
+        None => {
+            return Err(
+                "After -> say what the control does: param, component, speak, bank, whereami or setvar.".into(),
+            );
+        }
         Some("param") => Action::Param {
             target: arg("a parameter path")?,
+        },
+        Some("component") => Action::Component {
+            id: arg("a dashboard node id")?,
         },
         Some("speak") => Action::Speak {
             target: arg("a parameter path")?,
@@ -392,7 +399,7 @@ fn binding(line: &str) -> Result<SurfaceBinding, String> {
         }
         Some(other) => {
             return Err(format!(
-                "\"{other}\" is not an action. Use param, speak, bank, whereami or setvar."
+                "\"{other}\" is not an action. Use param, component, speak, bank, whereami or setvar."
             ));
         }
     };
@@ -470,6 +477,7 @@ pub fn to_text(c: &SurfaceConfig) -> Result<String, String> {
         for b in &l.bindings {
             let act = match &b.action {
                 Action::Param { target } => format!("param {target}"),
+                Action::Component { id } => format!("component {id}"),
                 Action::Speak { target } => format!("speak {target}"),
                 Action::Bank { by } => format!("bank {by}"),
                 Action::WhereAmI => "whereami".into(),

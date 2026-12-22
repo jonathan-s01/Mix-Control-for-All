@@ -392,6 +392,12 @@ pub enum Action {
         /// Parameter path on the surface's device, with placeholders.
         target: String,
     },
+    /// Controls whatever a dashboard component is bound to right now (its first target), so a
+    /// surface follows a screen's selection. Needs the server to have the dashboard loaded.
+    Component {
+        /// The node ID in the dashboard.
+        id: String,
+    },
     /// Speaks a parameter without changing it.
     Speak {
         /// Parameter path, with placeholders.

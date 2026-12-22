@@ -125,6 +125,8 @@ pub struct Server {
     vars: Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
     /// Folder of dashboard files that thin clients can open, beside the config file.
     dashboards_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Dashboards loaded from the config, so surfaces can follow their components.
+    dashboards: Mutex<Vec<sb_ui::Dashboard>>,
 }
 
 impl Server {
@@ -147,6 +149,7 @@ impl Server {
             notices: tokio::sync::broadcast::channel(256).0,
             vars: Mutex::new(std::collections::BTreeMap::new()),
             dashboards_dir: Mutex::new(None),
+            dashboards: Mutex::new(Vec::new()),
         })
     }
 
@@ -162,6 +165,24 @@ impl Server {
     /// Messages for every client (config, lock and variable changes). Surfaces listen too.
     pub fn notices(&self) -> tokio::sync::broadcast::Receiver<Message> {
         self.notices.subscribe()
+    }
+
+    /// Reads dashboard files for surfaces mapped to components. Returns a spoken problem for
+    /// each file that could not be read.
+    pub fn load_dashboards(&self, paths: &[String]) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut all = Vec::new();
+        for p in paths {
+            match std::fs::read_to_string(p) {
+                Ok(t) => match serde_json::from_str::<sb_ui::Dashboard>(&t) {
+                    Ok(d) => all.push(d),
+                    Err(e) => problems.push(format!("Dashboard file {p} is not valid: {e}")),
+                },
+                Err(e) => problems.push(format!("Dashboard file {p} could not be read: {e}")),
+            }
+        }
+        *self.dashboards.lock().unwrap() = all;
+        problems
     }
 
     /// Sets a shared dashboard variable and tells every client, if it changed. The value is
