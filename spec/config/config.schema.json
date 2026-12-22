@@ -76,6 +76,13 @@
     },
     "safety": {
       "$ref": "#/$defs/safety"
+    },
+    "dashboards": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Dashboard JSON files the server reads, so surface bindings of the form component <node id> follow what a screen's component is bound to now."
     }
   },
   "$defs": {
@@ -862,7 +869,8 @@
             "speak",
             "bank",
             "where_am_i",
-            "set_var"
+            "set_var",
+            "component"
           ]
         },
         "target": {
@@ -888,6 +896,10 @@
         "strip": {
           "type": "integer",
           "description": "The strip this binding counts as, instead of the number at the end of the control ID."
+        },
+        "id": {
+          "type": "string",
+          "description": "For component: the dashboard node ID."
         }
       },
       "allOf": [

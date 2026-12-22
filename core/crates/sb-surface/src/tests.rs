@@ -23,6 +23,10 @@ impl World for W {
     fn var(&self, name: &str) -> Option<Value> {
         self.vars.get(name).cloned()
     }
+    fn component_target(&self, id: &str) -> Option<String> {
+        let n = self.vars.get("sel.channel")?.as_number()?;
+        (id == "strip-fader").then(|| format!("ch/{:02}/fader", n as u32))
+    }
 }
 
 fn world() -> W {
@@ -656,4 +660,20 @@ fn feedback_rules_drive_lights_and_text_from_expressions() {
         text::parse(&text::to_text(&cfg).unwrap()).unwrap().feedback,
         cfg.feedback
     );
+}
+
+#[test]
+fn a_binding_can_follow_a_dashboard_component() {
+    let mut w = world();
+    let cfg = text::parse("surface s\ndevice x32\nlayer base\n  fader1 -> component strip-fader\n").unwrap();
+    assert_eq!(text::parse(&text::to_text(&cfg).unwrap()).unwrap(), cfg);
+    let mut s = Surface::new(cfg);
+    assert!(s.is_conditional());
+    // No selection yet: the component has no target, so nothing is set.
+    s.refresh_all(&w);
+    assert!(sets(&s.handle(&ev("fader1", Input::Position(0.5)), &w, 0)).is_empty());
+    w.vars.insert("sel.channel".into(), Value::Number(5.0));
+    let e = s.handle(&ev("fader1", Input::Position(0.5)), &w, 0);
+    assert_eq!(sets(&e).len(), 1);
+    assert!(format!("{e:?}").contains("ch/05/fader"));
 }

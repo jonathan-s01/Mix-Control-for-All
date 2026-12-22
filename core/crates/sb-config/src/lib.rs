@@ -139,6 +139,9 @@ pub struct Config {
     /// Safety settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety: Option<Json>,
+    /// Dashboard files (JSON paths) the server reads, so surfaces can map to their components.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboards: Option<Json>,
 }
 
 impl Default for Config {
@@ -153,6 +156,7 @@ impl Default for Config {
             users: None,
             announcements: None,
             safety: None,
+            dashboards: None,
         }
     }
 }

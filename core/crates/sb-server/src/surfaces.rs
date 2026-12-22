@@ -142,6 +142,31 @@ impl World for EngineWorld<'_> {
         self.server.engine.value(&id)
     }
 
+    fn component_target(&self, id: &str) -> Option<String> {
+        struct VarEnv<'a>(&'a Server);
+        impl sb_ui::Env for VarEnv<'_> {
+            fn get(&self, name: &str) -> Option<sb_ui::Value> {
+                Some(match self.0.vars.lock().unwrap().get(name)? {
+                    serde_json::Value::Bool(b) => sb_ui::Value::Bool(*b),
+                    serde_json::Value::Number(n) => sb_ui::Value::Num(n.as_f64()?),
+                    serde_json::Value::String(t) => sb_ui::Value::Text(t.clone()),
+                    _ => return None,
+                })
+            }
+        }
+        let first = self
+            .server
+            .dashboards
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|d| d.component_targets(id, &VarEnv(self.server)))?
+            .into_iter()
+            .next()?;
+        let prefix = format!("{}:", self.device);
+        Some(first.strip_prefix(&prefix).map_or(first.clone(), String::from))
+    }
+
     fn var(&self, name: &str) -> Option<Value> {
         Some(match self.server.vars.lock().unwrap().get(name)? {
             serde_json::Value::Bool(b) => Value::Bool(*b),

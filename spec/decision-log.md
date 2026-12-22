@@ -303,3 +303,6 @@ The open question in spec/dashboards.md was how the browser gets resolved layout
 - Not built for the web: the editor, kiosk mode, and hardware mapping.
 Reason: spec/dashboards.md 14 step 6, and the owner's request for the same layouts, themes and rules in the browser.
 - 2026-12-22: Added sb-snapshot (whole-system snapshots across devices, spec/modular-av.md). Not yet exposed through server, CLI or apps.
+
+## 2026-12-22: Surface bindings can follow a dashboard component
+A binding `fader1 -> component strip-fader` controls whatever the dashboard node with that ID is bound to right now (its first target, with variables such as the selected channel filled in), so a surface follows a screen's selection with no copy of the mapping. The server reads the dashboards listed under `dashboards` in its config; a variable change refreshes the surface. Only the first target is used, and only the server's surfaces use it (the iPad's direct mode does not load dashboards into the surface yet). Sync between surface and screen: publish and follow already give independent, surface leads, screen leads and both.

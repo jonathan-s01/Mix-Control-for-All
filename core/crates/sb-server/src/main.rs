@@ -281,6 +281,16 @@ fn device_driver(
 /// Starts every surface in the config on the system's MIDI ports.
 fn start_surfaces(server: &Arc<Server>, config: &sb_config::Config) {
     let Ok(json) = serde_json::to_value(config) else { return };
+    let paths: Vec<String> = json
+        .get("dashboards")
+        .and_then(|d| d.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str().map(String::from))
+        .collect();
+    for e in server.load_dashboards(&paths) {
+        println!("{e}");
+    }
     let (surfaces, errors) = sb_server::surfaces::from_config(&json);
     for e in errors {
         println!("{e}");
