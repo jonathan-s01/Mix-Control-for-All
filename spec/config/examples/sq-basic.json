@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "sq",
+      "driver": "sq",
+      "name": "SQ",
+      "host": "192.168.1.80"
+    }
+  ]
+}

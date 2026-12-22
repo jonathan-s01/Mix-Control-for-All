@@ -59,6 +59,18 @@ Behringer WING (sb-driver-wing; fake: sb-driver-mock wing). Written from Behring
 - WG8. Full refresh speed: about 3000 single queries at 300 messages per second takes about 10 seconds. The document describes node requests that return many values at once; not used yet.
 - WG9. Wildcard characters in addresses are reserved by the console and never used by the driver except /*S.
 
+Allen and Heath SQ (sb-driver-allenheath; fake: sb-driver-mock sq). Written from Allen and Heath's "SQ MIDI Protocol" (Issue 5). It is an official document with full parameter tables, so the numbers are probably right, but the behaviour of a real console is unchecked:
+
+- SQ1. Transport: MIDI over TCP to port 51325, sent as a raw byte stream. The driver reads with running status and skips sysex, active sensing and other bytes. Whether the console sends active sensing or anything unprompted is unknown; the driver asks for the LR mute every 2 seconds and calls the console lost after 6 seconds of silence.
+- SQ2. MIDI channel: the driver uses channel 1 for the mixer. The console has a setting for this (Utility, General, MIDI); there is no config field for another channel yet.
+- SQ3. Parameter numbers are computed from the regular reference tables: mutes at MSB 00 (inputs, groups, FX returns, LR, aux, FX sends, matrices), 02 (DCAs) and 04 (mute groups); levels at 40 (to LR and to aux) and 4F (masters, DCAs); pans at 50. A test checks the examples and table corners. Not mapped: input to FX sends, group to aux sends, assignments (on or off per send), matrix sends, aux pans.
+- SQ4. The fader law is the document's "Linear Taper" (the console's default mode). The driver interpolates in dB between the 60 published points, so values between points may be slightly off. If someone switches the console to "Audio Taper" every fader value will be wrong; the driver cannot tell.
+- SQ5. A get returns the same four control changes as a set. Mute is value 1 for muted. Whether the console also echoes a set to the sender is unknown; the driver copes either way.
+- SQ6. The protocol has no names or colours. Strips are spoken as "Input 7", "Group 3", and so on. Names could come from the config file later.
+- SQ7. Scene recall is a bank change then a program change; 300 scenes (blank scenes cannot be recalled). The document says the scene must exist.
+- SQ8. Send rate 200 messages per second is a guess. The full refresh is about 900 gets.
+- SQ9. Meters are not offered (the SQ sends them differently, if at all over MIDI). The Qu, Avantis, dLive, GLD and CQ families use the same transport with different tables and are not built.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).

@@ -28,3 +28,7 @@ path = "src/bin/sb-mock-xair.rs"
 [[bin]]
 name = "sb-mock-wing"
 path = "src/bin/sb-mock-wing.rs"
+
+[[bin]]
+name = "sb-mock-sq"
+path = "src/bin/sb-mock-sq.rs"
