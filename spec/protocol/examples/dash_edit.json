@@ -1,0 +1,11 @@
+{
+  "type": "dash_edit",
+  "req": 2,
+  "action": {
+    "op": {
+      "op": "set_label",
+      "id": "gain",
+      "label": "Preamp"
+    }
+  }
+}

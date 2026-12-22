@@ -264,6 +264,30 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
     },
+    /// Edits a dashboard file on the server (admins only). `action` is one of
+    /// {"duplicate": {source, name}}, {"open": {file}}, {"op": {...}} (an sb-ui edit
+    /// operation), {"undo": true}, {"redo": true}, {"node": {id}}, {"make": {what, ...}},
+    /// {"contrast": {fg, bg, theme}} or {"close": true}. Answered by dash_edited.
+    DashEdit {
+        req: u64,
+        action: Json,
+    },
+    // Server to client.
+    /// Answer to dash_edit: `state` has the file, outline rows, checker sentences and
+    /// whether undo and redo are possible; `said` is a sentence to speak.
+    DashEdited {
+        req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<Json>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<Json>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made: Option<Json>,
+    },
     /// Answer to dash_list.
     DashItems {
         builtins: Vec<Json>,

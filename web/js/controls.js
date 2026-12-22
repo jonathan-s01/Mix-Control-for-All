@@ -58,6 +58,33 @@ export function confirmDialog(text) {
   });
 }
 
+/** Asks for a line of text. Resolves to the text, or undefined if cancelled. */
+export function askText(title, label, initial = "") {
+  return openDialog(title, (d, close) => {
+    const input = el("input", { id: "ask", autocomplete: "off", autofocus: true });
+    input.value = initial;
+    d.append(
+      el(
+        "form",
+        {
+          onsubmit: (e) => {
+            e.preventDefault();
+            close(input.value.trim() || undefined);
+          },
+        },
+        el("label", { for: "ask" }, label),
+        input,
+        el(
+          "div",
+          { class: "row" },
+          el("button", { type: "button", onclick: () => close() }, "Cancel"),
+          el("button", { type: "submit", class: "primary" }, "OK"),
+        ),
+      ),
+    );
+  });
+}
+
 const EXAMPLES = {
   db: "For example -6, or 2.5.",
   pan: "For example L30, right 50, or centre.",

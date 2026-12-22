@@ -204,6 +204,9 @@ export class Client {
       case "dash_items":
         this.settleDash("items", m);
         break;
+      case "dash_edited":
+        this.settleDash(`edit${m.req}`, m);
+        break;
       case "dash_resolved":
         this.settleDash(m.req, m);
         break;
@@ -241,6 +244,12 @@ export class Client {
       variables: variables ?? {},
       pages: pages ?? {},
     });
+  }
+
+  /** Edits a dashboard file on the server (admins). See DashEdit in the protocol. */
+  dashEdit(action) {
+    const req = ++this.lastDash;
+    return this.dashRequest(`edit${req}`, { type: "dash_edit", req, action });
   }
 
   dashRequest(key, message) {

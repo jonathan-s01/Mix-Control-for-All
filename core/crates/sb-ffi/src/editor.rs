@@ -6,7 +6,7 @@
 
 use std::sync::Mutex;
 
-use sb_ui::{Dashboard, Editor, NodeKind, Op, ThemeSet};
+use sb_ui::{Dashboard, Editor, Op, ThemeSet};
 
 use crate::{SwitchboardError, fail};
 
@@ -46,80 +46,17 @@ pub struct KindInfo {
     pub interactive: bool,
 }
 
-fn about(k: NodeKind) -> &'static str {
-    use NodeKind::*;
-    match k {
-        Stack => "Lays items out in a row or a column.",
-        Grid => "Lays items out in columns and rows.",
-        Flow => "Lays items out in a line that wraps.",
-        Canvas => "Places items at exact positions.",
-        Scroll => "Scrolls its items.",
-        Pager => "Swipeable pages.",
-        Tabs => "A tab bar over one visible page.",
-        Layer => "Stacks items on top of each other, such as a popup.",
-        Group => "A labelled group. Screen readers treat it as a heading.",
-        Fader => "A slider for a level or a number, vertical or sideways.",
-        Knob => "A rotary control for a number.",
-        Button => "Runs an action once.",
-        Toggle => "An on and off switch.",
-        Selector => "Chooses one of several options.",
-        Display => "A live number or text readout.",
-        Indicator => "A large tile showing a colour, number or word for a state.",
-        Meter => "A level meter.",
-        EqGraph => "An equaliser graph with its bands.",
-        DynamicsCurve => "A compressor or gate curve.",
-        XyPad => "Sets two values at once.",
-        SceneList => "Recalls scenes or cues.",
-        Strip => "A whole channel strip: name, mute, solo, fader and meter.",
-        Label => "Fixed or live text.",
-        Image => "A picture.",
-        Spacer => "An empty cell.",
-        Divider => "A dividing line.",
-    }
-}
-
-const ALL: [NodeKind; 26] = {
-    use NodeKind::*;
-    [
-        Stack,
-        Grid,
-        Flow,
-        Canvas,
-        Scroll,
-        Pager,
-        Tabs,
-        Layer,
-        Group,
-        Fader,
-        Knob,
-        Button,
-        Toggle,
-        Selector,
-        Display,
-        Indicator,
-        Meter,
-        EqGraph,
-        DynamicsCurve,
-        XyPad,
-        SceneList,
-        Strip,
-        Label,
-        Image,
-        Spacer,
-        Divider,
-    ]
-};
-
 /// The palette of things that can be added, in the order to list them.
 #[uniffi::export]
 pub fn dashboard_kinds() -> Vec<KindInfo> {
-    ALL.iter()
+    sb_ui::kinds()
+        .into_iter()
         .map(|k| KindInfo {
-            kind: k.name(),
-            name: k.name().replace('_', " "),
-            about: about(*k).into(),
-            container: k.is_container(),
-            interactive: k.is_interactive(),
+            kind: k.kind,
+            name: k.name,
+            about: k.about,
+            container: k.container,
+            interactive: k.interactive,
         })
         .collect()
 }
@@ -127,12 +64,7 @@ pub fn dashboard_kinds() -> Vec<KindInfo> {
 /// A new item of this kind as JSON, ready to give to an add operation.
 #[uniffi::export]
 pub fn dashboard_new_node(kind: String, label: String) -> Result<String, SwitchboardError> {
-    let k: NodeKind = serde_json::from_value(serde_json::Value::String(kind.clone()))
-        .map_err(|_| fail(format!("There is no kind of item called {kind}.")))?;
-    let mut n = sb_ui::Node::new(&sb_ui::unique_id(&Dashboard::empty(), &label), k);
-    if !label.trim().is_empty() {
-        n.label = Some(label);
-    }
+    let n = sb_ui::new_node(&kind, &label).ok_or_else(|| fail(format!("There is no kind of item called {kind}.")))?;
     serde_json::to_string(&n).map_err(|e| fail(e.to_string()))
 }
 
@@ -203,50 +135,13 @@ impl DashboardEditor {
     /// Its IDs are free in this dashboard.
     pub fn new_view(&self, title: String) -> String {
         let g = self.inner.lock().expect("editor lock");
-        let d = g.dashboard();
-        let views: Vec<&str> = d
-            .screens
-            .iter()
-            .flat_map(|s| s.views.iter().map(|v| v.id.as_str()))
-            .collect();
-        let base = sb_ui::unique_id(d, &title);
-        let mut id = base.clone();
-        let mut k = 2;
-        while views.contains(&id.as_str()) {
-            id = format!("{base}-{k}");
-            k += 1;
-        }
-        let mut root = sb_ui::Node::new(&sb_ui::unique_id(d, &format!("{title} items")), NodeKind::Stack);
-        root.props.insert("direction".into(), serde_json::json!("column"));
-        serde_json::to_string(&sb_ui::View {
-            id,
-            title,
-            root,
-            styles: vec![],
-        })
-        .expect("view to JSON")
+        serde_json::to_string(&sb_ui::new_view(g.dashboard(), &title)).expect("view to JSON")
     }
 
     /// A new screen with this name and one view, as JSON for add_screen.
     pub fn new_screen(&self, name: String) -> String {
-        let view: sb_ui::View = serde_json::from_str(&self.new_view("Main".into())).expect("view");
         let g = self.inner.lock().expect("editor lock");
-        let d = g.dashboard();
-        let mut id = sb_ui::unique_id(&Dashboard::empty(), &name);
-        let mut k = 2;
-        while d.screens.iter().any(|s| s.id == id) {
-            id = format!("{}-{k}", sb_ui::unique_id(&Dashboard::empty(), &name));
-            k += 1;
-        }
-        serde_json::to_string(&sb_ui::Screen {
-            id,
-            name,
-            theme: None,
-            clients: vec![],
-            views: vec![view],
-            styles: vec![],
-        })
-        .expect("screen to JSON")
+        serde_json::to_string(&sb_ui::new_screen(g.dashboard(), &name)).expect("screen to JSON")
     }
 
     /// The dashboard's name.
@@ -306,92 +201,19 @@ impl DashboardEditor {
     /// The outline, in reading order: each screen, its views, and every item inside.
     pub fn outline(&self) -> Vec<OutlineRow> {
         let g = self.inner.lock().expect("editor lock");
-        let d = g.dashboard();
-        let mut rows = vec![];
-        for s in &d.screens {
-            rows.push(OutlineRow {
-                row: "screen".into(),
-                screen: s.id.clone(),
-                view: String::new(),
-                id: String::new(),
-                depth: 0,
-                kind: String::new(),
-                container: true,
-                spoken: format!(
-                    "Screen {}, {} view{}",
-                    s.name,
-                    s.views.len(),
-                    if s.views.len() == 1 { "" } else { "s" }
-                ),
-            });
-            for v in &s.views {
-                rows.push(OutlineRow {
-                    row: "view".into(),
-                    screen: s.id.clone(),
-                    view: v.id.clone(),
-                    id: String::new(),
-                    depth: 1,
-                    kind: String::new(),
-                    container: true,
-                    spoken: format!("View {}", v.title),
-                });
-                walk(&v.root, 2, 1, 1, &s.id, &v.id, &mut rows);
-            }
-        }
-        rows
-    }
-}
-
-fn walk(n: &sb_ui::Node, depth: u32, pos: usize, of: usize, screen: &str, view: &str, rows: &mut Vec<OutlineRow>) {
-    let kind = n.kind.name().replace('_', " ");
-    let mut parts = vec![match &n.label {
-        Some(l) if !l.is_empty() => format!("{kind} {l}"),
-        _ => format!("{kind}, no label"),
-    }];
-    match &n.size {
-        Some(sb_ui::SizeSpec::Named(s)) => parts.push(format!("{s:?}").to_lowercase()),
-        Some(sb_ui::SizeSpec::Points(p)) => parts.push(format!("{p} points")),
-        None => {}
-    }
-    if n.style != sb_ui::Style::default() {
-        parts.push("own style".into());
-    }
-    if n.repeat.is_some() {
-        parts.push("repeats over a group".into());
-    }
-    if let Some(b) = &n.bind {
-        parts.push(format!(
-            "bound to {} target{}",
-            b.targets.len(),
-            if b.targets.len() == 1 { "" } else { "s" }
-        ));
-    } else if n.kind.is_interactive() {
-        parts.push("not bound".into());
-    }
-    if n.visible.is_some() {
-        parts.push("shows on a condition".into());
-    }
-    if n.kind.is_container() {
-        parts.push(format!(
-            "{} item{} inside",
-            n.children.len(),
-            if n.children.len() == 1 { "" } else { "s" }
-        ));
-    }
-    parts.push(format!("position {pos} of {of}"));
-    rows.push(OutlineRow {
-        row: "node".into(),
-        screen: screen.into(),
-        view: view.into(),
-        id: n.id.clone(),
-        depth,
-        kind: n.kind.name(),
-        container: n.kind.is_container(),
-        spoken: parts.join(", "),
-    });
-    let len = n.children.len();
-    for (i, c) in n.children.iter().enumerate() {
-        walk(c, depth + 1, i + 1, len, screen, view, rows);
+        sb_ui::outline(g.dashboard())
+            .into_iter()
+            .map(|r| OutlineRow {
+                row: r.row,
+                screen: r.screen,
+                view: r.view,
+                id: r.id,
+                depth: r.depth,
+                kind: r.kind,
+                container: r.container,
+                spoken: r.spoken,
+            })
+            .collect()
     }
 }
 

@@ -24,7 +24,7 @@ The page uses plain http, so use it only on a network you trust, as with the app
 - Other devices, such as Home Assistant and lighting, as a plain list of controls.
 - Announcements through the screen reader, or aloud with the browser's own voice.
 - A choice of full strips, or compact strips with one slider per channel.
-- Dashboards: the built-in layouts (traditional faders, focus, sends on fader, scenes, surface HUD) and any dashboard file in the server's dashboards folder, with the same themes as the iPad app (high contrast, yellow on black, light sensitive and more), selected channel and bank controls, and rules. The server works out each view, so changes to a layout take a moment to show. Open them from Dashboards in the navigation. Not in the web client: the editor, kiosk mode and hardware mapping.
+- Dashboards: the built-in layouts (traditional faders, focus, sends on fader, scenes, surface HUD) and any dashboard file in the server's dashboards folder, with the same themes as the iPad app (high contrast, yellow on black, light sensitive and more), selected channel and bank controls, and rules. The server works out each view, so changes to a layout take a moment to show. Open them from Dashboards in the navigation. Admins can make a copy of a dashboard and edit it from lists and forms, with undo, redo and a spoken result for every change. Kiosk mode (Settings, Kiosk mode setup) turns a browser into a wall panel. Not in the web client: graphs for EQ and dynamics, a drag canvas, and hardware mapping.
 
 ## Review checklist
 

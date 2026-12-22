@@ -5,8 +5,10 @@
 
 import { Announcer } from "./announcer.js";
 import { Client, splitId } from "./client.js";
-import { Controls, el } from "./controls.js";
+import { Controls, askText, el } from "./controls.js";
 import { DashboardPage } from "./dashboard.js";
+import { EditorPage } from "./editor.js";
+import { Idle, checkPin, kioskAddress, loadKiosk, pinProblem, saveKiosk, setPin } from "./kiosk.js";
 import { sourceKey, sourceOf } from "./dashlayout.js";
 import { pages, sendsOf, stripFor, stripLabel } from "./pages.js";
 
@@ -57,6 +59,11 @@ const client = new Client({
 });
 const app = { client, announcer, settings, saveSettings };
 
+/** Kiosk mode: kept in this browser. While it is on, nothing but its dashboard can be reached. */
+const kiosk = loadKiosk();
+let idle = null;
+let wakeLock = null;
+
 /** The dashboard on screen now, if any, and what the server offers (loaded once). */
 let dash = null;
 let dashItems = null;
@@ -100,7 +107,25 @@ const setTitle = (text) => {
 
 async function loadDashboards() {
   dashItems ??= await client.dashList();
+  app.dashThemes = dashItems.themes;
   return dashItems;
+}
+
+const isAdmin = () => client.role === "admin";
+
+/** Makes a copy of a dashboard on the server for editing, and opens the editor on it. */
+async function copyToEdit(source, suggested) {
+  const name = await askText("Make my own copy", "Name for your copy", suggested);
+  if (!name) return;
+  try {
+    const r = await client.dashEdit({ duplicate: { source, name } });
+    if (r.error) throw new Error(r.error);
+    dashItems = null;
+    announcer.say(r.said);
+    location.hash = address("edit", r.state.file);
+  } catch (e) {
+    announcer.say(e.message, { urgent: true });
+  }
 }
 
 /** Every dashboard the server offers, and a theme to see them in. */
@@ -116,12 +141,23 @@ function dashboardsScreen() {
           el("a", { href: address("dash", key), "data-key": `dash ${key}` }, name),
           about && el("p", { class: "about" }, about),
         );
+      const copy = (source, name) =>
+        isAdmin() &&
+        el("button", { type: "button", "data-key": `copy ${sourceKey(source)}`, onclick: () => copyToEdit(source, `My ${name}`) }, `Make my own copy of ${name} to edit`);
       const built = items.builtins.flatMap((b) =>
-        mixers().map((d) =>
-          link(sourceKey({ builtin: b.id, device: d.id }), mixers().length > 1 ? `${b.name}, ${d.name}` : b.name, b.about),
-        ),
+        mixers().map((d) => {
+          const source = { builtin: b.id, device: d.id };
+          const name = mixers().length > 1 ? `${b.name}, ${d.name}` : b.name;
+          const li = link(sourceKey(source), name, b.about);
+          li.append(copy(source, name) || "");
+          return li;
+        }),
       );
-      const files = items.files.map((f) => link(sourceKey({ file: f.file }), f.name, f.file));
+      const files = items.files.map((f) => {
+        const li = link(sourceKey({ file: f.file }), f.name, f.file);
+        if (isAdmin()) li.append(el("a", { href: address("edit", f.file), class: "linkbutton", "data-key": `edit ${f.file}` }, `Edit ${f.name}`));
+        return li;
+      });
       host.replaceChildren(
         el("h2", {}, "Built in"),
         built.length ? el("ul", { class: "links" }, ...built) : el("p", {}, "No mixer is connected, so the built-in dashboards have nothing to show."),
@@ -135,6 +171,128 @@ function dashboardsScreen() {
   return ["Dashboards", host];
 }
 
+/** Choosing a dashboard and a PIN for a wall panel. */
+function kioskScreen() {
+  const host = el("div", {}, el("p", { role: "status" }, "Loading the dashboards."));
+  loadDashboards()
+    .then((items) => {
+      const mixers = client.devices.filter((d) => pages(client.trees.get(d.id)).some((p) => p.id === "inputs"));
+      const options = [
+        ...items.builtins.flatMap((b) => mixers.map((d) => [sourceKey({ builtin: b.id, device: d.id }), mixers.length > 1 ? `${b.name}, ${d.name}` : b.name])),
+        ...items.files.map((f) => [sourceKey({ file: f.file }), f.name]),
+      ];
+      const pick = el("select", { id: "k-source", "data-key": "kiosk source" }, ...options.map(([v, t]) => el("option", { value: v }, t)));
+      pick.value = kiosk.source || options[0]?.[0] || "";
+      const text = (id, label, value, hint, key) => {
+        const input = el("input", { id, "aria-describedby": `${id}-h`, "data-key": key, autocomplete: "off" });
+        input.value = value;
+        return [input, el("div", { class: "field" }, el("label", { for: id }, label), input, el("p", { id: `${id}-h`, class: "hint" }, hint))];
+      };
+      const [screenIn, screenBox] = text("k-screen", "Screen to show", kiosk.screen, "Leave empty for the dashboard's first screen.", "kiosk screen");
+      const [homeIn, homeBox] = text("k-home", "Home view", kiosk.home, "The view to return to when idle. Leave empty for the first.", "kiosk home");
+      const [idleIn, idleBox] = text("k-idle", "Seconds idle before returning home", String(kiosk.idleSeconds), "0 means never.", "kiosk idle");
+      const dim = el("input", { type: "checkbox", id: "k-dim", "data-key": "kiosk dim" });
+      dim.checked = kiosk.dim;
+      const [pinIn, pinBox] = text("k-pin", kiosk.pin ? "New PIN, or leave empty to keep the one you have" : "PIN to leave kiosk mode", "", "4 to 12 digits.", "kiosk pin");
+      pinIn.setAttribute("type", "password");
+      pinIn.setAttribute("inputmode", "numeric");
+      pinIn.setAttribute("autocomplete", "new-password");
+      const error = el("p", { role: "alert", class: "error" });
+      const start = () => {
+        const typed = pinIn.value.trim();
+        const bad = typed || !kiosk.pin ? pinProblem(typed) : "";
+        if (!pick.value) return void (error.textContent = "There is no dashboard to show.");
+        if (bad) return void (error.textContent = bad);
+        const seconds = Number(idleIn.value);
+        if (!Number.isFinite(seconds) || seconds < 0) return void (error.textContent = "Seconds idle must be 0 or more.");
+        Object.assign(kiosk, { source: pick.value, screen: screenIn.value.trim(), home: homeIn.value.trim(), idleSeconds: seconds, dim: dim.checked, enabled: true });
+        if (typed) setPin(kiosk, typed, crypto.getRandomValues(new Uint8Array(8)).reduce((a, b) => a + b.toString(16).padStart(2, "0"), ""));
+        saveKiosk(kiosk);
+        applyKiosk();
+        announcer.say("Kiosk mode is on. To leave it, use the Leave kiosk mode button and enter the PIN.");
+        location.hash = kioskAddress(kiosk);
+        draw({ moved: true });
+      };
+      const form = el("form", { onsubmit: (e) => (e.preventDefault(), start()) });
+      form.append(
+        el("p", {}, "A wall panel shows one dashboard, full screen. Nobody can leave it without the PIN. Idle returns to the home view and can dim the screen. The PIN lives in this browser only, so also lock the device to the browser."),
+        el("div", { class: "field" }, el("label", { for: "k-source" }, "Dashboard"), pick),
+        screenBox,
+        homeBox,
+        idleBox,
+        el("div", { class: "check" }, el("label", {}, dim, "Dim the screen when idle")),
+        pinBox,
+        error,
+        el("button", { type: "submit", class: "primary", "data-key": "kiosk start" }, "Start kiosk mode"),
+      );
+      host.replaceChildren(form);
+    })
+    .catch((e) => host.replaceChildren(el("p", { role: "alert", class: "error" }, e.message)));
+  return ["Kiosk mode setup", host];
+}
+
+/** Asks for the PIN, and leaves kiosk mode if it is right. */
+async function leaveKiosk() {
+  const pin = await askText("Leave kiosk mode", "PIN");
+  if (pin === undefined) return;
+  if (!checkPin(kiosk, pin)) {
+    announcer.say("That PIN is not right.", { urgent: true });
+    return;
+  }
+  kiosk.enabled = false;
+  saveKiosk(kiosk);
+  applyKiosk();
+  announcer.say("Kiosk mode is off.");
+  location.hash = address("settings");
+}
+
+/** Turns the kiosk's page-level behaviour on or off to match the setting. */
+function applyKiosk() {
+  document.body.classList.toggle("kiosk", kiosk.enabled);
+  idle?.stop();
+  idle = null;
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+  $("kiosk-leave").hidden = !kiosk.enabled;
+  if (!kiosk.enabled) {
+    document.body.classList.remove("dim");
+    return;
+  }
+  idle = new Idle({
+    seconds: kiosk.idleSeconds,
+    onIdle: () => {
+      if (kiosk.dim) document.body.classList.add("dim");
+      const home = kioskAddress(kiosk);
+      if (location.hash !== home) location.hash = home;
+    },
+    onWake: () => document.body.classList.remove("dim"),
+  });
+  navigator.wakeLock?.request("screen").then((l) => (wakeLock = l)).catch(() => {});
+}
+
+/** While kiosk mode is on, only its dashboard may be shown. */
+function kioskGuard() {
+  if (!kiosk.enabled) return false;
+  const [first, key] = route();
+  if (first === "dash" && key === kiosk.source) return false;
+  location.hash = kioskAddress(kiosk);
+  return true;
+}
+
+/** The list-based editor for a dashboard file on the server. */
+function editScreen() {
+  const [, file] = route();
+  const host = el("div", { class: "dash-host" });
+  if (!isAdmin()) return ["Edit dashboard", el("p", {}, "Only an admin can edit dashboards. Ask for this device to be made an admin.")];
+  loadDashboards()
+    .then(() => {
+      dash = new EditorPage(app, { file: file ?? "", host, title: setTitle });
+      return dash.start();
+    })
+    .catch((e) => host.replaceChildren(el("p", { role: "alert", class: "error" }, e.message)));
+  return ["Edit dashboard", host];
+}
+
 /** One dashboard. The server resolves the view; the page draws it. */
 function dashboardScreen() {
   const [, key, screenId, viewId] = route();
@@ -144,6 +302,9 @@ function dashboardScreen() {
   const go = (s, v) => (location.hash = address("dash", key, s, v));
   loadDashboards()
     .then((items) => {
+      if (source.file && isAdmin() && !kiosk.enabled) {
+        host.before(el("p", {}, el("a", { href: address("edit", source.file), "data-key": "edit this" }, "Edit this dashboard")));
+      }
       dash = new DashboardPage(app, { source, screen: screenId ?? "", view: viewId ?? "", go, title: setTitle, host, themes: items.themes });
       return dash.start();
     })
@@ -268,6 +429,8 @@ function settingsScreen() {
       ...key("V", "Speak the peak level"),
       ...key("J and K", "Next and previous channel"),
     ),
+    el("h2", {}, "Wall panel"),
+    el("ul", { class: "links" }, linkItem("Kiosk mode setup", ["kiosk"])),
     el("h2", {}, "This browser"),
     el("button", { type: "button", "data-key": "unpair", onclick: unpair }, "Forget this pairing"),
     el("p", {}, "You will need a new pairing code from the server to connect again."),
@@ -335,6 +498,8 @@ function screen() {
   if (first === "messages") return messagesScreen();
   if (first === "dashboards") return dashboardsScreen();
   if (first === "dash") return dashboardScreen();
+  if (first === "edit") return editScreen();
+  if (first === "kiosk") return kioskScreen();
   const device = client.devices.find((d) => d.id === first);
   const tree = device && client.trees.get(first);
   if (!tree) return homeScreen();
@@ -368,6 +533,7 @@ function navigation() {
  * reader says where you are; after a redraw it goes back to the control it was on.
  */
 function draw({ moved = false } = {}) {
+  if (client.state !== "pairing" && kioskGuard()) return;
   const [first] = route();
   dash?.stop();
   dash = null;
@@ -449,4 +615,6 @@ $("skip").addEventListener("click", (e) => {
   $("title").focus();
 });
 
+$("kiosk-leave").addEventListener("click", leaveKiosk);
+applyKiosk();
 client.connect();

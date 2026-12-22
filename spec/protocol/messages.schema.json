@@ -120,6 +120,12 @@
     },
     {
       "$ref": "#/$defs/snapshot_reply"
+    },
+    {
+      "$ref": "#/$defs/dash_edit"
+    },
+    {
+      "$ref": "#/$defs/dash_edited"
     }
   ],
   "$defs": {
@@ -1193,6 +1199,61 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "dash_edit": {
+      "description": "Client to server (admins only): edit a dashboard file on the server. action is one of {duplicate: {source, name}}, {open: {file}}, {op: {...}} (an sb-ui edit operation), {undo: true}, {redo: true}, {node: {id}}, {make: {what, ...}}, {contrast: {fg, bg, theme}} or {close: true}. Answered by dash_edited.",
+      "type": "object",
+      "required": [
+        "type",
+        "req",
+        "action"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_edit"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "type": "object"
+        }
+      }
+    },
+    "dash_edited": {
+      "description": "Server to client: the answer to dash_edit. state has the file, outline rows, checker sentences and whether undo and redo are possible. said is a sentence to speak. A change that leaves errors is kept in the session but not saved, and said says so.",
+      "type": "object",
+      "required": [
+        "type",
+        "req"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "dash_edited"
+        },
+        "req": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "said": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "state": {
+          "type": "object"
+        },
+        "node": {
+          "type": "object"
+        },
+        "made": {
+          "type": "object"
         }
       }
     }
