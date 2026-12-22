@@ -48,6 +48,20 @@ final class SwitchboardUITests: XCTestCase {
         return strip
     }
 
+    /// Writes every audit issue in full to the log, and a screenshot of the screen to the folder
+    /// named by SWITCHBOARD_AUDIT_DIR when it is set, so a failure can be measured afterwards.
+    private static var issueCount = 0
+    private static func logIssue(_ issue: XCUIAccessibilityAuditIssue, app: XCUIApplication) {
+        issueCount += 1
+        let el = issue.element
+        NSLog("AUDITISSUE #%d type=%d compact=%@ detail=%@ label=%@ frame=%@", issueCount, Int(issue.auditType.rawValue),
+              issue.compactDescription, issue.detailedDescription, el?.label ?? "none", el.map { "\($0.frame)" } ?? "none")
+        if let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {
+            let url = URL(fileURLWithPath: dir).appendingPathComponent("issue-\(issueCount).png")
+            try? app.screenshot().pngRepresentation.write(to: url)
+        }
+    }
+
     /// Runs Xcode's accessibility audit, naming the element at fault.
     ///
     /// `clipped` names values in menus that the system shortens at the largest text sizes.
@@ -60,6 +74,7 @@ final class SwitchboardUITests: XCTestCase {
         faint: [String] = []
     ) throws {
         try app.performAccessibilityAudit(for: types) { issue in
+            Self.logIssue(issue, app: app)
             if issue.auditType == .textClipped, clipped.contains(issue.element?.label ?? "") { return true }
             if issue.auditType == .contrast, faint.contains(issue.element?.label ?? "") { return true }
             // A row only partly on screen has too few pixels to judge; it passes once scrolled to.

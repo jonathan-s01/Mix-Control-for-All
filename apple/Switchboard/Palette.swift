@@ -26,3 +26,35 @@ enum Palette {
         solo ? .black : .white
     }
 }
+
+/// The Done button of a sheet, drawn on an opaque fill. The system's own see-through button
+/// background lets whatever is behind the sheet change the contrast, which Xcode's audit
+/// reports as low contrast on the Done label.
+struct DoneToolbar: ToolbarContent {
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .cancellationAction) { DoneButton(action: action) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .cancellationAction) { DoneButton(action: action) }
+        }
+    }
+}
+
+private struct DoneButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Done")
+                .foregroundStyle(Palette.accent)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background(Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground)))
+                .overlay(Capsule().strokeBorder(Color(uiColor: .separator), lineWidth: 1))
+        }
+        .accessibilityLabel("Done")
+    }
+}

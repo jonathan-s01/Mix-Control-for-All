@@ -227,7 +227,7 @@ struct AddControlSheet: View {
             .searchable(text: $search, prompt: "Search by name")
             .navigationTitle("Add to \(section.title)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { DoneToolbar { dismiss() } }
             .onChange(of: model.customPanels) { _, _ in
                 if model.learnTarget == nil { dismiss() }
             }

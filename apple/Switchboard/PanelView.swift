@@ -337,13 +337,13 @@ struct CompactStripRow: View {
         .sheet(isPresented: $channelStrip) {
             NavigationStack {
                 ChannelStripView(strip: strip)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                    .toolbar { DoneToolbar { channelStrip = false } }
             }
         }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sends = nil } } }
+                    .toolbar { DoneToolbar { sends = nil } }
             }
         }
     }
@@ -455,7 +455,7 @@ struct ExpandedStripRow: View {
                 .sheet(isPresented: $channelStrip) {
                     NavigationStack {
                         ChannelStripView(strip: strip)
-                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                            .toolbar { DoneToolbar { channelStrip = false } }
                     }
                 }
             }
@@ -641,7 +641,7 @@ struct StripDetails: View {
                 }
             }
             .navigationTitle("\(strip.name), \(strip.numberLabel)")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { DoneToolbar { dismiss() } }
         }
     }
 }

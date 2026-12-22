@@ -877,14 +877,14 @@ struct StripNode: View {
             if let strip {
                 NavigationStack {
                     ChannelStripView(strip: strip)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { channelStrip = false } } }
+                        .toolbar { DoneToolbar { channelStrip = false } }
                 }
             }
         }
         .sheet(item: $sends) { page in
             NavigationStack {
                 PageView(page: page)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sends = nil } } }
+                    .toolbar { DoneToolbar { sends = nil } }
             }
         }
     }
