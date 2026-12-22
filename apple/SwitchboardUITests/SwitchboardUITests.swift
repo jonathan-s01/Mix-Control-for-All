@@ -740,6 +740,95 @@ final class SwitchboardUITests: XCTestCase {
         deleteLayout(app, name: name)
     }
 
+    // MARK: Mappings
+
+    private func openMappings(_ app: XCUIApplication) {
+        let row = app.buttons["mappings"]
+        var tries = 0
+        while tries < 14, !(row.exists && row.isHittable) {
+            // On iPhone the sidebar is its own screen: go back to it first.
+            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists || app.buttons["Hide Sidebar"].exists || tries > 0 && !app.navigationBars.buttons["BackButton"].exists
+            let back = app.navigationBars.buttons.firstMatch
+            if !sidebar, back.exists, back.isHittable {
+                back.tap()
+            } else {
+                // Drag up in the sidebar column: the left edge on iPad, the screen on iPhone.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.75))
+                from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)))
+            }
+            tries += 1
+            usleep(300_000)
+        }
+        waitHittable(row, "The Mappings row")
+        row.tap()
+        XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 10), "The Mappings screen did not open.")
+    }
+
+    private func tapMapping(_ app: XCUIApplication, _ id: String) {
+        let b = app.buttons[id]
+        var tries = 0
+        while tries < 6, !(b.exists && b.isHittable) { app.swipeUp(); tries += 1 }
+        waitHittable(b, id)
+        b.tap()
+    }
+
+    /// New from default, check, break it, check again, save, duplicate, delete both.
+    func testMappingsNewDuplicateCheckDelete() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        openMappings(app)
+        app.buttons["newMapping"].tap()
+        let text = app.textViews["mappingText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The editor did not open.")
+        let stem = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'new-mapping'")).firstMatch.identifier
+        XCTAssertFalse(stem.isEmpty)
+        app.buttons["checkMapping"].tap()
+        XCTAssertTrue(app.staticTexts["No problems found."].waitForExistence(timeout: 5), "The default mapping did not check clean.")
+        // Break it.
+        text.tap()
+        text.typeText("\nwibble wobble\n")
+        app.buttons["checkMapping"].tap()
+        let bad = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Line '")).firstMatch
+        XCTAssertTrue(bad.waitForExistence(timeout: 5), "The error does not name a line.")
+        app.buttons["saveMapping"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved, but'")).firstMatch.waitForExistence(timeout: 5), "Saving with errors did not say so.")
+        goBack(app)
+        XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 5))
+        tapMapping(app, "duplicateMapping \(stem)")
+        let copy = "\(stem)-copy"
+        XCTAssertTrue(app.buttons["editMapping \(copy)"].waitForExistence(timeout: 5), "The copy is not listed.")
+        for name in [copy, stem] {
+            tapMapping(app, "deleteMapping \(name)")
+            let confirm = app.buttons["Delete mapping"]
+            waitHittable(confirm, "The delete confirmation")
+            confirm.tap()
+            XCTAssertTrue(app.buttons["editMapping \(name)"].waitForNonExistence(timeout: 5), "\(name) is still listed.")
+        }
+    }
+
+    func testMappingsAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        openMappings(app)
+        let hide = app.buttons["Hide Sidebar"]
+        if hide.exists, hide.isHittable { hide.tap() }
+        sleep(1)
+        app.buttons["newMapping"].tap()
+        XCTAssertTrue(app.textViews["mappingText"].waitForExistence(timeout: 10))
+        let stem = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'new-mapping'")).firstMatch.identifier
+        app.buttons["checkMapping"].tap()
+        sleep(1)
+        try audit(app)
+        goBack(app)
+        XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 5))
+        sleep(1)
+        try audit(app)
+        tapMapping(app, "deleteMapping \(stem)")
+        let confirm = app.buttons["Delete mapping"]
+        waitHittable(confirm, "The delete confirmation")
+        confirm.tap()
+    }
+
     // MARK: Graphs
 
     /// The EQ graph and compressor curve: each graph is one element with the whole picture in
