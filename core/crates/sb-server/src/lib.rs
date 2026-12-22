@@ -321,7 +321,9 @@ impl Server {
     }
 
     async fn pair(&self, conn: &mut Connection, client_id: &str, device_name: &str) -> Option<Role> {
-        if !self.pairing_guard.lock().unwrap().allow_prompt() {
+        // A fixed code exists only for automated tests, which pair again and again.
+        let fixed = self.fixed_code.lock().unwrap().is_some();
+        if !fixed && !self.pairing_guard.lock().unwrap().allow_prompt() {
             let _ = conn.tx.send(Message::error(
                 "pairing_busy",
                 "Too many pairing attempts. Wait a few minutes and try again.",
@@ -373,7 +375,7 @@ impl Server {
                 }
                 Ok(Message::Pair { .. }) => {
                     left -= 1;
-                    let locked = self.pairing_guard.lock().unwrap().fail();
+                    let locked = !fixed && self.pairing_guard.lock().unwrap().fail();
                     if locked || left == 0 {
                         let _ = conn.tx.send(Message::error(
                             "pairing_failed",
