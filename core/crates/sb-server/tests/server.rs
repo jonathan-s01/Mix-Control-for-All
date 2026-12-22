@@ -270,6 +270,58 @@ async fn viewers_cannot_change_anything() {
 }
 
 #[tokio::test]
+async fn viewers_get_an_answer_when_snapshot_or_setup_is_refused() {
+    use sb_sync::client::ClientEvent;
+    let rig = rig().await;
+    let admin = paired(&rig, "admin").await;
+    drop(admin);
+    let v = paired(&rig, "viewer").await;
+    let token = v.new_token.clone().unwrap();
+    drop(v);
+    rig.server
+        .clients
+        .lock()
+        .unwrap()
+        .set_role("viewer", Role::Viewer)
+        .unwrap();
+    let Handshake::Ready(mut v) = SyncClient::connect(opts(&rig, "viewer", Some(token))).await.unwrap() else {
+        panic!()
+    };
+    v.client
+        .send(sb_sync::Message::SnapshotCmd {
+            req: 7,
+            action: "save".into(),
+            name: "x".into(),
+            scope: None,
+        })
+        .unwrap();
+    v.client
+        .send(sb_sync::Message::WizardCmd {
+            req: 8,
+            action: "start".into(),
+            text: String::new(),
+        })
+        .unwrap();
+    let (mut snap, mut wiz) = (None, None);
+    while snap.is_none() || wiz.is_none() {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), v.events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            ClientEvent::Snapshot { req, ok, text, .. } => snap = Some((req, ok, text)),
+            ClientEvent::Wizard(sb_sync::Message::WizardReply { req, ok, message, .. }) => {
+                wiz = Some((req, ok, message))
+            }
+            _ => {}
+        }
+    }
+    let said = "This device can only view. Ask an admin to change its role.";
+    assert_eq!(snap.unwrap(), (7, false, said.to_string()));
+    assert_eq!(wiz.unwrap(), (8, false, said.to_string()));
+}
+
+#[tokio::test]
 async fn incompatible_protocol_is_refused_with_a_clear_message() {
     let rig = rig().await;
     let mut conn = sb_sync::transport::connect(&rig.url).await.unwrap();

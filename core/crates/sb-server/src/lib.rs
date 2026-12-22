@@ -12,6 +12,9 @@ pub mod hardware;
 #[cfg(feature = "midi")]
 pub mod midi_port;
 mod snapshots;
+
+/// What a viewer is told when it tries to change something.
+const VIEWER_REFUSAL: &str = "This device can only view. Ask an admin to change its role.";
 pub mod speak;
 pub mod surfaces;
 pub mod web;
@@ -795,11 +798,7 @@ impl ClientSession {
 
     fn can_control(&self, txn: &Option<String>) -> bool {
         if self.role == Role::Viewer {
-            self.send(Message::error(
-                "forbidden",
-                "This device can only view. Ask an admin to change its role.",
-                txn.clone(),
-            ));
+            self.send(Message::error("forbidden", VIEWER_REFUSAL, txn.clone()));
             return false;
         }
         true
@@ -1059,7 +1058,17 @@ impl ClientSession {
             }
             Message::DashList => self.send(self.server.dash_items()),
             Message::WizardCmd { req, action, text } => {
-                if !self.can_control(&None) {
+                if self.role == Role::Viewer {
+                    // Answer the request, so the app can say why instead of waiting.
+                    self.send(Message::WizardReply {
+                        req,
+                        ok: false,
+                        message: VIEWER_REFUSAL.into(),
+                        question: String::new(),
+                        options: vec![],
+                        done: false,
+                        mapping: String::new(),
+                    });
                     return;
                 }
                 let reply = self.wizard_cmd(req, &action, &text);
@@ -1080,7 +1089,13 @@ impl ClientSession {
                 name,
                 scope,
             } => {
-                if action != "list" && action != "plan" && !self.can_control(&None) {
+                if action != "list" && action != "plan" && self.role == Role::Viewer {
+                    self.send(Message::SnapshotReply {
+                        req,
+                        ok: false,
+                        text: VIEWER_REFUSAL.into(),
+                        names: vec![],
+                    });
                     return;
                 }
                 let reply = self.server.snapshot_cmd(req, &action, &name, scope).await;
