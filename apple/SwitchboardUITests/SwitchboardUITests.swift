@@ -732,13 +732,14 @@ final class SwitchboardUITests: XCTestCase {
         var tries = 0
         while tries < 14, !(row.exists && row.isHittable) {
             // On iPhone the sidebar is its own screen: go back to it first.
-            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists
+            let sidebar = app.buttons["layout compact-list"].exists || app.staticTexts["Layouts"].exists || app.buttons["Hide Sidebar"].exists || tries > 0 && !app.navigationBars.buttons["BackButton"].exists
             let back = app.navigationBars.buttons.firstMatch
             if !sidebar, back.exists, back.isHittable {
                 back.tap()
             } else {
-                let list = app.collectionViews.firstMatch
-                if list.exists { list.swipeUp(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+                // Drag up in the sidebar column: the left edge on iPad, the screen on iPhone.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.75))
+                from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)))
             }
             tries += 1
             usleep(300_000)
