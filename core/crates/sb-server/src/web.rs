@@ -39,6 +39,8 @@ files! {
     "js/dashlayout.js": "text/javascript; charset=utf-8",
     "js/main.js": "text/javascript; charset=utf-8",
     "js/pages.js": "text/javascript; charset=utf-8",
+    "js/snapshots.js": "text/javascript; charset=utf-8",
+    "js/wizard.js": "text/javascript; charset=utf-8",
     "js/values.js": "text/javascript; charset=utf-8",
 }
 

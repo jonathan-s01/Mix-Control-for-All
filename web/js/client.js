@@ -210,6 +210,12 @@ export class Client {
       case "dash_resolved":
         this.settleDash(m.req, m);
         break;
+      case "snapshot_reply":
+        this.settleDash(`snap${m.req}`, m);
+        break;
+      case "wizard_reply":
+        this.settleDash(`wiz${m.req}`, m);
+        break;
       case "error":
         this.refused(m);
         break;
@@ -250,6 +256,24 @@ export class Client {
   dashEdit(action) {
     const req = ++this.lastDash;
     return this.dashRequest(`edit${req}`, { type: "dash_edit", req, action });
+  }
+
+  /** A whole-system snapshot command: list, save, plan, recall or delete. Resolves to the reply. */
+  snapshotCmd(action, name = "", scope) {
+    const req = ++this.lastDash;
+    return this.dashRequest(`snap${req}`, {
+      type: "snapshot_cmd",
+      req,
+      action,
+      name,
+      ...(scope ? { scope } : {}),
+    });
+  }
+
+  /** A step of the guided surface setup: start, answer, back or cancel. Resolves to the reply. */
+  wizardCmd(action, text = "") {
+    const req = ++this.lastDash;
+    return this.dashRequest(`wiz${req}`, { type: "wizard_cmd", req, action, text });
   }
 
   dashRequest(key, message) {

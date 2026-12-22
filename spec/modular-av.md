@@ -45,7 +45,7 @@ Save the values of chosen parameters across any number of devices, then recall t
 - Dangerous parameters (main mute, for one) are never changed by a recall. They are reported by name so the person can confirm them one at a time.
 - Snapshots are JSON files, one per name, written so a crash cannot leave half a file.
 
-Available through the sync protocol (snapshot_cmd and snapshot_reply, stored in a snapshots folder beside the server config) and the command line (snapshot list, save, plan, recall, delete NAME). Recall is refused while the performance lock is on. Not yet done: iPad and web screens (the iPad core ignores the reply for now). The scene-recall button on the mixer itself is separate and unchanged.
+Available through the sync protocol (snapshot_cmd and snapshot_reply, stored in a snapshots folder beside the server config) and the command line (snapshot list, save, plan, recall, delete NAME). Recall is refused while the performance lock is on. Web screen: Snapshots in the navigation. Not yet done: iPad screens (the iPad core ignores the reply for now). The scene-recall button on the mixer itself is separate and unchanged.
 
 ## Guided surface setup (wizard)
 
@@ -54,4 +54,4 @@ The third way to configure, beside the JSON file and the text mapping file. It l
 - It covers Mackie Control surfaces (faders, touch, master), Stream Decks and modular control columns. It asks for a preview button only when the surface cannot sense touch.
 - It never opens a column to the network unless that is chosen.
 - In the command line: setup surface. It ends by printing a text mapping file, or JSON for a column.
-- Not done: screens in the iPad and web apps, and describing a layout in plain language (modular section 7, optional idea).
+- Web: Set up a control surface, on the Devices screen. The server keeps each person's setup in progress and, for an admin, saves the finished mapping in a surfaces folder beside the config. Not done: iPad screen, and describing a layout in plain language (modular section 7, optional idea).

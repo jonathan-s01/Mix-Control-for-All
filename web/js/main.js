@@ -9,6 +9,8 @@ import { Controls, askText, el } from "./controls.js";
 import { DashboardPage } from "./dashboard.js";
 import { EditorPage } from "./editor.js";
 import { Idle, checkPin, kioskAddress, loadKiosk, pinProblem, saveKiosk, setPin } from "./kiosk.js";
+import { snapshotsScreen } from "./snapshots.js";
+import { wizardScreen } from "./wizard.js";
 import { sourceKey, sourceOf } from "./dashlayout.js";
 import { pages, sendsOf, stripFor, stripLabel } from "./pages.js";
 
@@ -97,6 +99,13 @@ function homeScreen() {
     el("ul", { class: "links" }, ...client.devices.map((d) => linkItem(deviceName(d), [d.id]))),
     el("h2", {}, "Dashboards"),
     el("ul", { class: "links" }, linkItem("Dashboards: layouts, themes and rules", ["dashboards"])),
+    el("h2", {}, "Everything together"),
+    el(
+      "ul",
+      { class: "links" },
+      linkItem("Snapshots: save and recall the whole system", ["snapshots"]),
+      linkItem("Set up a control surface", ["setup"]),
+    ),
   ];
 }
 
@@ -500,6 +509,8 @@ function screen() {
   if (first === "dash") return dashboardScreen();
   if (first === "edit") return editScreen();
   if (first === "kiosk") return kioskScreen();
+  if (first === "snapshots") return snapshotsScreen(app);
+  if (first === "setup") return wizardScreen(app);
   const device = client.devices.find((d) => d.id === first);
   const tree = device && client.trees.get(first);
   if (!tree) return homeScreen();
@@ -520,7 +531,7 @@ function navigation() {
       if (!p.sends) links.push([p.title, address(device.id, p.id)]);
     }
   }
-  links.push(["Dashboards", address("dashboards")], ["Settings", address("settings")], ["Messages", address("messages")]);
+  links.push(["Dashboards", address("dashboards")], ["Snapshots", address("snapshots")], ["Settings", address("settings")], ["Messages", address("messages")]);
   $("nav-list").replaceChildren(
     ...links.map(([text, href]) =>
       el("li", {}, el("a", { href, "data-key": `nav ${href}`, "aria-current": here === href && "page" }, text)),
