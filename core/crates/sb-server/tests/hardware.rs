@@ -103,18 +103,27 @@ fn heard_anything(r: &mut Ready) -> Vec<String> {
     v
 }
 
-/// The next message the server sends the device.
-async fn next_host(dev: &mut tokio::net::TcpStream, dec: &mut Decoder, buf: &mut [u8]) -> Host {
-    loop {
-        let n = tokio::time::timeout(Duration::from_secs(5), dev.read(buf))
+/// The next message the server sends the device. Reads exactly one frame: a larger read could
+/// take the messages behind it too, and they would be lost to whoever reads next.
+async fn next_host(dev: &mut tokio::net::TcpStream) -> Host {
+    let frame = async {
+        let mut bytes = vec![0u8; 4];
+        dev.read_exact(&mut bytes)
             .await
-            .unwrap()
-            .unwrap();
-        assert!(n > 0, "the server closed the connection");
-        if let Some(Ok(m)) = dec.push::<Host>(&buf[..n]).into_iter().next() {
-            return m;
-        }
-    }
+            .expect("the server closed the connection");
+        let len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        bytes.resize(4 + len, 0);
+        dev.read_exact(&mut bytes[4..])
+            .await
+            .expect("the server closed the connection");
+        Decoder::new()
+            .push::<Host>(&bytes)
+            .remove(0)
+            .expect("a readable message")
+    };
+    tokio::time::timeout(Duration::from_secs(5), frame)
+        .await
+        .expect("no message from the server")
 }
 
 fn descriptor() -> Descriptor {
@@ -177,10 +186,7 @@ async fn a_hardware_device_connects_previews_and_moves_the_console() {
     };
     dev.write_all(&hello(None)).await.unwrap();
     // Not paired: asked for a code, and anything else it sends counts for nothing.
-    assert!(matches!(
-        next_host(&mut dev, &mut dec, &mut buf).await,
-        Host::PairRequired { .. }
-    ));
+    assert!(matches!(next_host(&mut dev).await, Host::PairRequired { .. }));
     dev.write_all(
         &encode(&Device::Event {
             control: "c1b1.f1".into(),
@@ -194,7 +200,7 @@ async fn a_hardware_device_connects_previews_and_moves_the_console() {
     dev.write_all(&wrong).await.unwrap();
     let code = codes.lock().unwrap().last().cloned().unwrap();
     dev.write_all(&encode(&Device::Pair { code }).unwrap()).await.unwrap();
-    let Host::Paired { .. } = next_host(&mut dev, &mut dec, &mut buf).await else {
+    let Host::Paired { .. } = next_host(&mut dev).await else {
         panic!("not paired")
     };
     said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
@@ -285,51 +291,32 @@ async fn a_paired_device_reconnects_with_its_token_and_a_forged_token_must_pair(
         .unwrap()
     };
     // Pair once.
-    let (mut dev, mut dec, mut buf) = (
-        tokio::net::TcpStream::connect(addr).await.unwrap(),
-        Decoder::new(),
-        [0u8; 1024],
-    );
+    let mut dev = tokio::net::TcpStream::connect(addr).await.unwrap();
     dev.write_all(&hello(None)).await.unwrap();
-    assert!(matches!(
-        next_host(&mut dev, &mut dec, &mut buf).await,
-        Host::PairRequired { .. }
-    ));
+    assert!(matches!(next_host(&mut dev).await, Host::PairRequired { .. }));
     let code = codes.lock().unwrap().last().cloned().unwrap();
     dev.write_all(&encode(&Device::Pair { code }).unwrap()).await.unwrap();
-    let Host::Paired { token } = next_host(&mut dev, &mut dec, &mut buf).await else {
+    let Host::Paired { token } = next_host(&mut dev).await else {
         panic!()
     };
     said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
     drop(dev);
     // With the token it goes straight in.
-    let (mut dev, mut dec, mut buf) = (
-        tokio::net::TcpStream::connect(addr).await.unwrap(),
-        Decoder::new(),
-        [0u8; 1024],
-    );
+    let mut dev = tokio::net::TcpStream::connect(addr).await.unwrap();
     dev.write_all(&hello(Some(&token))).await.unwrap();
     said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
     drop(dev);
     // A made-up token is not enough.
-    let (mut dev, mut dec2, mut buf2) = (
-        tokio::net::TcpStream::connect(addr).await.unwrap(),
-        Decoder::new(),
-        [0u8; 1024],
-    );
+    let mut dev = tokio::net::TcpStream::connect(addr).await.unwrap();
     dev.write_all(&hello(Some("not-a-real-token"))).await.unwrap();
-    assert!(matches!(
-        next_host(&mut dev, &mut dec2, &mut buf2).await,
-        Host::PairRequired { .. }
-    ));
+    assert!(matches!(next_host(&mut dev).await, Host::PairRequired { .. }));
     // Three wrong codes cut it off.
     let wrong = encode(&Device::Pair { code: "000000".into() }).unwrap();
     for _ in 0..3 {
         dev.write_all(&wrong).await.unwrap();
     }
-    let Host::Refused { message } = next_host(&mut dev, &mut dec2, &mut buf2).await else {
+    let Host::Refused { message } = next_host(&mut dev).await else {
         panic!()
     };
     assert!(message.contains("Too many wrong codes"), "{message}");
-    let _ = (&mut dec, &mut buf);
 }
