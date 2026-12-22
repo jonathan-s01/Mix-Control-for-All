@@ -60,6 +60,15 @@ pub enum Device {
     Hello {
         /// What the device is.
         descriptor: Descriptor,
+        /// The token it was given when it paired, if it has one. Without a valid token the
+        /// server asks it to pair first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+    /// The pairing code a person read from the server, in answer to `PairRequired`.
+    Pair {
+        /// The code.
+        code: String,
     },
     /// A control was used.
     Event {
@@ -82,6 +91,22 @@ pub enum Device {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Host {
+    /// The device must pair: show the person a prompt to read the code from the server and
+    /// type it on the device, then send `Pair`.
+    PairRequired {
+        /// A sentence to show or speak.
+        text: String,
+    },
+    /// Pairing worked. Keep this token and send it in every later `Hello`.
+    Paired {
+        /// The token. Treat it like a password.
+        token: String,
+    },
+    /// The server will not talk to this device, and why.
+    Refused {
+        /// A sentence to show or speak.
+        message: String,
+    },
     /// Update a control.
     Feedback {
         /// Global control ID.

@@ -164,6 +164,6 @@ async fn setup_surface_asks_questions_and_prints_a_mapping() {
     // Back to normal commands.
     let out = run(&mut s, "help").await;
     assert!(out.len() > 5);
-    assert_eq!(run(&mut s, "setup surface").await.len() > 1, true);
+    assert!(run(&mut s, "setup surface").await.len() > 1);
     assert_eq!(run(&mut s, "cancel").await, vec!["Setup cancelled.".to_string()]);
 }

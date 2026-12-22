@@ -123,6 +123,12 @@ impl ClientStore {
         } else {
             Role::Admin
         };
+        self.pair_as(client_id, name, role)
+    }
+
+    /// Pairs a client with a fixed role and returns its new token. Control hardware pairs as
+    /// an operator and never becomes the first admin.
+    pub fn pair_as(&mut self, client_id: &str, name: &str, role: Role) -> std::io::Result<(String, Role)> {
         let token = random_hex(32);
         self.file.clients.retain(|c| c.client_id != client_id);
         self.file.clients.push(PairedClient {

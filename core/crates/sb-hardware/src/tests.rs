@@ -69,7 +69,10 @@ fn touch_is_mandatory_and_ids_unique() {
 #[test]
 fn messages_round_trip_across_split_reads() {
     let msgs = vec![
-        Device::Hello { descriptor: sample() },
+        Device::Hello {
+            descriptor: sample(),
+            token: None,
+        },
         Device::Event {
             control: "c1b1.f1".into(),
             input: WireInput::Position { v: 0.5 },
@@ -215,7 +218,11 @@ mod session_tests {
     }
 
     fn hello() -> Vec<u8> {
-        encode(&Device::Hello { descriptor: sample() }).unwrap()
+        encode(&Device::Hello {
+            descriptor: sample(),
+            token: None,
+        })
+        .unwrap()
     }
 
     #[test]
@@ -280,7 +287,11 @@ mod session_tests {
     fn a_device_without_touch_is_refused_in_words() {
         let mut d = sample();
         d.columns[0][0].controls[0].touch = false;
-        let bytes = encode(&Device::Hello { descriptor: d }).unwrap();
+        let bytes = encode(&Device::Hello {
+            descriptor: d,
+            token: None,
+        })
+        .unwrap();
         let out = Session::new(template()).feed(&bytes, &world(), 0);
         assert!(out.refused.unwrap().contains("cannot sense touch"));
     }

@@ -103,6 +103,20 @@ fn heard_anything(r: &mut Ready) -> Vec<String> {
     v
 }
 
+/// The next message the server sends the device.
+async fn next_host(dev: &mut tokio::net::TcpStream, dec: &mut Decoder, buf: &mut [u8]) -> Host {
+    loop {
+        let n = tokio::time::timeout(Duration::from_secs(5), dev.read(buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(n > 0, "the server closed the connection");
+        if let Some(Ok(m)) = dec.push::<Host>(&buf[..n]).into_iter().next() {
+            return m;
+        }
+    }
+}
+
 fn descriptor() -> Descriptor {
     let c = |id: &str, kind| ControlDesc {
         id: id.into(),
@@ -146,22 +160,47 @@ async fn a_hardware_device_connects_previews_and_moves_the_console() {
     let addr = listener.local_addr().unwrap();
     let s2 = server.clone();
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        sb_server::hardware::serve(s2, template, stream).await;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(sb_server::hardware::serve(s2.clone(), template.clone(), stream));
+        }
     });
+    let mut dec = Decoder::new();
+    let mut buf = [0u8; 1024];
     let mut dev = tokio::net::TcpStream::connect(addr).await.unwrap();
-    dev.write_all(
-        &encode(&Device::Hello {
+    let hello = |token: Option<String>| {
+        encode(&Device::Hello {
             descriptor: descriptor(),
+            token,
+        })
+        .unwrap()
+    };
+    dev.write_all(&hello(None)).await.unwrap();
+    // Not paired: asked for a code, and anything else it sends counts for nothing.
+    assert!(matches!(
+        next_host(&mut dev, &mut dec, &mut buf).await,
+        Host::PairRequired { .. }
+    ));
+    dev.write_all(
+        &encode(&Device::Event {
+            control: "c1b1.f1".into(),
+            input: WireInput::Touch,
         })
         .unwrap(),
     )
     .await
     .unwrap();
+    let wrong = encode(&Device::Pair { code: "000000".into() }).unwrap();
+    dev.write_all(&wrong).await.unwrap();
+    let code = codes.lock().unwrap().last().cloned().unwrap();
+    dev.write_all(&encode(&Device::Pair { code }).unwrap()).await.unwrap();
+    let Host::Paired { .. } = next_host(&mut dev, &mut dec, &mut buf).await else {
+        panic!("not paired")
+    };
     said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
+    // The touch sent before pairing did not preview anything.
+    assert!(!heard_anything(&mut ipad).iter().any(|t| t.contains("Vocal")));
     // The motor of the first fader goes to channel 1's level.
-    let mut dec = Decoder::new();
-    let mut buf = [0u8; 1024];
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got_motor = false;
     while !got_motor && Instant::now() < deadline {
@@ -209,4 +248,88 @@ async fn a_hardware_device_connects_previews_and_moves_the_console() {
         assert!(Instant::now() < deadline, "the console fader did not move: {v:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn a_paired_device_reconnects_with_its_token_and_a_forged_token_must_pair() {
+    let (_mock, server, url, codes) = rig().await;
+    let mut ipad = paired(&url, &codes, "ipad").await;
+    let template = SurfaceConfig {
+        id: "col".into(),
+        name: "Column".into(),
+        profile: ProfileConfig::Hardware { controls: vec![] },
+        port: None,
+        device: "x32-main".into(),
+        announcer: Announcer::Client("ipad".into()),
+        bank: BankConfig::default(),
+        layers: vec![],
+        preview_modifier: None,
+        publish: None,
+        follow: None,
+        feedback: vec![],
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let s2 = server.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(sb_server::hardware::serve(s2.clone(), template.clone(), stream));
+        }
+    });
+    let hello = |token: Option<&str>| {
+        encode(&Device::Hello {
+            descriptor: descriptor(),
+            token: token.map(String::from),
+        })
+        .unwrap()
+    };
+    // Pair once.
+    let (mut dev, mut dec, mut buf) = (
+        tokio::net::TcpStream::connect(addr).await.unwrap(),
+        Decoder::new(),
+        [0u8; 1024],
+    );
+    dev.write_all(&hello(None)).await.unwrap();
+    assert!(matches!(
+        next_host(&mut dev, &mut dec, &mut buf).await,
+        Host::PairRequired { .. }
+    ));
+    let code = codes.lock().unwrap().last().cloned().unwrap();
+    dev.write_all(&encode(&Device::Pair { code }).unwrap()).await.unwrap();
+    let Host::Paired { token } = next_host(&mut dev, &mut dec, &mut buf).await else {
+        panic!()
+    };
+    said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
+    drop(dev);
+    // With the token it goes straight in.
+    let (mut dev, mut dec, mut buf) = (
+        tokio::net::TcpStream::connect(addr).await.unwrap(),
+        Decoder::new(),
+        [0u8; 1024],
+    );
+    dev.write_all(&hello(Some(&token))).await.unwrap();
+    said(&mut ipad, "Column ready. Channels. Channels 1 to 2").await;
+    drop(dev);
+    // A made-up token is not enough.
+    let (mut dev, mut dec2, mut buf2) = (
+        tokio::net::TcpStream::connect(addr).await.unwrap(),
+        Decoder::new(),
+        [0u8; 1024],
+    );
+    dev.write_all(&hello(Some("not-a-real-token"))).await.unwrap();
+    assert!(matches!(
+        next_host(&mut dev, &mut dec2, &mut buf2).await,
+        Host::PairRequired { .. }
+    ));
+    // Three wrong codes cut it off.
+    let wrong = encode(&Device::Pair { code: "000000".into() }).unwrap();
+    for _ in 0..3 {
+        dev.write_all(&wrong).await.unwrap();
+    }
+    let Host::Refused { message } = next_host(&mut dev, &mut dec2, &mut buf2).await else {
+        panic!()
+    };
+    assert!(message.contains("Too many wrong codes"), "{message}");
+    let _ = (&mut dec, &mut buf);
 }

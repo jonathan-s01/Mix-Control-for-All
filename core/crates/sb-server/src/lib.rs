@@ -373,6 +373,43 @@ impl Server {
         tracing::info!("{device_name} disconnected");
     }
 
+    /// Starts pairing a piece of hardware: shows a code to the people at the server and
+    /// returns it, or says why not. The second value is true for the fixed test code.
+    pub(crate) fn device_code(&self, name: &str) -> Result<(String, bool), &'static str> {
+        let fixed = self.fixed_code.lock().unwrap().is_some();
+        if !fixed && !self.pairing_guard.lock().unwrap().allow_prompt() {
+            return Err("Too many pairing attempts. Wait a few minutes and try again.");
+        }
+        let code = self
+            .fixed_code
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(clients::pairing_code);
+        (self.pairing_display)(name, &code);
+        Ok((code, fixed))
+    }
+
+    /// Counts a wrong code. True if too many wrong codes have locked pairing for a while.
+    pub(crate) fn device_wrong_code(&self, fixed: bool) -> bool {
+        !fixed && self.pairing_guard.lock().unwrap().fail()
+    }
+
+    /// Pairs hardware as an operator.
+    pub(crate) fn device_paired(&self, id: &str, name: &str) -> std::io::Result<String> {
+        self.clients
+            .lock()
+            .unwrap()
+            .pair_as(id, name, Role::Operator)
+            .map(|(t, _)| t)
+    }
+
+    /// The role of the paired client that holds this token, if the token belongs to `id`.
+    pub(crate) fn device_token(&self, token: &str, id: &str) -> Option<Role> {
+        let c = self.clients.lock().unwrap();
+        c.check(token).filter(|p| p.client_id == id).map(|p| p.role)
+    }
+
     async fn pair(&self, conn: &mut Connection, client_id: &str, device_name: &str) -> Option<Role> {
         // A fixed code exists only for automated tests, which pair again and again.
         let fixed = self.fixed_code.lock().unwrap().is_some();

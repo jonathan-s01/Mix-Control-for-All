@@ -8,6 +8,10 @@
 //! Unknown message types are ignored so old hosts work with new devices. A [`Liveness`]
 //! tracker turns missing heartbeats into faults named by physical position.
 //!
+//! A device must pair before the server accepts anything from it: `Host::PairRequired`, then
+//! `Device::Pair` with the code shown at the server, then `Host::Paired` with a token to send in
+//! every later `Device::Hello`.
+//!
 //! Nothing here has been tried against real hardware: no block exists yet. Every wire detail
 //! is a draft listed in spec/verify.md.
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
 
 //! One connected device: decodes its bytes, builds the surface from its descriptor, and turns
-//! surface feedback into bytes to send back. The transport (serial or TCP) is the caller's.
+//! surface feedback into bytes to send back. The transport (serial or TCP) is the caller's,
+//! and so is authentication: the server checks the device's token before it builds a session.
 
 use std::collections::HashMap;
 
@@ -75,7 +76,7 @@ impl Session {
 
     fn handle(&mut self, msg: Device, world: &dyn World, now_ms: u64, out: &mut Output) {
         match msg {
-            Device::Hello { descriptor } => self.hello(&descriptor, world, now_ms, out),
+            Device::Hello { descriptor, .. } => self.hello(&descriptor, world, now_ms, out),
             Device::Alive { serial } => {
                 if let Some(l) = &mut self.liveness {
                     l.heard(&serial, now_ms);
@@ -93,7 +94,7 @@ impl Session {
                 let effects = surface.handle(&event, world, now_ms);
                 self.route(effects, out);
             }
-            Device::Unknown => {}
+            Device::Pair { .. } | Device::Unknown => {}
         }
     }
 

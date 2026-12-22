@@ -87,4 +87,4 @@ None yet.
 - Every wire detail is a draft with no real device: CBOR field names, four-byte big-endian length, 64 KiB limit, message set (hello, event, alive, feedback, identify, haptic). Revisit when the first block is built.
 - Whether the control column keeps MIDI 2.0 Property Exchange as an alternative (spec 11) is still open.
 - Heartbeat interval and timeout for blocks are unset; Liveness takes a timeout from the caller.
-- A hardware device on TCP is not authenticated. The listener defaults to 127.0.0.1 for that reason; a column on the network needs a pairing step (reuse client pairing) before the listener is opened to the LAN.
+- Hardware devices pair like apps do: the server shows a 6-digit code, the device sends it back and keeps the token it gets, and sends the token in every later hello. The pairing messages (pair_required, pair, paired, refused) are a draft like the rest of the wire format. Real firmware must store the token safely. The listener still defaults to 127.0.0.1; a column on the network needs the address set, or the wizard answer for computers on the network.

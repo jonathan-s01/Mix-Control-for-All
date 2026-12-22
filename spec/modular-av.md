@@ -30,11 +30,11 @@ Note: the modular repo contains no Switchboard spec of its own. Switchboard spec
 Built and tested against a simulated device only:
 - The surface runtime accepts a hardware profile. Controls are numbered by kind across the whole device in physical order (fader1, fader2, button1), so faders in different blocks run on in channel order.
 - The server listens on TCP for devices (surface config with profile type "hardware"; the port field is the address to listen on, default 127.0.0.1:7340). Touch previews, fader moves and motor feedback work through the normal surface code.
+- Devices must pair before anything they send counts. The server shows a code (the same one apps use, with the same limits on wrong codes), the device sends it back, receives a token and sends it in every later hello. A made-up token is treated as no token. Hardware pairs as an operator, never as an admin, and an admin can revoke it like any paired device.
 - A block that stops sending is spoken by position, for example "Column 1, block 2 stopped responding, between block 1 and block 3".
 
 Still to do:
 - USB serial transport.
-- Authentication for devices on the network (see spec/verify.md).
 - Moving the surface's layers and bank to follow blocks that are added or removed while connected.
 
 ## Whole-system snapshots (sb-snapshot)
