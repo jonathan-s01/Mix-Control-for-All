@@ -107,6 +107,7 @@ struct Shared {
     address: SocketAddr,
     host: String,
     secret: Option<String>,
+    tls: Option<Arc<rustls::ClientConfig>>,
     link: OnceLock<Link>,
 }
 
@@ -261,6 +262,11 @@ impl Shared {
                     body,
                 })
             }
+            Transport::Mqtt if request => Ok(Out::Mqtt {
+                topic: template.to_string(),
+                payload: Vec::new(),
+                retain: false,
+            }),
             Transport::Mqtt => {
                 let payload = match (&s.body, s.kind) {
                     (Some(b), _) => render(b, &dev)?,
@@ -329,21 +335,34 @@ impl Shared {
     async fn http(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<http::Answer> {
         let mut headers: Vec<(String, String)> =
             self.opts.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        if self.opts.auth.as_deref() == Some("bearer")
-            && let Some(t) = &self.secret
-        {
-            headers.push(("Authorization".into(), format!("Bearer {t}")));
+        match (self.opts.auth.as_deref(), &self.secret) {
+            (Some("bearer"), Some(t)) => headers.push(("Authorization".into(), format!("Bearer {t}"))),
+            (Some("basic"), Some(t)) => {
+                let user = self.opts.username.as_deref().unwrap_or("");
+                let cred = data_encoding::BASE64.encode(format!("{user}:{t}").as_bytes());
+                headers.push(("Authorization".into(), format!("Basic {cred}")));
+            }
+            _ => {}
         }
         if body.is_some() && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
             headers.push(("Content-Type".into(), "application/json".into()));
         }
         let timeout = Duration::from_millis(self.opts.timeout_ms.max(200));
-        http::request(self.address, &self.host, method, path, &headers, body, timeout)
-            .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::InvalidData => DriverError::Io(e),
-                _ => DriverError::NoResponse(self.address),
-            })
+        http::request(
+            self.address,
+            &self.host,
+            method,
+            path,
+            &headers,
+            body,
+            timeout,
+            self.tls.clone(),
+        )
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData => DriverError::Io(e),
+            _ => DriverError::NoResponse(self.address),
+        })
     }
 
     /// Asks for the current value of every control that has a request.
@@ -468,6 +487,20 @@ async fn tcp_loop(
         let (mut rd, mut wr) = s.into_split();
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
+        // PJLink: the projector speaks first, and may want a password worked into every command.
+        let mut prefix = String::new();
+        if shared.opts.auth.as_deref() == Some("pjlink") {
+            match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
+                Ok(p) => prefix = p,
+                Err(e) => {
+                    shared.emit(DriverEvent::Log(LogLevel::Error, e));
+                    up.store(false, Ordering::SeqCst);
+                    was_lost = true;
+                    tokio::time::sleep(BACKOFF[BACKOFF.len() - 1]).await;
+                    continue;
+                }
+            }
+        }
         loop {
             tokio::select! {
                 r = rd.read(&mut chunk) => match r {
@@ -480,7 +513,10 @@ async fn tcp_loop(
                     }
                 },
                 m = rx.recv() => match m {
-                    Some(b) => if wr.write_all(&b).await.is_err() { break },
+                    Some(b) => {
+                        let out = [prefix.as_bytes(), &b].concat();
+                        if wr.write_all(&out).await.is_err() { break }
+                    }
                     None => return,
                 },
             }
@@ -492,22 +528,84 @@ async fn tcp_loop(
     }
 }
 
+/// Reads a PJLink projector's greeting. `PJLINK 0` means no password is needed; `PJLINK 1` and a
+/// random number means the MD5 of the number and the password goes in front of every command.
+async fn pjlink_greeting(
+    rd: &mut tokio::net::tcp::OwnedReadHalf,
+    buf: &mut Vec<u8>,
+    password: Option<&str>,
+    timeout: Duration,
+) -> std::result::Result<String, String> {
+    let read = async {
+        let mut chunk = [0u8; 256];
+        loop {
+            if let Some(i) = buf.iter().position(|b| *b == b'\r') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                return Ok(String::from_utf8_lossy(&line).trim().to_string());
+            }
+            match rd.read(&mut chunk).await {
+                Ok(0) | Err(_) => return Err("The projector closed the connection.".to_string()),
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    };
+    let line = tokio::time::timeout(timeout, read)
+        .await
+        .map_err(|_| "The projector did not greet us.".to_string())??;
+    pjlink_prefix(&line, password)
+}
+
+/// What goes in front of each command, from the projector's greeting line.
+pub fn pjlink_prefix(greeting: &str, password: Option<&str>) -> std::result::Result<String, String> {
+    use md5::{Digest, Md5};
+    let mut words = greeting.split_whitespace();
+    if words.next() != Some("PJLINK") {
+        return Err("That is not a PJLink projector.".into());
+    }
+    match (words.next(), words.next()) {
+        (Some("0"), _) => Ok(String::new()),
+        (Some("1"), Some(seed)) => {
+            let pw = password.ok_or("The projector needs a password. Put it in the device's token file.")?;
+            let digest = Md5::digest(format!("{seed}{pw}").as_bytes());
+            Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+        }
+        (Some("ERRA"), _) => Err("The projector refused the connection (PJLink authentication error).".into()),
+        _ => Err("The projector's greeting was not understood.".into()),
+    }
+}
+
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
 async fn ws_connect(shared: &Shared) -> std::result::Result<Ws, String> {
     let path = shared.opts.path.as_deref().unwrap_or("/");
-    let url = format!(
-        "ws://{}{}{}",
-        shared.address,
-        if path.starts_with('/') { "" } else { "/" },
-        path
-    );
+    let path = format!("{}{}", if path.starts_with('/') { "" } else { "/" }, path);
+    let (url, connector) = match &shared.tls {
+        None => (
+            format!("ws://{}{path}", shared.address),
+            tokio_tungstenite::Connector::Plain,
+        ),
+        Some(cfg) => (
+            format!("wss://{}:{}{path}", shared.host, shared.address.port()),
+            tokio_tungstenite::Connector::Rustls(cfg.clone()),
+        ),
+    };
     let timeout = Duration::from_millis(shared.opts.timeout_ms.max(200));
-    match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(url)).await {
-        Ok(Ok((ws, _))) => Ok(ws),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("no answer".into()),
-    }
+    let work = async {
+        let tcp = TcpStream::connect(shared.address).await.map_err(|e| e.to_string())?;
+        tokio_tungstenite::client_async_tls_with_config(url, tcp, None, Some(connector))
+            .await
+            .map(|(ws, _)| ws)
+            .map_err(|e| {
+                if e.to_string().contains("certificate") {
+                    "the device's certificate is not trusted. If it is home-made, name it in cert_file.".to_string()
+                } else {
+                    e.to_string()
+                }
+            })
+    };
+    tokio::time::timeout(timeout, work)
+        .await
+        .unwrap_or_else(|_| Err("no answer".into()))
 }
 
 async fn ws_loop(shared: Arc<Shared>, first: Ws, mut rx: mpsc::UnboundedReceiver<String>, up: Arc<AtomicBool>) {
@@ -694,6 +792,12 @@ impl Driver for GenericDriver {
                 by_key.entry(k.clone()).or_default().push(i);
             }
         }
+        let tls = if self.opts.tls {
+            let cert = self.opts.cert_file.as_deref().map(std::path::Path::new);
+            Some(sb_driver_ha::tls::client_config(cert).map_err(DriverError::BadValue)?)
+        } else {
+            None
+        };
         let shared = Arc::new(Shared {
             transport: self.transport,
             opts: self.opts.clone(),
@@ -706,6 +810,7 @@ impl Driver for GenericDriver {
             address: cfg.address,
             host: self.host.clone(),
             secret: self.secret.clone(),
+            tls,
             link: OnceLock::new(),
         });
         let timeout = Duration::from_millis(self.opts.timeout_ms.max(200));
@@ -757,7 +862,18 @@ impl Driver for GenericDriver {
                     .client_id
                     .clone()
                     .unwrap_or_else(|| format!("switchboard-{}", cfg.device_id));
-                let mut o = rumqttc::MqttOptions::new(id, cfg.address.ip().to_string(), cfg.address.port());
+                // With TLS the name must be the one the certificate is for.
+                let broker = if shared.tls.is_some() {
+                    self.host.clone()
+                } else {
+                    cfg.address.ip().to_string()
+                };
+                let mut o = rumqttc::MqttOptions::new(id, broker, cfg.address.port());
+                if let Some(t) = &shared.tls {
+                    o.set_transport(rumqttc::Transport::tls_with_config(rumqttc::TlsConfiguration::Rustls(
+                        t.clone(),
+                    )));
+                }
                 o.set_keep_alive(Duration::from_secs(15));
                 if let Some(u) = &self.opts.username {
                     o.set_credentials(u.clone(), self.secret.clone().unwrap_or_default());

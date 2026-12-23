@@ -2,11 +2,34 @@
   "name": "Resolume Arena (clip triggers)",
   "driver": "osc",
   "port": 7000,
-  "notes": "Written from Resolume's OSC addresses as remembered. Never tried with Resolume. Turn on OSC input in Resolume's preferences. Add more clips by copying a line and changing the layer and clip numbers.",
+  "notes": "Clip trigger checked on 2026-12-23 against a published Resolume OSC example (path /composition/layers/1/clips/1/connect with the value 1, https://micah1crandell.github.io/control_it/docs/tutorials/osc_control_tutorial.html). Port 7000 is from a Resolume forum post, not from Resolume's own manual. Not tried with Resolume. Add more clips by copying a line and changing the layer and clip numbers.",
   "controls": [
-    { "id": "layer1-clip1", "name": "Layer 1 clip 1", "kind": "trigger", "send": "/composition/layers/1/clips/1/connect", "args": [1] },
-    { "id": "layer1-clip2", "name": "Layer 1 clip 2", "kind": "trigger", "send": "/composition/layers/1/clips/2/connect", "args": [1] },
-    { "id": "layer1-clip3", "name": "Layer 1 clip 3", "kind": "trigger", "send": "/composition/layers/1/clips/3/connect", "args": [1] },
-    { "id": "master", "name": "Master level", "kind": "number", "send": "/composition/master", "min": 0, "max": 1, "step": 0.01 }
+    {
+      "id": "layer1-clip1",
+      "name": "Layer 1 clip 1",
+      "kind": "trigger",
+      "send": "/composition/layers/1/clips/1/connect",
+      "args": [
+        1
+      ]
+    },
+    {
+      "id": "layer1-clip2",
+      "name": "Layer 1 clip 2",
+      "kind": "trigger",
+      "send": "/composition/layers/1/clips/2/connect",
+      "args": [
+        1
+      ]
+    },
+    {
+      "id": "layer1-clip3",
+      "name": "Layer 1 clip 3",
+      "kind": "trigger",
+      "send": "/composition/layers/1/clips/3/connect",
+      "args": [
+        1
+      ]
+    }
   ]
 }

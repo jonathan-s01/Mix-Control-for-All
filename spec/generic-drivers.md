@@ -30,7 +30,7 @@ Crate: sb-driver-generic. One driver with six ways to reach a device. You descri
 
 OSC is a transport, not a vocabulary: every device has its own addresses. That is why a device's controls can be put in a profile file and shared. A profile is a JSON text file with a name, the driver, a note on how far it was tried, the usual port, options and controls. In the config, a device entry says profile and names the file, relative to the data folder, or builtin: and one of the names below.
 
-Built-in profiles, all written from memory of the vendors' documents and never tried with the real thing: qlab, reaper, resolume (all OSC), pjlink-projector and ptz-visca-tcp (TCP), tasmota-plug (MQTT), shelly-gen1-relay (HTTP). Their files are in templates/profiles. Anything written in the device entry itself is added to the profile, and a control with the same ID replaces the profile's.
+Built-in profiles, checked against vendor documents on 2026-12-23 (each file's notes say where) and never tried with the real thing: qlab, resolume (all OSC), pjlink-projector and ptz-visca-tcp (TCP), tasmota-plug (MQTT), shelly-gen1-relay (HTTP). Their files are in templates/profiles. Anything written in the device entry itself is added to the profile, and a control with the same ID replaces the profile's.
 
 ### Settings for the whole device (options)
 
@@ -72,9 +72,15 @@ TCP, WebSocket and MQTT report the device as lost when the connection drops, and
 
 Messages that arrive from an address other than the device's are ignored for OSC and UDP.
 
+### Encryption and passwords
+
+- tls: true turns on encryption for http (https), websocket (wss) and mqtt. The certificate is checked against the system's trusted list. cert_file names a certificate file (PEM, in the data folder) to trust instead, for devices with a home-made certificate. tls on tcp or udp is refused.
+- auth: for http, "bearer" or "basic" (basic also needs username). For tcp, "pjlink" signs in with the projector password. The password or token is never in the config; it comes from token_file.
+- A control on an mqtt device may have request: a topic that gets an empty message, which Tasmota answers with its state.
+
 ### Not built
 
-HTTPS and secure WebSocket (wss), MQTT over TLS, OSC over TCP, UDP multicast, serial and USB ports (not generally available on iPadOS), PJLink passwords, authentication handshakes (OBS WebSocket, for example), binary replies with lengths and checksums beyond what a pattern can read, and Modbus, KNX, SNMP, BACnet and Art-Net style protocols that need their own framing. Art-Net and sACN have their own driver already. Several of these could be added as more transports.
+OSC over TCP, UDP multicast, serial and USB ports (not generally available on iPadOS), authentication handshakes (OBS WebSocket, for example), binary replies with lengths and checksums beyond what a pattern can read, and Modbus, KNX, SNMP, BACnet and Art-Net style protocols that need their own framing. Art-Net and sACN have their own driver already. Several of these could be added as more transports.
 
 ## Ideas for sending binary messages without a driver
 

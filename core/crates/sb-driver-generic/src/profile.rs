@@ -32,9 +32,8 @@ pub struct Profile {
 }
 
 /// Profiles that come with the app, by the name used after `builtin:` in a config.
-pub const BUILTIN: [(&str, &str); 7] = [
+pub const BUILTIN: [(&str, &str); 6] = [
     ("qlab", include_str!("../../../../templates/profiles/qlab.json")),
-    ("reaper", include_str!("../../../../templates/profiles/reaper.json")),
     ("resolume", include_str!("../../../../templates/profiles/resolume.json")),
     (
         "pjlink-projector",

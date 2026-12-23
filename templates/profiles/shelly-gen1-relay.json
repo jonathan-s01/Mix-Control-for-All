@@ -2,13 +2,20 @@
   "name": "Shelly relay, first generation (HTTP)",
   "driver": "http",
   "port": 80,
-  "notes": "Written from Shelly's first generation HTTP API as remembered. Never tried with a device. Newer Shelly models use a different API (RPC), which needs another profile. The host is the Shelly itself.",
-  "options": { "poll_ms": 3000 },
+  "notes": "Checked on 2026-12-23 against the Shelly first generation API documentation (https://shelly-api-docs.shelly.cloud/gen1/), which says query parameters work with GET or POST, and against an open source driver that sends turn=on or turn=off to /relay/0 and reads the ison field of the reply. Not tried with a device. If the device has a login set, it needs HTTP basic authentication, which is not built. Newer Shelly models use a different API and need another profile. The host is the Shelly itself.",
+  "options": {
+    "poll_ms": 3000
+  },
   "controls": [
     {
-      "id": "relay", "name": "Relay", "kind": "toggle",
-      "send": "GET /relay/0?turn={value}", "on": "on", "off": "off",
-      "request": "GET /relay/0", "pattern": "/ison"
+      "id": "relay",
+      "name": "Relay",
+      "kind": "toggle",
+      "send": "GET /relay/0?turn={value}",
+      "on": "on",
+      "off": "off",
+      "request": "GET /relay/0",
+      "pattern": "/ison"
     }
   ]
 }

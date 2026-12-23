@@ -2,12 +2,20 @@
   "name": "Tasmota switch or plug over MQTT",
   "driver": "mqtt",
   "port": 1883,
-  "notes": "Written from Tasmota's MQTT topics as remembered. Never tried with a device. Replace tasmota_ABC123 with the device's own topic (in its MQTT settings), in both places. The host is the MQTT broker, not the plug.",
+  "notes": "Topics checked on 2026-12-23 against the Tasmota MQTT documentation (https://tasmota.github.io/docs/MQTT): commands go to cmnd/<topic>/POWER with ON, OFF or TOGGLE, an empty payload asks for the state, and the state comes back as plain text on stat/<topic>/POWER. Tasmota does not retain that message unless PowerRetain is on, so the profile asks for the state at connect and every 30 seconds. Replace tasmota_ABC123 with the device's own topic in all three places. The host is the MQTT broker, not the plug. Not tried with a device.",
   "controls": [
     {
-      "id": "power", "name": "Power", "kind": "toggle",
-      "send": "cmnd/tasmota_ABC123/POWER", "read": "stat/tasmota_ABC123/POWER",
-      "on": "ON", "off": "OFF"
+      "id": "power",
+      "name": "Power",
+      "kind": "toggle",
+      "send": "cmnd/tasmota_ABC123/POWER",
+      "read": "stat/tasmota_ABC123/POWER",
+      "on": "ON",
+      "off": "OFF",
+      "request": "cmnd/tasmota_ABC123/POWER"
     }
-  ]
+  ],
+  "options": {
+    "poll_ms": 30000
+  }
 }

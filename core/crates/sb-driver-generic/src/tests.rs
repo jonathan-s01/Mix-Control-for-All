@@ -19,6 +19,41 @@ use crate::spec::{ControlSpec, Options, Transport, compile};
 
 type Events = mpsc::UnboundedReceiver<DriverEvent>;
 
+trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static> Io for T {}
+
+/// A home-made certificate for `dev.test` marked as an authority (as the usual openssl command
+/// does), its file in `dir`, and an acceptor that presents it.
+fn make_cert(dir: &std::path::Path) -> (tokio_rustls::TlsAcceptor, String) {
+    use rustls::pki_types::PrivateKeyDer;
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec!["dev.test".into(), "localhost".into()]).unwrap();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let cert = params.self_signed(&key).unwrap();
+    let file = dir.join("cert.pem");
+    std::fs::write(&file, cert.pem()).unwrap();
+    let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+        )
+        .unwrap();
+    (
+        tokio_rustls::TlsAcceptor::from(Arc::new(server)),
+        file.to_string_lossy().into_owned(),
+    )
+}
+
+async fn maybe_tls(acceptor: &Option<tokio_rustls::TlsAcceptor>, s: tokio::net::TcpStream) -> Option<Box<dyn Io>> {
+    match acceptor {
+        Some(a) => a.accept(s).await.ok().map(|t| Box::new(t) as Box<dyn Io>),
+        None => Some(Box::new(s)),
+    }
+}
+
 fn specs(j: Json) -> Vec<ControlSpec> {
     serde_json::from_value(j).expect("controls")
 }
@@ -413,13 +448,22 @@ async fn nothing_listening_is_an_error_at_connect() {
 #[derive(Clone, Default)]
 struct HttpSeen(Arc<Mutex<Vec<String>>>);
 
-async fn http_server(seen: HttpSeen, status: u16, body: &'static str) -> SocketAddr {
+async fn http_server(
+    seen: HttpSeen,
+    status: u16,
+    body: &'static str,
+    acceptor: Option<tokio_rustls::TlsAcceptor>,
+) -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move {
-        while let Ok((mut s, _)) = l.accept().await {
+        while let Ok((s, _)) = l.accept().await {
             let seen = seen.clone();
+            let acceptor = acceptor.clone();
             tokio::spawn(async move {
+                let Some(mut s) = maybe_tls(&acceptor, s).await else {
+                    return;
+                };
                 let mut raw = Vec::new();
                 let mut buf = [0u8; 2048];
                 loop {
@@ -450,6 +494,7 @@ async fn http_server(seen: HttpSeen, status: u16, body: &'static str) -> SocketA
                     body.len()
                 );
                 let _ = s.write_all(reply.as_bytes()).await;
+                let _ = s.shutdown().await;
             });
         }
     });
@@ -459,7 +504,7 @@ async fn http_server(seen: HttpSeen, status: u16, body: &'static str) -> SocketA
 #[tokio::test]
 async fn http_sends_requests_and_reads_json_back() {
     let seen = HttpSeen::default();
-    let addr = http_server(seen.clone(), 200, r#"{"audio":{"volume":35,"muted":true}}"#).await;
+    let addr = http_server(seen.clone(), 200, r#"{"audio":{"volume":35,"muted":true}}"#, None).await;
     let controls = json!([
         {"id":"vol","name":"Volume","kind":"number","min":0,"max":100,
          "send":"POST /api/volume","body":"{\"volume\": {value:int}}","request":"GET /api/status","pattern":"/audio/volume"},
@@ -492,7 +537,7 @@ async fn http_sends_requests_and_reads_json_back() {
 #[tokio::test]
 async fn http_errors_are_reported() {
     let seen = HttpSeen::default();
-    let addr = http_server(seen, 500, "no").await;
+    let addr = http_server(seen, 500, "no", None).await;
     let controls = json!([{"id":"go","name":"Go","kind":"trigger","send":"POST /go"}]);
     let (d, _rx) = connect(Transport::Http, json!({}), controls, addr).await;
     let e = d.trigger("c/go").await.unwrap_err();
@@ -502,7 +547,7 @@ async fn http_errors_are_reported() {
 #[tokio::test]
 async fn http_reads_text_with_a_regex() {
     let seen = HttpSeen::default();
-    let addr = http_server(seen, 200, "<state>level=7.5</state>").await;
+    let addr = http_server(seen, 200, "<state>level=7.5</state>", None).await;
     let controls = json!([{"id":"lvl","name":"Level","kind":"number","readonly":true,"request":"/state","pattern":"level=([0-9.]+)"}]);
     let (d, _rx) = connect(Transport::Http, json!({}), controls, addr).await;
     assert_eq!(d.value("c/lvl"), Some(Value::Number(7.5)));
@@ -596,14 +641,20 @@ fn publish_packet(topic: &str, payload: &[u8]) -> Vec<u8> {
 
 impl Broker {
     async fn start(&self) -> SocketAddr {
+        self.start_with(None).await
+    }
+
+    async fn start_with(&self, acceptor: Option<tokio_rustls::TlsAcceptor>) -> SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         let b = self.clone();
         tokio::spawn(async move {
             while let Ok((s, _)) = l.accept().await {
                 let b = b.clone();
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
-                    let (mut rd, mut wr) = s.into_split();
+                    let Some(s) = maybe_tls(&acceptor, s).await else { return };
+                    let (mut rd, mut wr) = tokio::io::split(s);
                     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
                     *b.push.lock().unwrap() = Some(tx.clone());
                     tokio::spawn(async move {
@@ -793,4 +844,266 @@ fn tree_has_one_group_and_the_right_kinds() {
     assert_eq!(vol.range.unwrap().min, -60.0);
     assert_eq!(vol.unit, sb_model::Unit::Db);
     assert_eq!(t.param("c/src").unwrap().options.len(), 2);
+}
+
+// ---------------------------------------------------------------- encryption, passwords, MQTT requests
+
+fn connect_dev(
+    t: Transport,
+    o: Json,
+    controls: Json,
+    addr: SocketAddr,
+    secret: Option<&str>,
+) -> impl std::future::Future<Output = sb_driver_api::Result<(GenericDriver, Events)>> {
+    let mut d =
+        GenericDriver::new(t, opts(o), &specs(controls), secret.map(String::from), "localhost").expect("profile");
+    async move {
+        let (tx, rx) = mpsc::unbounded_channel();
+        d.connect(
+            &DeviceConfig {
+                device_id: "dev".into(),
+                address: addr,
+                max_messages_per_second: None,
+            },
+            tx,
+        )
+        .await?;
+        Ok((d, rx))
+    }
+}
+
+#[tokio::test]
+async fn https_works_with_a_home_made_certificate_and_is_refused_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acceptor, cert) = make_cert(dir.path());
+    let seen = HttpSeen::default();
+    let addr = http_server(seen.clone(), 200, r#"{"on":true}"#, Some(acceptor)).await;
+    let controls = json!([{"id":"lamp","name":"Lamp","kind":"toggle","send":"POST /lamp","body":"{value}","request":"/state","pattern":"/on"}]);
+    let (d, mut rx) = connect_dev(
+        Transport::Http,
+        json!({"tls":true,"cert_file":cert}),
+        controls.clone(),
+        addr,
+        None,
+    )
+    .await
+    .unwrap();
+    wait(&mut rx, changed("c/lamp", Value::Bool(true))).await;
+    d.set("c/lamp", Value::Bool(false)).await.unwrap();
+    assert!(seen.0.lock().unwrap().iter().any(|r| r.starts_with("POST /lamp")));
+
+    // Without the certificate it is not trusted, and nothing is sent.
+    let before = seen.0.lock().unwrap().len();
+    let r = connect_dev(
+        Transport::Http,
+        json!({"tls":true,"timeout_ms":1000}),
+        controls,
+        addr,
+        None,
+    )
+    .await;
+    let (d2, _rx2) = r.unwrap();
+    // Connecting only probes the port; the first real request finds the certificate wrong.
+    let e = d2.set("c/lamp", Value::Bool(true)).await.unwrap_err();
+    assert!(e.to_string().contains("certificate"), "{e}");
+    assert_eq!(seen.0.lock().unwrap().len(), before);
+}
+
+#[test]
+fn tls_settings_are_checked() {
+    let c = specs(json!([{"id":"a","name":"A","kind":"trigger","send":"x"}]));
+    assert!(
+        compile(Transport::Tcp, &opts(json!({"tls":true})), &c)
+            .unwrap_err()
+            .contains("tls works with")
+    );
+    assert!(
+        compile(Transport::Http, &opts(json!({"cert_file":"x.pem"})), &c)
+            .unwrap_err()
+            .contains("tls is not on")
+    );
+    assert!(
+        compile(Transport::Udp, &opts(json!({"auth":"bearer"})), &c)
+            .unwrap_err()
+            .contains("auth")
+    );
+}
+
+#[tokio::test]
+async fn secure_websocket_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acceptor, cert) = make_cert(dir.path());
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let got = Arc::new(Mutex::new(Vec::<String>::new()));
+    let g = got.clone();
+    tokio::spawn(async move {
+        use futures_util::StreamExt;
+        let (s, _) = l.accept().await.unwrap();
+        let tls = acceptor.accept(s).await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tls).await.unwrap();
+        while let Some(Ok(m)) = ws.next().await {
+            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
+                g.lock().unwrap().push(t.to_string());
+            }
+        }
+    });
+    let controls = json!([{"id":"go","name":"Go","kind":"trigger","send":"go"}]);
+    let (d, _rx) = connect_dev(
+        Transport::Websocket,
+        json!({"tls":true,"cert_file":cert}),
+        controls,
+        addr,
+        None,
+    )
+    .await
+    .unwrap();
+    d.trigger("c/go").await.unwrap();
+    for _ in 0..100 {
+        if !got.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(got.lock().unwrap().clone(), vec!["go".to_string()]);
+    // Without the certificate, no.
+    let controls = json!([{"id":"go","name":"Go","kind":"trigger","send":"go"}]);
+    let e = connect_dev(Transport::Websocket, json!({"tls":true}), controls, addr, None)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        e.to_string().contains("certificate") || e.to_string().contains("Could not open"),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn mqtt_over_tls() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acceptor, cert) = make_cert(dir.path());
+    let broker = Broker::default();
+    let addr = broker.start_with(Some(acceptor)).await;
+    let controls = json!([{"id":"a","name":"A","kind":"toggle","send":"a/set","read":"a/state","on":"ON","off":"OFF"}]);
+    let (d, mut rx) = connect_dev(
+        Transport::Mqtt,
+        json!({"tls":true,"cert_file":cert}),
+        controls.clone(),
+        addr,
+        None,
+    )
+    .await
+    .unwrap();
+    d.set("c/a", Value::Bool(true)).await.unwrap();
+    broker.say("a/state", "OFF");
+    wait(&mut rx, changed("c/a", Value::Bool(false))).await;
+    assert!(
+        connect_dev(
+            Transport::Mqtt,
+            json!({"tls":true,"timeout_ms":1000}),
+            controls,
+            addr,
+            None
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn mqtt_can_ask_for_the_state() {
+    // Tasmota answers an empty message on the command topic with the state.
+    let broker = Broker::default();
+    let addr = broker.start().await;
+    let controls = json!([{"id":"p","name":"Power","kind":"toggle","send":"cmnd/t/POWER","request":"cmnd/t/POWER","read":"stat/t/POWER","on":"ON","off":"OFF"}]);
+    let (_d, _rx) = connect(Transport::Mqtt, json!({}), controls, addr).await;
+    for _ in 0..100 {
+        if !broker.published.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        broker.published.lock().unwrap()[0],
+        ("cmnd/t/POWER".to_string(), Vec::new(), false)
+    );
+}
+
+#[tokio::test]
+async fn http_basic_authentication() {
+    let seen = HttpSeen::default();
+    let addr = http_server(seen.clone(), 200, "{}", None).await;
+    let controls = json!([{"id":"go","name":"Go","kind":"trigger","send":"POST /go"}]);
+    let (d, _rx) = connect_with(
+        Transport::Http,
+        json!({"auth":"basic","username":"admin"}),
+        controls,
+        addr,
+        Some("pw"),
+    )
+    .await
+    .unwrap();
+    d.trigger("c/go").await.unwrap();
+    // admin:pw
+    assert!(
+        seen.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("Authorization: Basic YWRtaW46cHc="))
+    );
+}
+
+#[test]
+fn pjlink_digest_matches_the_worked_example_in_a_projector_manual() {
+    // The manual's example: seed a572f60c and password "password".
+    assert_eq!(
+        crate::pjlink_prefix("PJLINK 1 a572f60c", Some("password")).unwrap(),
+        "e3d97429adffa11bce1f7275813d4bde"
+    );
+    assert_eq!(crate::pjlink_prefix("PJLINK 0", None).unwrap(), "");
+    assert!(
+        crate::pjlink_prefix("PJLINK 1 a572f60c", None)
+            .unwrap_err()
+            .contains("password")
+    );
+    assert!(
+        crate::pjlink_prefix("PJLINK ERRA", None)
+            .unwrap_err()
+            .contains("refused")
+    );
+    assert!(crate::pjlink_prefix("HELLO", None).is_err());
+}
+
+#[tokio::test]
+async fn pjlink_signs_in_and_prefixes_every_command() {
+    let dev = TcpDevice::start().await;
+    let controls = json!([{"id":"power","name":"Power","kind":"toggle","send_on":"%1POWR 1\r","send_off":"%1POWR 0\r","request":"%1POWR ?\r","pattern":"^%1POWR=(\\d)"}]);
+    let l = dev.listener;
+    let addr = l.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        s.write_all(b"PJLINK 1 a572f60c\r").await.unwrap();
+        let mut buf = [0u8; 200];
+        let mut got = Vec::new();
+        while !got.ends_with(b"\r") {
+            let n = s.read(&mut buf).await.unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        s.write_all(b"%1POWR=1\r").await.unwrap();
+        String::from_utf8(got).unwrap()
+    });
+    let (d, mut rx) = connect_with(
+        Transport::Tcp,
+        json!({"delimiter":"\r","auth":"pjlink"}),
+        controls,
+        addr,
+        Some("password"),
+    )
+    .await
+    .unwrap();
+    let first = server.await.unwrap();
+    assert_eq!(first, "e3d97429adffa11bce1f7275813d4bde%1POWR ?\r");
+    wait(&mut rx, changed("c/power", Value::Bool(true))).await;
+    drop(d);
 }

@@ -2,14 +2,54 @@
   "name": "QLab (show control)",
   "driver": "osc",
   "port": 53000,
-  "notes": "Written from QLab's published OSC commands as remembered. Never tried with QLab. In QLab, turn on OSC access for the workspace first. Check each address against the QLab OSC dictionary before a show.",
+  "notes": "Checked on 2026-12-23 against the QLab 5 OSC dictionary (https://qlab.app/docs/v5/scripting/osc-dictionary-v5/): go, stop, pause, resume, panic, select/next and select/previous are workspace messages, sent here without a workspace ID so they reach every open workspace on the port. QLab listens on port 53000 for UDP and TCP and replies to UDP on port 53001. Not tried with QLab itself. Whether the older QLab 4 uses the same addresses was not checked.",
   "controls": [
-    { "id": "go", "name": "Go", "kind": "trigger", "send": "/go", "confirm": true },
-    { "id": "stop", "name": "Stop all", "kind": "trigger", "send": "/stop" },
-    { "id": "pause", "name": "Pause all", "kind": "trigger", "send": "/pause" },
-    { "id": "resume", "name": "Resume all", "kind": "trigger", "send": "/resume" },
-    { "id": "panic", "name": "Panic", "kind": "trigger", "send": "/panic", "confirm": true },
-    { "id": "next", "name": "Select next cue", "kind": "trigger", "send": "/select/next" },
-    { "id": "previous", "name": "Select previous cue", "kind": "trigger", "send": "/select/previous" }
-  ]
+    {
+      "id": "go",
+      "name": "Go",
+      "kind": "trigger",
+      "send": "/go",
+      "confirm": true
+    },
+    {
+      "id": "stop",
+      "name": "Stop all",
+      "kind": "trigger",
+      "send": "/stop"
+    },
+    {
+      "id": "pause",
+      "name": "Pause all",
+      "kind": "trigger",
+      "send": "/pause"
+    },
+    {
+      "id": "resume",
+      "name": "Resume all",
+      "kind": "trigger",
+      "send": "/resume"
+    },
+    {
+      "id": "panic",
+      "name": "Panic",
+      "kind": "trigger",
+      "send": "/panic",
+      "confirm": true
+    },
+    {
+      "id": "next",
+      "name": "Select next cue",
+      "kind": "trigger",
+      "send": "/select/next"
+    },
+    {
+      "id": "previous",
+      "name": "Select previous cue",
+      "kind": "trigger",
+      "send": "/select/previous"
+    }
+  ],
+  "options": {
+    "listen_port": 53001
+  }
 }

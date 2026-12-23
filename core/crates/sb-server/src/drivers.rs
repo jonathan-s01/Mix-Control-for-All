@@ -76,7 +76,7 @@ pub fn device_driver(
                 }
                 None => None,
             };
-            let (opts, controls) = match &profile {
+            let (mut opts, controls) = match &profile {
                 Some(p) => sb_driver_generic::profile::merge(p, d.options.as_ref(), d.controls.as_ref())?,
                 None => (
                     serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))
@@ -85,6 +85,10 @@ pub fn device_driver(
                         .map_err(|e| format!("its controls are not valid: {e}"))?,
                 ),
             };
+            // A certificate file is named relative to the data folder.
+            if let Some(f) = &opts.cert_file {
+                opts.cert_file = Some(data_dir.join(f).to_string_lossy().into_owned());
+            }
             // A password or token, if the device has one, comes from a file as for Home Assistant.
             let secret = match d.token_file.as_deref() {
                 Some(file) => Some(

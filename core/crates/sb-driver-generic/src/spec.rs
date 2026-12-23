@@ -104,12 +104,21 @@ pub struct Options {
     /// HTTP: extra headers.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
-    /// HTTP: `bearer` sends the token file's contents as a bearer token.
+    /// HTTP: `bearer` sends the token file's contents as a bearer token, `basic` sends the
+    /// user name and the token file's contents as the password. TCP: `pjlink` signs in to a
+    /// projector with the token file's contents as the password.
     #[serde(default)]
     pub auth: Option<String>,
-    /// MQTT: user name. The password comes from the token file.
+    /// MQTT and HTTP basic: user name. The password comes from the token file.
     #[serde(default)]
     pub username: Option<String>,
+    /// HTTP, WebSocket and MQTT: use an encrypted connection (https, wss, MQTT over TLS). The
+    /// host must be the name the certificate is for.
+    #[serde(default)]
+    pub tls: bool,
+    /// With `tls`: a PEM file holding the device's own certificate, for a home-made one.
+    #[serde(default)]
+    pub cert_file: Option<String>,
     /// MQTT: client name, if the broker needs a particular one.
     #[serde(default)]
     pub client_id: Option<String>,
@@ -345,8 +354,15 @@ pub fn compile(transport: Transport, opts: &Options, controls: &[ControlSpec]) -
     if opts.poll_ms < 100 {
         return Err("poll_ms must be at least 100.".into());
     }
-    if opts.auth.as_deref().is_some_and(|a| a != "bearer") {
-        return Err("auth can only be bearer.".into());
+    match (opts.auth.as_deref(), transport) {
+        (None, _) | (Some("bearer" | "basic"), Transport::Http) | (Some("pjlink"), Transport::Tcp) => {}
+        _ => return Err("auth can be bearer or basic for http, or pjlink for tcp.".into()),
+    }
+    if opts.tls && !matches!(transport, Transport::Http | Transport::Websocket | Transport::Mqtt) {
+        return Err("tls works with http, websocket and mqtt.".into());
+    }
+    if opts.cert_file.is_some() && !opts.tls {
+        return Err("it has a cert_file but tls is not on.".into());
     }
     let mut out: Vec<Control> = Vec::new();
     for s in controls {
@@ -444,8 +460,11 @@ pub fn compile(transport: Transport, opts: &Options, controls: &[ControlSpec]) -
                 {
                     return Err(format!("{n}: the topic to send to cannot be empty or use wildcards."));
                 }
-                if s.request.is_some() {
-                    return Err(format!("{n}: MQTT has no request; use read for the state topic."));
+                if s.request
+                    .as_deref()
+                    .is_some_and(|t| t.is_empty() || t.contains(['+', '#']))
+                {
+                    return Err(format!("{n}: the topic to ask on cannot be empty or use wildcards."));
                 }
             }
             Transport::Udp | Transport::Tcp | Transport::Websocket => {

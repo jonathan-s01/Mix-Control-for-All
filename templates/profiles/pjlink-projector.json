@@ -2,31 +2,73 @@
   "name": "Projector with PJLink (class 1)",
   "driver": "tcp",
   "port": 4352,
-  "notes": "Written from the PJLink class 1 specification as remembered. Never tried with a projector. Works only when the projector has no PJLink password: password sign-in is not built. Replies end with a carriage return.",
-  "options": { "delimiter": "\r", "poll_ms": 5000 },
+  "notes": "Command syntax checked on 2026-12-23 against a projector maker's PJLink command list (https://optics.fujifilm.com/projector/en/spec/manual/fp-z6000/technical_notes/pjlink/) and a PJLink summary (OpenLP PJLink_Notes.pdf): TCP port 4352, replies end with a carriage return, power status 0 standby, 1 on, 2 cooling, 3 warming, input codes are a type digit then a number (1 computer, 2 video, 3 digital, 5 network), AVMT 31 mutes picture and sound and 30 restores both. Works with projectors that have no PJLink password, or with the password given as the device's token file. Not tried with a projector. A projector may not offer every input listed.",
+  "options": {
+    "delimiter": "\r",
+    "poll_ms": 5000
+  },
   "controls": [
     {
-      "id": "power", "name": "Power", "kind": "toggle",
-      "send_on": "%1POWR 1\r", "send_off": "%1POWR 0\r", "confirm": true,
-      "request": "%1POWR ?\r", "pattern": "^%1POWR=([0-3])",
-      "on": "1", "off": "0"
+      "id": "power",
+      "name": "Power",
+      "kind": "toggle",
+      "send_on": "%1POWR 1\r",
+      "send_off": "%1POWR 0\r",
+      "confirm": true,
+      "request": "%1POWR ?\r",
+      "pattern": "^%1POWR=([0-3])",
+      "on": "1",
+      "off": "0"
     },
     {
-      "id": "video-mute", "name": "Picture mute", "kind": "toggle",
-      "send_on": "%1AVMT 31\r", "send_off": "%1AVMT 30\r",
-      "request": "%1AVMT ?\r", "pattern": "^%1AVMT=(\\d+)",
-      "on": "31", "off": "30"
+      "id": "mute-all",
+      "name": "Mute picture and sound",
+      "kind": "toggle",
+      "send_on": "%1AVMT 31\r",
+      "send_off": "%1AVMT 30\r",
+      "request": "%1AVMT ?\r",
+      "pattern": "^%1AVMT=(\\d+)",
+      "on": "31",
+      "off": "30"
     },
     {
-      "id": "input", "name": "Input", "kind": "enum",
+      "id": "input",
+      "name": "Input",
+      "kind": "enum",
       "options": [
-        { "key": "rgb1", "name": "Computer 1", "value": "11", "send": "%1INPT 11\r" },
-        { "key": "video1", "name": "Video 1", "value": "21", "send": "%1INPT 21\r" },
-        { "key": "hdmi1", "name": "Digital 1 (often HDMI)", "value": "31", "send": "%1INPT 31\r" },
-        { "key": "hdmi2", "name": "Digital 2", "value": "32", "send": "%1INPT 32\r" },
-        { "key": "network", "name": "Network", "value": "51", "send": "%1INPT 51\r" }
+        {
+          "key": "rgb1",
+          "name": "Computer 1",
+          "value": "11",
+          "send": "%1INPT 11\r"
+        },
+        {
+          "key": "video1",
+          "name": "Video 1",
+          "value": "21",
+          "send": "%1INPT 21\r"
+        },
+        {
+          "key": "hdmi1",
+          "name": "Digital 1 (often HDMI)",
+          "value": "31",
+          "send": "%1INPT 31\r"
+        },
+        {
+          "key": "hdmi2",
+          "name": "Digital 2",
+          "value": "32",
+          "send": "%1INPT 32\r"
+        },
+        {
+          "key": "network",
+          "name": "Network",
+          "value": "51",
+          "send": "%1INPT 51\r"
+        }
       ],
-      "request": "%1INPT ?\r", "pattern": "^%1INPT=(\\d+)"
+      "request": "%1INPT ?\r",
+      "pattern": "^%1INPT=(\\d+)"
     }
   ]
 }
