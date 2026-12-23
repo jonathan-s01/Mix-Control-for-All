@@ -34,3 +34,13 @@ unknown-git = "deny"
 
 [advisories]
 version = 2
+# rumqttc 0.25.1 (the newest) pulls in rustls-webpki 0.102.8 only for one error type in its own
+# tls module (no certificate or CRL checking runs through it). Our MQTT TLS uses our own rustls 0.23
+# client config, which is checked by rustls-webpki 0.103. Remove these when rumqttc moves on.
+ignore = [
+  { id = "RUSTSEC-2026-0049", reason = "rustls-webpki 0.102 is only an error type inside rumqttc; not used to verify" },
+  { id = "RUSTSEC-2026-0098", reason = "same: rumqttc's rustls-webpki 0.102 is not used to verify" },
+  { id = "RUSTSEC-2026-0099", reason = "same: rumqttc's rustls-webpki 0.102 is not used to verify" },
+  { id = "RUSTSEC-2026-0104", reason = "same: rumqttc's rustls-webpki 0.102 is not used to verify" },
+  { id = "RUSTSEC-2026-0382", reason = "same: rumqttc's rustls-webpki 0.102 is not used to verify" },
+]
