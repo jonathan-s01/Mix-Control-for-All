@@ -140,6 +140,7 @@ const HELP: &[&str] = &[
     "discover: look for Switchboard servers on the network.",
     "devices: list devices. use DEVICE: choose which device commands act on.",
     "info: device name, model, firmware and connection state.",
+    "params: every parameter of the device in a compact text list, to paste into an AI that is writing a layout.",
     "ls [GROUP]: list groups and parameters. With no group, lists the top level.",
     "get ID: speak a value, or every value in a group.",
     "set ID VALUE: set a value, for example set ch/01/fader -6, set ch/01/pan L30, set ch/01/fader off.",
@@ -616,6 +617,10 @@ impl Session {
                 self.fmt.short_form = onoff.eq_ignore_ascii_case("on");
                 vec![format!("Short form {}.", if self.fmt.short_form { "on" } else { "off" })]
             }
+            ("params", _) => match self.tree() {
+                Some(t) => sb_model::param_list(&self.device_id, &t).lines().map(String::from).collect(),
+                None => vec![Self::not_connected()],
+            },
             ("ls", rest) => self.ls(rest.first().copied().unwrap_or("")).await,
             ("get", [id]) => self.get(id).await,
             ("set", [id, value @ ..]) if !value.is_empty() => {

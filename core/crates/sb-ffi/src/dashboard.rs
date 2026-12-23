@@ -218,6 +218,16 @@ pub(crate) fn resolve_json_with(
 
 #[uniffi::export]
 impl SwitchboardClient {
+    /// A compact text list of a device's parameters (paths, types, ranges, options), to paste
+    /// into an AI that is writing a layout.
+    pub fn parameter_list(&self, device: String) -> Result<String, SwitchboardError> {
+        let tree = self
+            .inner
+            .tree(&device)
+            .ok_or_else(|| fail("That device is not available."))?;
+        Ok(sb_model::param_list(&device, &tree))
+    }
+
     /// Resolves one view of a dashboard to JSON (an sb_ui RNode tree) for drawing. `theme`
     /// overrides the dashboard's theme. `variables` are local variables such as sel.channel
     /// ("3"); numbers, true and false are typed. `pages` gives the page (from 0) of each

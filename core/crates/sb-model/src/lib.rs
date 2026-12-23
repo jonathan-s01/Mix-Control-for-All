@@ -7,6 +7,7 @@
 //! spoken formatting (5.4), typed value entry (8.3) and stepping (8.4). It has no I/O.
 
 mod entry;
+mod export;
 mod format;
 mod id;
 mod meter;
@@ -18,6 +19,7 @@ mod tree;
 mod value;
 
 pub use entry::{EntryError, parse_entry};
+pub use export::param_list;
 pub use format::{FormatOptions, speak_db, speak_pan, speak_value};
 pub use id::{IdError, ParamId};
 pub use meter::{CLIP_DBFS, MeterHistory, SILENCE_DBFS, speak_meter};
