@@ -1,0 +1,248 @@
+{
+  "version": 1,
+  "id": "traditional-faders",
+  "name": "Traditional faders",
+  "theme": "high-contrast-dark",
+  "variables": [
+    {
+      "name": "sel.channel",
+      "label": "Selected channel",
+      "scope": "screen",
+      "default": 1
+    }
+  ],
+  "screens": [
+    {
+      "id": "main",
+      "name": "Mixer",
+      "views": [
+        {
+          "id": "mix",
+          "title": "Mix",
+          "root": {
+            "id": "root",
+            "kind": "stack",
+            "props": {
+              "direction": "column"
+            },
+            "children": [
+              {
+                "id": "panel",
+                "kind": "group",
+                "label": "Selected channel",
+                "props": {
+                  "direction": "row"
+                },
+                "children": [
+                  {
+                    "id": "sel-name",
+                    "kind": "display",
+                    "label": "Selected channel name",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/name"
+                      ]
+                    },
+                    "size": "huge"
+                  },
+                  {
+                    "id": "gain",
+                    "kind": "knob",
+                    "label": "Gain",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/gain"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "phantom",
+                    "kind": "toggle",
+                    "label": "Phantom power",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/phantom"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "polarity",
+                    "kind": "toggle",
+                    "label": "Polarity invert",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/invert"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "lowcut",
+                    "kind": "toggle",
+                    "label": "Low cut",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/hpf/on"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "eq",
+                    "kind": "eq_graph",
+                    "label": "Equaliser",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/eq/on",
+                        "x32-main:ch/{sel.channel:02}/eq/1/type",
+                        "x32-main:ch/{sel.channel:02}/eq/1/f",
+                        "x32-main:ch/{sel.channel:02}/eq/1/g",
+                        "x32-main:ch/{sel.channel:02}/eq/1/q",
+                        "x32-main:ch/{sel.channel:02}/eq/2/type",
+                        "x32-main:ch/{sel.channel:02}/eq/2/f",
+                        "x32-main:ch/{sel.channel:02}/eq/2/g",
+                        "x32-main:ch/{sel.channel:02}/eq/2/q",
+                        "x32-main:ch/{sel.channel:02}/eq/3/type",
+                        "x32-main:ch/{sel.channel:02}/eq/3/f",
+                        "x32-main:ch/{sel.channel:02}/eq/3/g",
+                        "x32-main:ch/{sel.channel:02}/eq/3/q",
+                        "x32-main:ch/{sel.channel:02}/eq/4/type",
+                        "x32-main:ch/{sel.channel:02}/eq/4/f",
+                        "x32-main:ch/{sel.channel:02}/eq/4/g",
+                        "x32-main:ch/{sel.channel:02}/eq/4/q"
+                      ]
+                    },
+                    "size": "huge"
+                  },
+                  {
+                    "id": "comp",
+                    "kind": "dynamics_curve",
+                    "label": "Compressor",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/dyn/on",
+                        "x32-main:ch/{sel.channel:02}/dyn/thr",
+                        "x32-main:ch/{sel.channel:02}/dyn/ratio",
+                        "x32-main:ch/{sel.channel:02}/dyn/knee",
+                        "x32-main:ch/{sel.channel:02}/dyn/mgain",
+                        "x32-main:ch/{sel.channel:02}/dyn/attack",
+                        "x32-main:ch/{sel.channel:02}/dyn/release"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "gate",
+                    "kind": "dynamics_curve",
+                    "label": "Gate",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/{sel.channel:02}/gate/on",
+                        "x32-main:ch/{sel.channel:02}/gate/thr",
+                        "x32-main:ch/{sel.channel:02}/gate/range",
+                        "x32-main:ch/{sel.channel:02}/gate/attack",
+                        "x32-main:ch/{sel.channel:02}/gate/hold",
+                        "x32-main:ch/{sel.channel:02}/gate/release"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "scenes",
+                    "kind": "scene_list",
+                    "label": "Scenes",
+                    "bind": {
+                      "targets": [
+                        "x32-main:scene"
+                      ]
+                    },
+                    "size": "large"
+                  }
+                ]
+              },
+              {
+                "id": "body",
+                "kind": "stack",
+                "label": "Mix",
+                "props": {
+                  "direction": "row"
+                },
+                "children": [
+                  {
+                    "id": "bank",
+                    "kind": "grid",
+                    "label": "Faders",
+                    "props": {
+                      "columns": 8,
+                      "rows": 1
+                    },
+                    "children": [
+                      {
+                        "id": "strip",
+                        "kind": "strip",
+                        "label": "Channel {item.number}, {item.name}",
+                        "bind": {
+                          "targets": [
+                            "x32-main:{item.path}/fader"
+                          ],
+                          "sets": "sel.channel"
+                        },
+                        "repeat": {
+                          "over": "x32-main:group/inputs",
+                          "per_page": 8
+                        },
+                        "size": "fill",
+                        "style": {
+                          "outline": {
+                            "width": 3.0
+                          }
+                        },
+                        "props": {
+                          "fader_scale": [
+                            10,
+                            5,
+                            0,
+                            -5,
+                            -10,
+                            -20,
+                            -30,
+                            -40,
+                            -60
+                          ],
+                          "parts": [
+                            "name",
+                            "number",
+                            "colour_bar",
+                            "pan",
+                            "mute",
+                            "solo",
+                            "fader",
+                            "meter"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "main",
+                    "kind": "fader",
+                    "label": "Main stereo level",
+                    "bind": {
+                      "targets": [
+                        "x32-main:main/st/fader"
+                      ]
+                    },
+                    "size": "huge"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "Control panel on top for the selected channel, 8 faders per page below. Change anything."
+}

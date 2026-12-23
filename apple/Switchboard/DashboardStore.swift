@@ -126,12 +126,20 @@ final class DashboardStore {
         guard let json = try? String(contentsOf: url, encoding: .utf8) else {
             throw SwitchboardError.Failed(text: "The file could not be read as text.")
         }
-        let issues = checkDashboard(json: json)
+        return try importText(json)
+    }
+
+    /// Imports layout JSON given as text, from a file or the clipboard. A layout with errors
+    /// is not added: `LayoutImportFailure` carries a report to show, read aloud and paste back
+    /// to the AI that wrote the layout.
+    func importText(_ json: String) throws -> (key: String, warnings: [String]) {
+        let text = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        let issues = checkDashboard(json: text)
         let errors = issues.filter { !$0.hasPrefix("Warning") }
         if !errors.isEmpty {
-            throw SwitchboardError.Failed(text: "The layout was not imported. " + errors.joined(separator: " "))
+            throw LayoutImportFailure(report: layoutReport(json: text))
         }
-        return (try saveNew(json), issues)
+        return (try saveNew(text), issues)
     }
 
     /// Moves a saved layout to the trash folder inside Dashboards, where the Files app can
@@ -168,4 +176,10 @@ struct DashboardMeta: Decodable {
     static func of(_ json: String) -> DashboardMeta? {
         try? JSONDecoder().decode(DashboardMeta.self, from: Data(json.utf8))
     }
+}
+
+/// A layout was not imported. `report` is plain text for a person, a screen reader, or an AI.
+struct LayoutImportFailure: Error, Identifiable {
+    let id = UUID()
+    let report: String
 }

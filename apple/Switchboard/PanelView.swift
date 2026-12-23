@@ -25,10 +25,28 @@ struct PanelView: View {
     @State private var selection: Destination?
     @State private var lockSheet = false
     @State private var importing = false
+    @State private var addingLayout = false
+    @State private var importProblem: LayoutImportFailure?
     private var store: DashboardStore { DashboardStore.shared }
 
     private var firstPage: Destination? {
         model.pages.first.map { .page($0.id) } ?? model.controlPages.first.map { .controls($0.id) }
+    }
+
+    /// Runs an import. On success the new layout opens; on failure the problems are spoken and
+    /// shown in a sheet with a button that copies them for pasting back to an AI.
+    private func importLayout(_ work: () throws -> (key: String, warnings: [String])) {
+        do {
+            let (key, warnings) = try work()
+            let name = store.entry(key)?.name ?? "the layout"
+            model.announcer.say((["Imported \(name)."] + warnings).joined(separator: " "), priority: .high)
+            selection = .dashboard(key)
+        } catch let failure as LayoutImportFailure {
+            importProblem = failure
+            model.announcer.say("The layout was not imported. The problems are on screen.", priority: .high)
+        } catch {
+            model.announcer.say(AppModel.message(error), priority: .high)
+        }
     }
 
     var body: some View {
@@ -52,12 +70,12 @@ struct PanelView: View {
                     .sidebarRow(selected: selection == .compactList)
                     .accessibilityIdentifier("layout compact-list")
                     Button {
-                        importing = true
+                        addingLayout = true
                     } label: {
-                        Text("Import a layout file").foregroundStyle(Color(uiColor: .label))
+                        Text("Add a layout").foregroundStyle(Color(uiColor: .label))
                     }
                     .sidebarRow(selected: false)
-                    .accessibilityHint("Opens a layout file from Files. It is checked before it is added.")
+                    .accessibilityHint("Adds a layout from a file or from the clipboard, for example one written by an AI. It is checked before it is added.")
                     .accessibilityIdentifier("importLayout")
                 }
                 Section {
@@ -160,17 +178,24 @@ struct PanelView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 switch result {
                 case let .success(url):
-                    do {
-                        let (key, warnings) = try store.importFile(url)
-                        let name = store.entry(key)?.name ?? "the layout"
-                        model.announcer.say((["Imported \(name)."] + warnings).joined(separator: " "), priority: .high)
-                        selection = .dashboard(key)
-                    } catch {
-                        model.announcer.say(AppModel.message(error), priority: .high)
-                    }
+                    importLayout { try store.importFile(url) }
                 case let .failure(error):
                     model.announcer.say("The file could not be opened. \(error.localizedDescription)", priority: .high)
                 }
+            }
+            .confirmationDialog("Add a layout", isPresented: $addingLayout, titleVisibility: .visible) {
+                Button("From a file") { importing = true }
+                Button("From the clipboard") {
+                    guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        model.announcer.say("The clipboard has no text. Copy the layout JSON first.", priority: .high)
+                        return
+                    }
+                    importLayout { try store.importText(text) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .sheet(item: $importProblem) { problem in
+                ImportProblemSheet(report: problem.report)
             }
         } detail: {
             NavigationStack {
@@ -729,5 +754,50 @@ struct ValueRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value)
+    }
+}
+
+/// Shows why a layout was not imported, as plain text, with a button that copies it.
+struct ImportProblemSheet: View {
+    let report: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Done")
+                        .foregroundStyle(Color(uiColor: .label))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                .accessibilityIdentifier("importProblemDone")
+            }
+            Section {
+                Text("Layout not imported")
+                    .font(.headline)
+                    .foregroundStyle(Color(uiColor: .label))
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                Text(report)
+                    .foregroundStyle(Color(uiColor: .label))
+                    .textSelection(.enabled)
+                    .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                    .accessibilityIdentifier("importProblemText")
+                Button {
+                    UIPasteboard.general.string = "Switchboard did not accept the layout.\n" + report
+                    model.announcer.say("Errors copied. Paste them to the AI and ask for a corrected file.", priority: .high)
+                } label: {
+                    Text("Copy errors").foregroundStyle(Color(uiColor: .label))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                .accessibilityHint("Copies the problems so you can paste them to the AI that wrote the layout.")
+                .accessibilityIdentifier("copyImportErrors")
+            }
+        }
     }
 }

@@ -28,6 +28,7 @@ The owner, Jonathan, is blind or low vision and uses a screen reader. The app mu
 - web: web thin client, on the m9-web branch until merged.
 - templates: panel templates. tools: build scripts.
 - docs/overview.md: project overview and status.
+- docs/ai-layouts: guide and examples for having an AI write a layout file. Check a file with: sb check-layout FILE.
 
 ## Architecture in one paragraph
 

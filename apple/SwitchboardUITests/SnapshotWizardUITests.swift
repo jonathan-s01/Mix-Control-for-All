@@ -41,7 +41,7 @@ final class SnapshotWizardUITests: XCTestCase {
         let show = app.buttons["Show Sidebar"]
         if !row.exists, show.waitForExistence(timeout: 3) { show.tap() }
         let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !app.buttons["Import a layout file"].exists, !row.exists {
+        while Date() < deadline, !app.buttons["Add a layout"].exists, !row.exists {
             // On iPhone the sidebar is behind a Back button.
             let back = app.navigationBars.buttons.firstMatch
             if back.exists, back.isHittable { back.tap() }

@@ -13,6 +13,7 @@ mod expr;
 mod node;
 mod outline;
 mod render;
+mod report;
 mod rules;
 mod style;
 mod theme;
@@ -25,6 +26,7 @@ pub use expr::{Env, Expr, ExprError, Value, interpolate};
 pub use node::{Bind, Dashboard, Node, NodeKind, Repeat, Rule, Screen, VarDecl, VarScope, View};
 pub use outline::{ALL_KINDS, KindInfo, OutlineRow, about, kinds, new_node, new_screen, new_view, outline};
 pub use render::{Item, RNode, ROutline, RPart, RText, Source, resolve_view, resolve_view_with_state};
+pub use report::{Report, layout_report};
 pub use rules::{Action, Effect, RuleEngine, Tick, parse_action};
 pub use style::{
     NamedSize, NodeContext, Outline, PartStyle, Selector, SizeSpec, Style, StyleRule, TextStyle, resolve_cascade,

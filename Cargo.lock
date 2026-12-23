@@ -1761,6 +1761,7 @@ dependencies = [
  "sb-server",
  "sb-surface",
  "sb-sync",
+ "sb-ui",
  "serde",
  "serde_json",
  "tempfile",

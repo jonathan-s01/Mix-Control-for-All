@@ -1181,3 +1181,32 @@ fn style_rules_are_added_updated_and_removed() {
     e.undo().unwrap();
     assert_eq!(count(&e), 2);
 }
+
+/// Examples for the AI authoring guide (docs/ai-layouts). Built from the built-in dashboards so
+/// they cannot drift. Regenerate with: SB_UPDATE_SCHEMAS=1 cargo test -p sb-ui ai_guide
+#[test]
+fn ai_guide_examples_are_current_and_clean() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ai-layouts/examples");
+    for id in ["traditional-faders", "scenes"] {
+        let d = builtin(id, "x32-main").unwrap();
+        let fresh = serde_json::to_string_pretty(&d).unwrap() + "\n";
+        let path = dir.join(format!("{id}.json"));
+        if std::env::var("SB_UPDATE_SCHEMAS").is_ok() {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, &fresh).unwrap();
+        }
+        let saved = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            saved, fresh,
+            "{id}.json is out of date. Run: SB_UPDATE_SCHEMAS=1 cargo test -p sb-ui ai_guide"
+        );
+        assert!(crate::layout_report(&saved).ok);
+    }
+    // Hand-written examples must also be clean.
+    for f in std::fs::read_dir(&dir).unwrap() {
+        let p = f.unwrap().path();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let r = crate::layout_report(&text);
+        assert!(r.ok, "{}: {}", p.display(), r.text);
+    }
+}
