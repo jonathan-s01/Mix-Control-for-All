@@ -1064,6 +1064,9 @@ final class SwitchboardUITests: XCTestCase {
         }
         addRule("announce") {
             let t = app.textFields["rule text"]
+            // The sheet is a short form on iPad: the field sits below the list of actions and is
+            // not drawn until scrolled to.
+            reveal(app, t)
             t.tap()
             t.typeText("Channel two chosen\n")
         }

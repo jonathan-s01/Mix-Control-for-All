@@ -120,26 +120,42 @@ final class DashboardStore {
     }
 
     /// Imports a file. Errors stop it; warnings are returned to be spoken.
-    func importFile(_ url: URL) throws -> (key: String, warnings: [String]) {
+    func importFile(_ url: URL, report: (String) -> String = { layoutReport(json: $0) }) throws -> (key: String, warnings: [String], report: String?) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let json = try? String(contentsOf: url, encoding: .utf8) else {
             throw SwitchboardError.Failed(text: "The file could not be read as text.")
         }
-        return try importText(json)
+        return try importText(json, report: report)
     }
 
     /// Imports layout JSON given as text, from a file or the clipboard. A layout with errors
     /// is not added: `LayoutImportFailure` carries a report to show, read aloud and paste back
     /// to the AI that wrote the layout.
-    func importText(_ json: String) throws -> (key: String, warnings: [String]) {
+    ///
+    /// `report` makes the report text. Pass one that checks paths against the connected device;
+    /// the default checks the layout alone. The result carries the report when it has warnings,
+    /// so they can be shown after the layout opens.
+    func importText(_ json: String, report: (String) -> String = { layoutReport(json: $0) })
+        throws -> (key: String, warnings: [String], report: String?)
+    {
         let text = json.trimmingCharacters(in: .whitespacesAndNewlines)
         let issues = checkDashboard(json: text)
         let errors = issues.filter { !$0.hasPrefix("Warning") }
+        let full = report(text)
         if !errors.isEmpty {
-            throw LayoutImportFailure(report: layoutReport(json: text))
+            throw LayoutImportFailure(report: full)
         }
-        return (try saveNew(text), issues)
+        let hasWarnings = Self.warningCount(in: full) > 0
+        return (try saveNew(text), issues, hasWarnings ? full : nil)
+    }
+
+    /// How many numbered lines of a report are warnings, such as "2. Warning: ...".
+    static func warningCount(in report: String) -> Int {
+        report.split(separator: "\n").filter { line in
+            guard let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty else { return false }
+            return line[line.index(after: dot)...].drop(while: { $0 == " " }).hasPrefix("Warning")
+        }.count
     }
 
     /// Moves a saved layout to the trash folder inside Dashboards, where the Files app can
@@ -182,4 +198,11 @@ struct DashboardMeta: Decodable {
 struct LayoutImportFailure: Error, Identifiable {
     let id = UUID()
     let report: String
+}
+
+/// What the import sheet shows: a layout that was refused, or one that opened with warnings.
+struct ImportNotice: Identifiable {
+    let id = UUID()
+    let report: String
+    let imported: Bool
 }

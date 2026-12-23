@@ -28,7 +28,7 @@ struct PanelView: View {
     @State private var addingLayout = false
     @State private var pasting = false
     @State private var pastedText: String?
-    @State private var importProblem: LayoutImportFailure?
+    @State private var importProblem: ImportNotice?
     private var store: DashboardStore { DashboardStore.shared }
 
     private var firstPage: Destination? {
@@ -50,16 +50,32 @@ struct PanelView: View {
         }
     }
 
-    /// Runs an import. On success the new layout opens; on failure the problems are spoken and
-    /// shown in a sheet with a button that copies them for pasting back to an AI.
-    private func importLayout(_ work: () throws -> (key: String, warnings: [String])) {
+    /// The report for a layout, with paths checked against the connected device when there is
+    /// one. Warnings never reject a layout.
+    private func report(_ json: String) -> String {
+        if let client = model.client, let device = model.deviceId {
+            return client.layoutReportForDevice(json: json, device: device)
+        }
+        return layoutReport(json: json)
+    }
+
+    /// Runs an import. On success the new layout opens. If the check had warnings, the report
+    /// is shown too. On failure the problems are spoken and shown in a sheet with a button that
+    /// copies them for pasting back to an AI.
+    private func importLayout(_ work: (@escaping (String) -> String) throws -> (key: String, warnings: [String], report: String?)) {
         do {
-            let (key, warnings) = try work()
+            let (key, warnings, full) = try work { report($0) }
             let name = store.entry(key)?.name ?? "the layout"
-            model.announcer.say((["Imported \(name)."] + warnings).joined(separator: " "), priority: .high)
             selection = .dashboard(key)
+            if let full {
+                let n = DashboardStore.warningCount(in: full)
+                model.announcer.say("Imported \(name). \(n) \(n == 1 ? "warning" : "warnings"). The details are on screen.", priority: .high)
+                importProblem = ImportNotice(report: full, imported: true)
+            } else {
+                model.announcer.say((["Imported \(name)."] + warnings).joined(separator: " "), priority: .high)
+            }
         } catch let failure as LayoutImportFailure {
-            importProblem = failure
+            importProblem = ImportNotice(report: failure.report, imported: false)
             model.announcer.say("The layout was not imported. The problems are on screen.", priority: .high)
         } catch {
             model.announcer.say(AppModel.message(error), priority: .high)
@@ -195,7 +211,7 @@ struct PanelView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 switch result {
                 case let .success(url):
-                    importLayout { try store.importFile(url) }
+                    importLayout { try store.importFile(url, report: $0) }
                 case let .failure(error):
                     model.announcer.say("The file could not be opened. \(error.localizedDescription)", priority: .high)
                 }
@@ -210,13 +226,13 @@ struct PanelView: View {
                 // Import once this sheet has closed, so the problems sheet is not dropped.
                 if let text = pastedText {
                     pastedText = nil
-                    importLayout { try store.importText(text) }
+                    importLayout { try store.importText(text, report: $0) }
                 }
             }) {
                 PasteLayoutSheet { pastedText = $0 }
             }
             .sheet(item: $importProblem) { problem in
-                ImportProblemSheet(report: problem.report)
+                ImportProblemSheet(report: problem.report, imported: problem.imported)
             }
         } detail: {
             NavigationStack {
@@ -781,6 +797,7 @@ struct ValueRow: View {
 /// Shows why a layout was not imported, as plain text, with a button that copies it.
 struct ImportProblemSheet: View {
     let report: String
+    var imported = false
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
 
@@ -798,7 +815,7 @@ struct ImportProblemSheet: View {
                 .accessibilityIdentifier("importProblemDone")
             }
             Section {
-                Text("Layout not imported")
+                Text(imported ? "Layout imported with warnings" : "Layout not imported")
                     .font(.headline)
                     .foregroundStyle(Color(uiColor: .label))
                     .accessibilityAddTraits(.isHeader)
@@ -809,10 +826,10 @@ struct ImportProblemSheet: View {
                     .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
                     .accessibilityIdentifier("importProblemText")
                 Button {
-                    UIPasteboard.general.string = "Switchboard did not accept the layout.\n" + report
-                    model.announcer.say("Errors copied. Paste them to the AI and ask for a corrected file.", priority: .high)
+                    UIPasteboard.general.string = (imported ? "Switchboard imported the layout with warnings.\n" : "Switchboard did not accept the layout.\n") + report
+                    model.announcer.say(imported ? "Warnings copied. Paste them to the AI and ask for a corrected file." : "Errors copied. Paste them to the AI and ask for a corrected file.", priority: .high)
                 } label: {
-                    Text("Copy errors").foregroundStyle(Color(uiColor: .label))
+                    Text(imported ? "Copy warnings" : "Copy errors").foregroundStyle(Color(uiColor: .label))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))

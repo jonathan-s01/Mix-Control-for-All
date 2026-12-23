@@ -379,4 +379,33 @@ final class SnapshotWizardUITests: XCTestCase {
         XCTAssertTrue(copied.contains("ch/{01-32}/fader"), "The list has no channel faders: \(copied.prefix(300))")
         XCTAssertTrue(copied.contains("main/st/fader"), "The list has no main fader.")
     }
+
+    func testPasteALayoutWithAMadeUpPathOpensItAndShowsTheWarning() throws {
+        let app = launchConnected()
+        // The mock server's device is x32-mock. ch/01/level is not one of its paths.
+        let layout = try exampleLayout()
+            .replacingOccurrences(of: "x32-main", with: "x32-mock")
+            .replacingOccurrences(of: "ch/01/fader", with: "ch/01/level")
+        XCTAssertTrue(layout.contains("ch/01/level"), "The example no longer mentions ch/01/fader; update this test.")
+        UIPasteboard.general.string = layout
+        addALayout(app, option: "From the clipboard")
+        // The layout opens, and the sheet says what is wrong with it.
+        let text = app.staticTexts["importProblemText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The warnings sheet did not appear.")
+        XCTAssertTrue(text.label.contains("ch/01/level"), "The warning does not name the path: \(text.label)")
+        XCTAssertTrue(text.label.contains("closest real path"), "No suggestion: \(text.label)")
+        XCTAssertTrue(app.staticTexts["Layout imported with warnings"].exists, "The sheet has the wrong title.")
+        let copy = app.buttons["copyImportErrors"]
+        XCTAssertEqual(copy.label, "Copy warnings")
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        copy.tap()
+        app.buttons["importProblemDone"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        // The layout is open behind the sheet: delete it, so the app's layouts are as they were.
+        deleteOpenLayout(app)
+        XCTAssertTrue(app.buttons["deleteLayout"].waitForNonExistence(timeout: 10), "The layout did not close after it was deleted.")
+        let copied = pasteboardAsTheAppSeesIt(app)
+        XCTAssertTrue(copied.hasPrefix("Switchboard imported the layout with warnings."), "Copied: \(copied.prefix(200))")
+        XCTAssertTrue(copied.contains("ch/01/level"), "The copied report does not name the path.")
+    }
 }
