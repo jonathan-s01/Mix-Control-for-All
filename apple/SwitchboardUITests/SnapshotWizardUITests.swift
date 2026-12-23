@@ -67,6 +67,17 @@ final class SnapshotWizardUITests: XCTestCase {
     private func audit(_ app: XCUIApplication, name: String = "") throws {
         continueAfterFailure = true
         defer { continueAfterFailure = false }
+        // The test scrolled the sidebar to reach its row, which leaves rows half under the
+        // navigation bar. Scroll it back to the top so every row is whole before it is measured.
+        // Drag inside the sidebar column (the left 30 percent of the window) until its first row,
+        // Traditional faders, is on screen.
+        let firstRow = app.buttons["Traditional faders"]
+        var drags = 0
+        while !firstRow.isHittable, drags < 12, app.windows.firstMatch.frame.width > 700 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.9)))
+            drags += 1
+        }
         if !name.isEmpty, let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_SHOTS"] {
             try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
@@ -77,6 +88,9 @@ final class SnapshotWizardUITests: XCTestCase {
             if issue.element == nil, [.textClipped, .contrast].contains(issue.auditType) { return true }
             if issue.auditType == .contrast, let frame = issue.element?.frame,
                (frame.maxY > app.windows.firstMatch.frame.maxY || frame.minY < 0) { return true }
+            if let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {
+                try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/wizard-\(issue.element?.label ?? "none").png"))
+            }
             XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
             return true
         }

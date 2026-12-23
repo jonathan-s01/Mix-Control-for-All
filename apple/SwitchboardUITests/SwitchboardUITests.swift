@@ -201,6 +201,37 @@ final class SwitchboardUITests: XCTestCase {
         }
     }
 
+    /// At the largest text size Done is whole, at least 44 by 44, clear of the sheet's title, and
+    /// the first thing in the sheet in reading order (VoiceOver follows the tree, which XCUI
+    /// reports top to bottom).
+    func testDoneButtonAtTheLargestTextSize() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-layout", "compact", "-lastAddress", address, "-resetKiosk",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        connect(app).tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        sleep(1)
+        let f = done.frame
+        NSLog("DONEAX5 %@", "\(f)")
+        if let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/done-ax5.png"))
+        }
+        XCTAssertGreaterThanOrEqual(f.height, 44, "Done is too short: \(f)")
+        XCTAssertGreaterThanOrEqual(f.width, 44, "Done is too narrow: \(f)")
+        XCTAssertTrue(done.isHittable, "Done is clipped or covered: \(f)")
+        let sheet = app.windows.firstMatch.frame
+        XCTAssertTrue(sheet.contains(f), "Done leaves the screen: \(f)")
+        // The sheet's content: every other element must start below Done and not overlap it.
+        let others = app.descendants(matching: .any).allElementsBoundByIndex.prefix(60).filter {
+            $0.exists && $0.frame.width > 0 && [.staticText, .button, .textField, .image].contains($0.elementType) && $0.identifier != "Done"
+                && $0.label != "Done" && $0.frame.minY > f.minY - 1 && $0.frame.intersects(f)
+        }
+        XCTAssertTrue(others.isEmpty, "Done is covered by: \(others.map { "\($0.elementType.rawValue) \($0.label) \($0.frame)" })")
+        app.terminate()
+    }
+
     /// A screenshot of the details sheet for measuring the Done button. Skipped unless
     /// SWITCHBOARD_AUDIT_DIR names a folder. SWITCHBOARD_SHOT_NAME names the file. Set the
     /// simulator to light or dark first with `xcrun simctl ui booted appearance`.
@@ -433,7 +464,9 @@ final class SwitchboardUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         let screen = app.windows.firstMatch.frame
-        let clips = app.scrollViews.allElementsBoundByIndex.map(\.frame)
+        // Lists and tables scroll too: a row cut by the bottom of a sheet's list is partly drawn.
+        let clips = (app.scrollViews.allElementsBoundByIndex + app.collectionViews.allElementsBoundByIndex
+            + app.tables.allElementsBoundByIndex).map(\.frame)
         // Rows scrolled under a navigation bar, or into the soft scroll-edge fade just below
         // it, are seen through a blur, not measured clean.
         // The band runs from the top of the screen, so the status bar area above it counts too.
@@ -472,6 +505,9 @@ final class SwitchboardUITests: XCTestCase {
             return true
         }
         if !logged.isEmpty { print("Audit issues logged only (element not fully in sight):\n" + logged.joined(separator: "\n")) }
+        if !found.isEmpty, let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/found-\(self.name.split(separator: " ").last.map { $0.dropLast() } ?? "x").png"))
+        }
         XCTAssertTrue(found.isEmpty, found.joined(separator: "\n"))
     }
 
@@ -523,7 +559,13 @@ final class SwitchboardUITests: XCTestCase {
         try app.performAccessibilityAudit { issue in
             guard let element = issue.element else { return true }
             let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
-            return textSize && element.frame.maxY > lowerHalf
+            // A button cut by the sheet's bottom edge or its rounded corner is only partly drawn,
+            // so the audit samples colours that are not the button's own. The row is measured
+            // whole once it is scrolled into view, which the rest of this test does.
+            let cutBySheet = issue.auditType == .contrast && !list.frame.contains(element.frame)
+            let ignored = (textSize && element.frame.maxY > lowerHalf) || cutBySheet
+            if !ignored { Self.logIssue(issue, app: app) }
+            return ignored
         }
 
         let threshold = app.descendants(matching: .any)["setting ch/01/dyn/thr"].firstMatch

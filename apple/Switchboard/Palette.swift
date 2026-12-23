@@ -47,10 +47,10 @@ extension View {
 
 private struct DoneButton: View {
     let action: () -> Void
-    /// Both grow with the text size. The capsule is 36 points high at the default size; the
-    /// area that answers a tap is at least 44 by 44.
-    @ScaledMetric(relativeTo: .body) private var capsuleHeight = 36
-    @ScaledMetric(relativeTo: .body) private var tapSize = 44
+    /// The capsule is at least 36 points high and grows with the label's text size; the area
+    /// that answers a tap is at least 44 by 44, and is the capsule itself once that is larger.
+    private let capsuleHeight: CGFloat = 36
+    private let tapSize: CGFloat = 44
 
     var body: some View {
         Button(action: action) {
