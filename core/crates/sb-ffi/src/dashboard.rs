@@ -100,6 +100,12 @@ pub fn check_dashboard(json: String) -> Vec<String> {
     }
 }
 
+/// Checks a layout and returns text to paste back to an AI: counts, then numbered findings.
+#[uniffi::export]
+pub fn layout_report(json: String) -> String {
+    sb_ui::layout_report(&json).text
+}
+
 /// Variables from the app (`sel.channel`), then parameter values (`x32-main:ch/01/fader`).
 struct ClientSource<'a> {
     vars: BTreeMap<String, sb_ui::Value>,
@@ -212,6 +218,16 @@ pub(crate) fn resolve_json_with(
 
 #[uniffi::export]
 impl SwitchboardClient {
+    /// A compact text list of a device's parameters (paths, types, ranges, options), to paste
+    /// into an AI that is writing a layout.
+    pub fn parameter_list(&self, device: String) -> Result<String, SwitchboardError> {
+        let tree = self
+            .inner
+            .tree(&device)
+            .ok_or_else(|| fail("That device is not available."))?;
+        Ok(sb_model::param_list(&device, &tree))
+    }
+
     /// Resolves one view of a dashboard to JSON (an sb_ui RNode tree) for drawing. `theme`
     /// overrides the dashboard's theme. `variables` are local variables such as sel.channel
     /// ("3"); numbers, true and false are typed. `pages` gives the page (from 0) of each
