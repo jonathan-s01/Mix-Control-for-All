@@ -722,3 +722,25 @@ fn wizard_asks_questions_and_rejects_nonsense() {
     assert!(r.ok && r.message.contains("cancelled"), "{r:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn builtin_layouts_have_no_path_warnings_and_made_up_paths_do() {
+    let rig = rig();
+    let c = paired(&rig);
+    for (id, _, _) in sb_ui::builtin_list() {
+        let json = serde_json::to_string(&sb_ui::builtin(id, "x32-main").unwrap()).unwrap();
+        let text = c.layout_report_for_device(json, "x32-main".into());
+        assert!(
+            text.contains("no problems") || !text.contains("does not exist"),
+            "{id}: {text}"
+        );
+    }
+    let json = serde_json::to_string(&sb_ui::builtin("traditional-faders", "x32-main").unwrap())
+        .unwrap()
+        .replace("main/st/fader", "main/st/level");
+    let text = c.layout_report_for_device(json.clone(), "x32-main".into());
+    assert!(text.contains("x32-main:main/st/level does not exist"), "{text}");
+    assert!(text.contains("closest real path is x32-main:main/st/"), "{text}");
+    let off = c.layout_report_for_device(json, "not-connected".into());
+    assert!(!off.contains("does not exist"), "{off}");
+}

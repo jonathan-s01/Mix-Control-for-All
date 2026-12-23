@@ -100,6 +100,15 @@ pub fn check_dashboard(json: String) -> Vec<String> {
     }
 }
 
+/// Every parameter and group path of a device.
+fn known_paths(t: &sb_model::ParamTree) -> Vec<String> {
+    t.params()
+        .iter()
+        .map(|p| p.path.clone())
+        .chain(t.groups().iter().map(|g| g.path.clone()))
+        .collect()
+}
+
 /// Checks a layout and returns text to paste back to an AI: counts, then numbered findings.
 #[uniffi::export]
 pub fn layout_report(json: String) -> String {
@@ -218,6 +227,14 @@ pub(crate) fn resolve_json_with(
 
 #[uniffi::export]
 impl SwitchboardClient {
+    /// As `layout_report`, and also warns about targets that do not exist on `device`, with
+    /// the closest real path. Warnings never reject a layout. An unknown device skips the
+    /// path check, so a layout for a device that is not connected still opens.
+    pub fn layout_report_for_device(&self, json: String, device: String) -> String {
+        let known = self.inner.tree(&device).map(|t| known_paths(&t)).unwrap_or_default();
+        sb_ui::layout_report_for(&json, &device, &known).text
+    }
+
     /// A compact text list of a device's parameters (paths, types, ranges, options), to paste
     /// into an AI that is writing a layout.
     pub fn parameter_list(&self, device: String) -> Result<String, SwitchboardError> {
