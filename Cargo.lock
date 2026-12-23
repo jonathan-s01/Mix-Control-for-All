@@ -1747,6 +1747,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sb-driver-aes70"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "futures-util",
+ "sb-driver-api",
+ "sb-model",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "sb-driver-allenheath"
 version = "0.1.0"
 dependencies = [
@@ -1956,6 +1971,7 @@ dependencies = [
  "midir",
  "sb-announce",
  "sb-config",
+ "sb-driver-aes70",
  "sb-driver-allenheath",
  "sb-driver-api",
  "sb-driver-companion",

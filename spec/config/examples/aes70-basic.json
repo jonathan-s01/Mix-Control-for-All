@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "stage-box",
+      "driver": "aes70",
+      "name": "Stage box",
+      "host": "192.168.1.90",
+      "port": 65000,
+      "options": { "poll_ms": 1000 }
+    }
+  ]
+}

@@ -195,6 +195,15 @@ fn device_driver(
                 resolve(host()?, port(10024))?,
             ))
         }
+        "aes70" => {
+            let opts: sb_driver_aes70::Aes70Options =
+                serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))
+                    .map_err(|e| format!("its options are not valid: {e}"))?;
+            Ok((
+                Box::new(sb_driver_aes70::Aes70Driver::new(opts)),
+                resolve(host()?, port(sb_driver_aes70::DEFAULT_PORT))?,
+            ))
+        }
         "home_assistant" => {
             let file = d
                 .token_file
@@ -506,6 +515,8 @@ async fn main() -> anyhow::Result<()> {
             rows: None,
             columns: None,
             model: None,
+            options: None,
+            controls: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());

@@ -109,6 +109,13 @@ pub struct DeviceEntry {
     /// one. When left out the biggest is assumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Settings that belong to one driver (AES70, generic drivers), as a JSON object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Json>,
+    /// Generic drivers (osc, udp, tcp, http, mqtt, websocket): the controls, each with how to
+    /// send and read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Json>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -373,6 +380,8 @@ mod tests {
             rows: None,
             columns: None,
             model: None,
+            options: None,
+            controls: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

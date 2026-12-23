@@ -116,7 +116,14 @@
             "artnet",
             "sacn",
             "companion",
-            "companion_buttons"
+            "companion_buttons",
+            "aes70",
+            "osc",
+            "udp",
+            "tcp",
+            "http",
+            "mqtt",
+            "websocket"
           ]
         },
         "name": {
@@ -289,6 +296,17 @@
           "type": "integer",
           "minimum": 100,
           "description": "Companion: milliseconds between reads of the variables. Default 1000."
+        },
+        "options": {
+          "type": "object",
+          "description": "Settings that belong to one driver. AES70: discover, root, objects, poll_ms, timeout_ms. Generic osc, udp, tcp, http, mqtt and websocket: see spec/generic-drivers.md."
+        },
+        "controls": {
+          "type": "array",
+          "description": "Generic osc, udp, tcp, http, mqtt and websocket drivers: the controls this device has, each with how to send and how to read it. See spec/generic-drivers.md.",
+          "items": {
+            "type": "object"
+          }
         }
       }
     },
