@@ -25,6 +25,7 @@ struct PanelView: View {
     @State private var selection: Destination?
     @State private var lockSheet = false
     @State private var importing = false
+    @State private var addingLayout = false
     @State private var importProblem: LayoutImportFailure?
     private var store: DashboardStore { DashboardStore.shared }
 
@@ -69,25 +70,13 @@ struct PanelView: View {
                     .sidebarRow(selected: selection == .compactList)
                     .accessibilityIdentifier("layout compact-list")
                     Button {
-                        importing = true
+                        addingLayout = true
                     } label: {
-                        Text("Import a layout file").foregroundStyle(Color(uiColor: .label))
+                        Text("Add a layout").foregroundStyle(Color(uiColor: .label))
                     }
                     .sidebarRow(selected: false)
-                    .accessibilityHint("Opens a layout file from Files. It is checked before it is added.")
+                    .accessibilityHint("Adds a layout from a file or from the clipboard, for example one written by an AI. It is checked before it is added.")
                     .accessibilityIdentifier("importLayout")
-                    Button {
-                        guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                            model.announcer.say("The clipboard has no text. Copy the layout JSON first.", priority: .high)
-                            return
-                        }
-                        importLayout { try store.importText(text) }
-                    } label: {
-                        Text("Paste a layout").foregroundStyle(Color(uiColor: .label))
-                    }
-                    .sidebarRow(selected: false)
-                    .accessibilityHint("Adds a layout from the clipboard, for example one written by an AI. It is checked before it is added.")
-                    .accessibilityIdentifier("pasteLayout")
                 }
                 Section {
                     SidebarHeading("Custom panels").sidebarRow(selected: false)
@@ -193,6 +182,17 @@ struct PanelView: View {
                 case let .failure(error):
                     model.announcer.say("The file could not be opened. \(error.localizedDescription)", priority: .high)
                 }
+            }
+            .confirmationDialog("Add a layout", isPresented: $addingLayout, titleVisibility: .visible) {
+                Button("From a file") { importing = true }
+                Button("From the clipboard") {
+                    guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        model.announcer.say("The clipboard has no text. Copy the layout JSON first.", priority: .high)
+                        return
+                    }
+                    importLayout { try store.importText(text) }
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .sheet(item: $importProblem) { problem in
                 ImportProblemSheet(report: problem.report)
