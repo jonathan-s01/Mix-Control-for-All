@@ -26,6 +26,8 @@ struct PanelView: View {
     @State private var lockSheet = false
     @State private var importing = false
     @State private var addingLayout = false
+    @State private var pasting = false
+    @State private var pastedText: String?
     @State private var importProblem: LayoutImportFailure?
     private var store: DashboardStore { DashboardStore.shared }
 
@@ -200,15 +202,18 @@ struct PanelView: View {
             }
             .confirmationDialog("Add a layout", isPresented: $addingLayout, titleVisibility: .visible) {
                 Button("From a file") { importing = true }
-                Button("From the clipboard") {
-                    guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        model.announcer.say("The clipboard has no text. Copy the layout JSON first.", priority: .high)
-                        return
-                    }
-                    importLayout { try store.importText(text) }
-                }
+                Button("From the clipboard") { pasting = true }
                 Button("Copy parameter list for an AI") { copyParameterList() }
                 Button("Cancel", role: .cancel) {}
+            }
+            .sheet(isPresented: $pasting, onDismiss: {
+                // Import once this sheet has closed, so the problems sheet is not dropped.
+                if let text = pastedText {
+                    pastedText = nil
+                    importLayout { try store.importText(text) }
+                }
+            }) {
+                PasteLayoutSheet { pastedText = $0 }
             }
             .sheet(item: $importProblem) { problem in
                 ImportProblemSheet(report: problem.report)
@@ -813,6 +818,49 @@ struct ImportProblemSheet: View {
                 .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
                 .accessibilityHint("Copies the problems so you can paste them to the AI that wrote the layout.")
                 .accessibilityIdentifier("copyImportErrors")
+            }
+        }
+    }
+}
+
+
+/// Takes a layout from the clipboard through the system Paste button, which iOS allows without
+/// the Allow Paste prompt that reading the clipboard from code raises, and which can be refused.
+struct PasteLayoutSheet: View {
+    let onText: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Done")
+                        .foregroundStyle(Color(uiColor: .label))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                .accessibilityIdentifier("pasteLayoutDone")
+            }
+            Section {
+                Text("Paste a layout")
+                    .font(.headline)
+                    .foregroundStyle(Color(uiColor: .label))
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                Text("Copy the layout first, then choose Paste. It is checked before it is added.")
+                    .foregroundStyle(Color(uiColor: .label))
+                    .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                PasteButton(payloadType: String.self) { strings in
+                    guard let text = strings.first, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    onText(text)
+                    dismiss()
+                }
+                .controlSize(.extraLarge)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                .accessibilityIdentifier("pasteFromClipboard")
             }
         }
     }

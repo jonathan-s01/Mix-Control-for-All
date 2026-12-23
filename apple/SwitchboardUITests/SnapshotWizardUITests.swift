@@ -37,14 +37,25 @@ final class SnapshotWizardUITests: XCTestCase {
     /// Opens a sidebar row by its text. On iPhone the sidebar is behind a Back button.
     private func open(_ app: XCUIApplication, row title: String) {
         let row = app.buttons[title]
-        // At the largest text size on iPad the sidebar starts hidden behind Show Sidebar.
-        let show = app.buttons["Show Sidebar"]
-        if !row.exists, show.waitForExistence(timeout: 3) { show.tap() }
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !app.buttons["Add a layout"].exists, !row.exists {
-            // On iPhone the sidebar is behind a Back button.
-            let back = app.navigationBars.buttons.firstMatch
-            if back.exists, back.isHittable { back.tap() }
+        // At the largest text size on iPad the sidebar can start hidden behind Show Sidebar, and
+        // it may still be sliding in or out when the app first looks idle. Look for sidebar
+        // content, and press Show Sidebar again if it is not there a couple of seconds after the
+        // last press. Pressing it while the sidebar is already in view would hide it, so a press
+        // is only repeated when no sidebar row exists at all.
+        let sidebarContent = app.buttons["Add a layout"]
+        let deadline = Date().addingTimeInterval(25)
+        var lastPress = Date.distantPast
+        while Date() < deadline, !row.isHittable, !sidebarContent.isHittable {
+            let show = app.buttons["Show Sidebar"]
+            if show.exists, show.isHittable {
+                if Date().timeIntervalSince(lastPress) > 3 { show.tap(); lastPress = Date() }
+            } else if app.buttons["Hide Sidebar"].exists {
+                break // The sidebar is open and scrolled; the loops below find the row.
+            } else {
+                // On iPhone the sidebar is behind a Back button.
+                let back = app.navigationBars.buttons.firstMatch
+                if back.exists, back.isHittable { back.tap() }
+            }
             usleep(300_000)
         }
         // At large text sizes the sidebar is long: scroll it until the row is in view.
@@ -53,6 +64,13 @@ final class SnapshotWizardUITests: XCTestCase {
         while !row.isHittable, swipes < 12 {
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.75))
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)))
+            swipes += 1
+        }
+        // The row may be above where the sidebar was left, so scroll back the other way too.
+        swipes = 0
+        while !row.isHittable, swipes < 12 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3))
+            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.75)))
             swipes += 1
         }
         XCTAssertTrue(row.isHittable, "The \(title) row did not appear.")
@@ -242,5 +260,123 @@ final class SnapshotWizardUITests: XCTestCase {
         open(app, row: "Set up a control surface")
         XCTAssertTrue(app.staticTexts["wizard question"].waitForExistence(timeout: 10))
         try audit(app, name: "wizard-large")
+    }
+
+    // MARK: Adding layouts from the clipboard
+
+    /// The vocal monitor example from the AI layout guide, read from the repository.
+    private func exampleLayout() throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("docs/ai-layouts/examples/vocal-monitor.json"), encoding: .utf8)
+    }
+
+    /// iOS asks whether this app may read what another app copied. Allow it, wherever the
+    /// prompt is drawn.
+    private func allowPasteIfAsked(_ app: XCUIApplication) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date().addingTimeInterval(4)
+        while Date() < deadline {
+            for place in [springboard, app] {
+                let allow = place.buttons["Allow Paste"]
+                if allow.exists { allow.tap(); return }
+            }
+            usleep(200_000)
+        }
+    }
+
+    /// What the app put on the pasteboard. The test runner may not read it, which iOS refuses to
+    /// an app that did not write it, so paste it into a text field in the app and read that.
+    /// (The runner can write the pasteboard, and the app reads it through the Paste button.)
+    /// Opens Snapshots, whose name field takes any text.
+    private func pasteboardAsTheAppSeesIt(_ app: XCUIApplication) -> String {
+        open(app, row: "Snapshots")
+        let field = app.textFields["snapshot name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The snapshot name field did not appear.")
+        field.tap()
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        app.typeKey("v", modifierFlags: .command)
+        allowPasteIfAsked(app)
+        usleep(500_000)
+        return (field.value as? String) ?? ""
+    }
+
+    /// Chooses an option in the Add a layout dialog.
+    private func addALayout(_ app: XCUIApplication, option: String) {
+        open(app, row: "Add a layout")
+        let choice = app.buttons[option]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "The dialog has no \(option) option.")
+        choice.tap()
+        if option == "From the clipboard" {
+            // The system Paste button reads the clipboard without iOS's Allow Paste prompt.
+            let paste = app.buttons["pasteFromClipboard"]
+            XCTAssertTrue(paste.waitForExistence(timeout: 5), "The paste sheet did not appear.")
+            // iOS draws this button at its own fixed size (34.5 points), which no frame changes.
+            XCTAssertGreaterThanOrEqual(paste.frame.height, 34)
+            paste.tap()
+            allowPasteIfAsked(app)
+        }
+
+    }
+
+    /// Deletes the layout that is open, so the app's layouts folder is as it was.
+    private func deleteOpenLayout(_ app: XCUIApplication) {
+        let delete = app.buttons["deleteLayout"]
+        reveal(app, delete, from: app.scrollViews.firstMatch.exists ? app.scrollViews.firstMatch : app.windows.firstMatch)
+        delete.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete layout' AND NOT (identifier == 'deleteLayout')")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "The delete confirmation did not appear.")
+        confirm.tap()
+    }
+
+    func testPasteAGoodLayoutFromTheClipboard() throws {
+        let app = launchConnected()
+        UIPasteboard.general.string = try exampleLayout()
+        addALayout(app, option: "From the clipboard")
+        XCTAssertFalse(app.buttons["importProblemDone"].waitForExistence(timeout: 3), "A good layout was refused.")
+        // The new layout opens, and is listed in the sidebar as the user's own.
+        XCTAssertTrue(app.buttons["deleteLayout"].waitForExistence(timeout: 10) || app.buttons["Vocal monitor, yours"].waitForExistence(timeout: 10),
+                      "The imported layout did not open.")
+        deleteOpenLayout(app)
+        XCTAssertTrue(app.buttons["deleteLayout"].waitForNonExistence(timeout: 10), "The layout did not close after it was deleted.")
+    }
+
+    func testPasteABrokenLayoutShowsAndCopiesTheErrors() throws {
+        let app = launchConnected()
+        // Valid JSON with a kind of control that does not exist.
+        let broken = try exampleLayout().replacingOccurrences(of: "\"kind\": \"fader\"", with: "\"kind\": \"sliderr\"")
+        XCTAssertNotEqual(broken, try exampleLayout(), "The example no longer has a fader; update this test.")
+        UIPasteboard.general.string = broken
+        addALayout(app, option: "From the clipboard")
+        let text = app.staticTexts["importProblemText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The error sheet did not appear.")
+        XCTAssertTrue(text.label.contains("sliderr"), "The errors do not name the problem: \(text.label)")
+
+        let copy = app.buttons["copyImportErrors"]
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        copy.tap()
+        app.buttons["importProblemDone"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        let copied = pasteboardAsTheAppSeesIt(app)
+        XCTAssertTrue(copied.hasPrefix("Switchboard did not accept the layout."), "Copied: \(copied.prefix(200))")
+        XCTAssertTrue(copied.contains("sliderr"), "The copied report does not name the problem: \(copied.prefix(300))")
+    }
+
+    func testPasteSomethingThatIsNotALayoutShowsTheSheet() throws {
+        let app = launchConnected()
+        UIPasteboard.general.string = "{}"
+        addALayout(app, option: "From the clipboard")
+        XCTAssertTrue(app.staticTexts["importProblemText"].waitForExistence(timeout: 10), "The error sheet did not appear.")
+        app.buttons["importProblemDone"].tap()
+    }
+
+    func testCopyTheParameterListForAnAI() throws {
+        let app = launchConnected()
+        UIPasteboard.general.string = "before"
+        addALayout(app, option: "Copy parameter list for an AI")
+        let copied = pasteboardAsTheAppSeesIt(app)
+        XCTAssertTrue(copied.contains("ch/{01-32}/fader"), "The list has no channel faders: \(copied.prefix(300))")
+        XCTAssertTrue(copied.contains("main/st/fader"), "The list has no main fader.")
     }
 }
