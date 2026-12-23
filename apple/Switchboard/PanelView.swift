@@ -33,6 +33,21 @@ struct PanelView: View {
         model.pages.first.map { .page($0.id) } ?? model.controlPages.first.map { .controls($0.id) }
     }
 
+    /// Puts the connected device's parameter list on the clipboard, for pasting to an AI
+    /// together with the layout guide.
+    private func copyParameterList() {
+        guard let client = model.client, let device = model.deviceId else {
+            model.announcer.say("Not connected to a device.", priority: .high)
+            return
+        }
+        do {
+            UIPasteboard.general.string = try client.parameterList(device: device)
+            model.announcer.say("Parameter list copied for \(device). Paste it to the AI along with the layout guide.", priority: .high)
+        } catch {
+            model.announcer.say(AppModel.message(error), priority: .high)
+        }
+    }
+
     /// Runs an import. On success the new layout opens; on failure the problems are spoken and
     /// shown in a sheet with a button that copies them for pasting back to an AI.
     private func importLayout(_ work: () throws -> (key: String, warnings: [String])) {
@@ -75,7 +90,7 @@ struct PanelView: View {
                         Text("Add a layout").foregroundStyle(Color(uiColor: .label))
                     }
                     .sidebarRow(selected: false)
-                    .accessibilityHint("Adds a layout from a file or from the clipboard, for example one written by an AI. It is checked before it is added.")
+                    .accessibilityHint("Adds a layout from a file or from the clipboard, for example one written by an AI. It is checked before it is added. Also copies the device parameter list for an AI.")
                     .accessibilityIdentifier("importLayout")
                 }
                 Section {
@@ -192,6 +207,7 @@ struct PanelView: View {
                     }
                     importLayout { try store.importText(text) }
                 }
+                Button("Copy parameter list for an AI") { copyParameterList() }
                 Button("Cancel", role: .cancel) {}
             }
             .sheet(item: $importProblem) { problem in
