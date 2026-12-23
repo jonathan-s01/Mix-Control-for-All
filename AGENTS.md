@@ -20,6 +20,7 @@ The owner, Jonathan, is blind or low vision and uses a screen reader. The app mu
 - spec/decision-log.md: every deliberate deviation from the spec. Add an entry when you deviate.
 - spec/verify.md: things guessed or unverified against real hardware (VERIFY items). Flag new guesses there; never present a guess as fact.
 - spec/config, spec/protocol: JSON Schemas and examples for config and sync protocol.
+- spec/generic-drivers.md: the AES70 driver and the generic OSC, UDP, TCP, HTTP, MQTT and WebSocket drivers, with how to write a device profile (templates/profiles).
 - spec/modular-av.md: how this fits the modular AV concept repo, and the hardware protocol crate sb-hardware.
 - spec/dashboards.md (when present): design for the customizable dashboard and theme designer.
 - core/crates: Rust workspace, one crate per job (model, drivers sb-driver-*, engine, server, sync, surface, panel, announce, ffi, cli). Spec section 4.3 lists them.

@@ -91,6 +91,22 @@ Allen and Heath SQ (sb-driver-allenheath; fake: sb-driver-mock sq). Written from
 - DL10. Scene numbers 1 to 500 use bank and program change as documented, but whether the console reports scene recalls made on its screen to the driver is not used.
 - DL11. The Avantis uses a protocol of the same family, but its document could not be downloaded here, so no Avantis driver was built. The Qu document says TCP needs an active connection through Allen and Heath's MIDI Control application or a Bome box, so it is not built either.
 
+## AES70 and generic drivers (2026-12-23)
+
+- A70-1. The OCP.1 wire format (header, command, response, notification and keep alive layouts, big endian numbers, the OcaString character count, the 32 bit message size counting from after the sync byte) was written from the AES70.js reference implementation. Not compared with a device or the standard's own text. The protocol version field is sent as 1.
+- A70-2. AES70 has no standard port. The default 65000 is a guess; the device announces its port by DNS-SD (_oca._tcp), which is not used.
+- A70-3. Object discovery uses the root block (object 100) and GetActionObjectsRecursive (block method 3.6). Devices that do not implement it need the objects option.
+- A70-4. Class IDs for gain (1.1.1.5), mute (1.1.1.2), polarity (1.1.1.3), switch (1.1.1.4), delay (1.1.1.7), the basic actuators (1.1.1.1.n) and sensors (1.1.2.x) are from AES70.js. Get and set are method 1 and 2 at the class's own level (4 or 5), and the main property is index 1.
+- A70-5. Subscriptions use AddSubscription2 (subscription manager object 4, method 3.8) and fall back to AddSubscription (3.1) with a made up subscriber object number 1055. Property changes arrive as event 1.1 with the property ID, the new value and a change type, and only change type 1 (current value) is used.
+- A70-6. Mute state 1 is muted and 2 is unmuted; polarity 2 is inverted. Delay times are assumed to be seconds on the wire and are shown in milliseconds. Gain is assumed to be decibels. A gain of minus infinity is shown as the bottom of the range.
+- A70-7. The driver sends a keep alive of 5 seconds every 2 seconds. Real devices may want something else, or none.
+- A70-8. Labels (Worker method 2.8) and roles (1.5) are used as spoken names.
+- GN-1. All six generic drivers are tested only against small fake devices written in the tests (a UDP socket, a TCP server, an HTTP server, a WebSocket server and a minimal MQTT broker). Nothing was tried with a real device.
+- GN-2. The MQTT client is the rumqttc library, at quality of service 0 (at most once). Retained messages are relied on to show current state at connect.
+- GN-3. The HTTP client is hand written, sends one request per connection, and does not support HTTPS, redirects or compressed answers.
+- GN-4. The shipped profiles (qlab, reaper, resolume, pjlink-projector, ptz-visca-tcp, tasmota-plug, shelly-gen1-relay) were written from memory of the vendors' documents without fetching them. Every address, command and port in them must be checked against the vendor's document before a show.
+- GN-5. PJLink without a password only. A projector that asks for one answers PJLINK 1 and a seed, and the driver does not sign in.
+
 ## Open, not used by code yet
 
 - Fastest reliable bulk read, for example /node queries (spec 7.1).

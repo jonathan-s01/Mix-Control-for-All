@@ -1,0 +1,32 @@
+{
+  "name": "Projector with PJLink (class 1)",
+  "driver": "tcp",
+  "port": 4352,
+  "notes": "Written from the PJLink class 1 specification as remembered. Never tried with a projector. Works only when the projector has no PJLink password: password sign-in is not built. Replies end with a carriage return.",
+  "options": { "delimiter": "\r", "poll_ms": 5000 },
+  "controls": [
+    {
+      "id": "power", "name": "Power", "kind": "toggle",
+      "send_on": "%1POWR 1\r", "send_off": "%1POWR 0\r", "confirm": true,
+      "request": "%1POWR ?\r", "pattern": "^%1POWR=([0-3])",
+      "on": "1", "off": "0"
+    },
+    {
+      "id": "video-mute", "name": "Picture mute", "kind": "toggle",
+      "send_on": "%1AVMT 31\r", "send_off": "%1AVMT 30\r",
+      "request": "%1AVMT ?\r", "pattern": "^%1AVMT=(\\d+)",
+      "on": "31", "off": "30"
+    },
+    {
+      "id": "input", "name": "Input", "kind": "enum",
+      "options": [
+        { "key": "rgb1", "name": "Computer 1", "value": "11", "send": "%1INPT 11\r" },
+        { "key": "video1", "name": "Video 1", "value": "21", "send": "%1INPT 21\r" },
+        { "key": "hdmi1", "name": "Digital 1 (often HDMI)", "value": "31", "send": "%1INPT 31\r" },
+        { "key": "hdmi2", "name": "Digital 2", "value": "32", "send": "%1INPT 32\r" },
+        { "key": "network", "name": "Network", "value": "51", "send": "%1INPT 51\r" }
+      ],
+      "request": "%1INPT ?\r", "pattern": "^%1INPT=(\\d+)"
+    }
+  ]
+}

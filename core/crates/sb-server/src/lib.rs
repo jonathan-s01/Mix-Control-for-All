@@ -7,6 +7,7 @@ pub mod clients;
 mod dashboards;
 #[cfg(feature = "streamdeck")]
 pub mod deck_port;
+pub mod drivers;
 pub mod editor;
 pub mod hardware;
 #[cfg(feature = "midi")]

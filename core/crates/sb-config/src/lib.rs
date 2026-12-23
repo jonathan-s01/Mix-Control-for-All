@@ -116,6 +116,10 @@ pub struct DeviceEntry {
     /// send and read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controls: Option<Json>,
+    /// Generic drivers: a profile file (relative to the data folder) holding the controls for a
+    /// kind of device. Controls and options written in the entry are added to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// The whole config. Sections not used yet are kept as raw JSON so they survive a save.
@@ -382,6 +386,7 @@ mod tests {
             model: None,
             options: None,
             controls: None,
+            profile: None,
         });
         save(&path, &cfg).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();

@@ -7,6 +7,7 @@
 //! See spec/generic-drivers.md for the full description and for ready-made profiles.
 
 pub mod http;
+pub mod profile;
 pub mod spec;
 pub mod tmpl;
 

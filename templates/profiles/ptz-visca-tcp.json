@@ -1,0 +1,14 @@
+{
+  "name": "PTZ camera, VISCA over IP (presets)",
+  "driver": "tcp",
+  "port": 5678,
+  "notes": "Written from the VISCA command list as remembered, for cameras that take VISCA over a TCP connection (port 5678 on PTZOptics cameras). Never tried with a camera. Other makers use other ports or a UDP form with a different header. Presets must be stored on the camera first.",
+  "options": { "binary": true, "delimiter": "" },
+  "controls": [
+    { "id": "preset-1", "name": "Go to preset 1", "kind": "trigger", "send": "81 01 04 3F 02 00 FF" },
+    { "id": "preset-2", "name": "Go to preset 2", "kind": "trigger", "send": "81 01 04 3F 02 01 FF" },
+    { "id": "preset-3", "name": "Go to preset 3", "kind": "trigger", "send": "81 01 04 3F 02 02 FF" },
+    { "id": "preset-4", "name": "Go to preset 4", "kind": "trigger", "send": "81 01 04 3F 02 03 FF" },
+    { "id": "home", "name": "Home position", "kind": "trigger", "send": "81 01 06 04 FF" }
+  ]
+}

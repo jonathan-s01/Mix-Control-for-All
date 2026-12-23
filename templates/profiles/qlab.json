@@ -1,0 +1,15 @@
+{
+  "name": "QLab (show control)",
+  "driver": "osc",
+  "port": 53000,
+  "notes": "Written from QLab's published OSC commands as remembered. Never tried with QLab. In QLab, turn on OSC access for the workspace first. Check each address against the QLab OSC dictionary before a show.",
+  "controls": [
+    { "id": "go", "name": "Go", "kind": "trigger", "send": "/go", "confirm": true },
+    { "id": "stop", "name": "Stop all", "kind": "trigger", "send": "/stop" },
+    { "id": "pause", "name": "Pause all", "kind": "trigger", "send": "/pause" },
+    { "id": "resume", "name": "Resume all", "kind": "trigger", "send": "/resume" },
+    { "id": "panic", "name": "Panic", "kind": "trigger", "send": "/panic", "confirm": true },
+    { "id": "next", "name": "Select next cue", "kind": "trigger", "send": "/select/next" },
+    { "id": "previous", "name": "Select previous cue", "kind": "trigger", "send": "/select/previous" }
+  ]
+}

@@ -2,7 +2,6 @@
 
 //! sb-server: runs the core in server mode (spec 4.2).
 
-use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -150,182 +149,6 @@ fn clients_command(store: &mut ClientStore, action: ClientsAction) -> anyhow::Re
         }
     }
     Ok(())
-}
-
-/// The driver and address for a configured device, or why it cannot be used.
-fn device_driver(
-    d: &DeviceEntry,
-    data_dir: &std::path::Path,
-) -> Result<(Box<dyn sb_driver_api::Driver>, std::net::SocketAddr), String> {
-    let port = |default: u16| d.port.unwrap_or(default);
-    let resolve = |host: &str, port: u16| {
-        (host, port)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut a| a.next())
-            .ok_or_else(|| format!("could not find the address {host}."))
-    };
-    let host = || d.host.as_deref().ok_or_else(|| "it has no host.".to_string());
-    match d.driver.as_str() {
-        "x32" => Ok((Box::new(X32Driver::default()), resolve(host()?, port(10023))?)),
-        "sq" => Ok((
-            Box::new(sb_driver_allenheath::SqDriver::default()),
-            resolve(host()?, port(sb_driver_allenheath::DEFAULT_PORT))?,
-        )),
-        "soundcraft" => Ok((
-            Box::new(sb_driver_soundcraft::SoundcraftDriver::default()),
-            resolve(host()?, port(sb_driver_soundcraft::DEFAULT_PORT))?,
-        )),
-        "dlive" => Ok((
-            Box::new(sb_driver_dlive::DliveDriver::default()),
-            resolve(host()?, port(sb_driver_dlive::DEFAULT_PORT))?,
-        )),
-        "wing" => Ok((
-            Box::new(sb_driver_wing::WingDriver::default()),
-            resolve(host()?, port(sb_driver_wing::DEFAULT_PORT))?,
-        )),
-        "xair" => {
-            let model = match d.model.as_deref() {
-                None => sb_driver_x32::XAirModel::Xr18,
-                Some(w) => sb_driver_x32::XAirModel::from_config(w)
-                    .ok_or_else(|| format!("the model {w} is not known; use xr12, xr16 or xr18."))?,
-            };
-            Ok((
-                Box::new(X32Driver::xair(sb_driver_x32::X32Options::default(), model)),
-                resolve(host()?, port(10024))?,
-            ))
-        }
-        "osc" | "udp" | "tcp" | "http" | "mqtt" | "websocket" => {
-            let transport = sb_driver_generic::Transport::from_driver(&d.driver).expect("listed above");
-            let opts: sb_driver_generic::Options =
-                serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))
-                    .map_err(|e| format!("its options are not valid: {e}"))?;
-            let controls: Vec<sb_driver_generic::ControlSpec> =
-                serde_json::from_value(d.controls.clone().unwrap_or_else(|| serde_json::json!([])))
-                    .map_err(|e| format!("its controls are not valid: {e}"))?;
-            // A password or token, if the device has one, comes from a file as for Home Assistant.
-            let secret = match d.token_file.as_deref() {
-                Some(file) => {
-                    let path = data_dir.join(file);
-                    Some(
-                        std::fs::read_to_string(&path)
-                            .map_err(|e| format!("could not read the token file {}: {e}", path.display()))?
-                            .trim()
-                            .to_string(),
-                    )
-                }
-                None => None,
-            };
-            let port = d
-                .port
-                .or(transport.default_port())
-                .ok_or_else(|| format!("a {} device needs a port.", transport.name()))?;
-            let name = host()?;
-            let driver = sb_driver_generic::GenericDriver::new(transport, opts, &controls, secret, name)?;
-            Ok((Box::new(driver), resolve(name, port)?))
-        }
-        "aes70" => {
-            let opts: sb_driver_aes70::Aes70Options =
-                serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))
-                    .map_err(|e| format!("its options are not valid: {e}"))?;
-            Ok((
-                Box::new(sb_driver_aes70::Aes70Driver::new(opts)),
-                resolve(host()?, port(sb_driver_aes70::DEFAULT_PORT))?,
-            ))
-        }
-        "home_assistant" => {
-            let file = d
-                .token_file
-                .as_deref()
-                .ok_or("it needs token_file, a file holding a long-lived access token.")?;
-            let path = data_dir.join(file);
-            let token = std::fs::read_to_string(&path)
-                .map_err(|e| format!("could not read the token file {}: {e}", path.display()))?
-                .trim()
-                .to_string();
-            if token.is_empty() {
-                return Err(format!("the token file {} is empty.", path.display()));
-            }
-            let mut opts = sb_driver_ha::HaOptions::new(token);
-            if d.tls == Some(true) {
-                opts.tls = Some(sb_driver_ha::tls::Tls {
-                    host: host()?.to_string(),
-                    cert_file: d.cert_file.as_ref().map(|f| data_dir.join(f)),
-                });
-            } else if d.cert_file.is_some() {
-                return Err("it has a cert_file but tls is not on.".into());
-            }
-            Ok((
-                Box::new(sb_driver_ha::HaDriver::new(opts)),
-                resolve(host()?, port(sb_driver_ha::DEFAULT_PORT))?,
-            ))
-        }
-        "artnet" | "sacn" => {
-            let protocol = if d.driver == "artnet" {
-                sb_driver_dmx::Protocol::Artnet
-            } else {
-                sb_driver_dmx::Protocol::Sacn
-            };
-            let fixtures: Vec<sb_driver_dmx::Fixture> = match &d.fixtures {
-                Some(f) => serde_json::from_value(f.clone()).map_err(|e| format!("its fixtures are not valid: {e}"))?,
-                None => Vec::new(),
-            };
-            let multicast = d.multicast.unwrap_or(false) && protocol == sb_driver_dmx::Protocol::Sacn;
-            let address = match (d.host.as_deref(), protocol) {
-                (Some(h), sb_driver_dmx::Protocol::Artnet) => resolve(h, port(sb_driver_dmx::packet::ARTNET_PORT))?,
-                (Some(h), sb_driver_dmx::Protocol::Sacn) => resolve(h, port(sb_driver_dmx::packet::SACN_PORT))?,
-                (None, sb_driver_dmx::Protocol::Sacn) if multicast => {
-                    std::net::SocketAddr::from(([239, 255, 0, 1], sb_driver_dmx::packet::SACN_PORT))
-                }
-                (None, _) => return Err("it has no host.".into()),
-            };
-            let opts = sb_driver_dmx::DmxOptions {
-                protocol,
-                fixtures,
-                multicast,
-                source_name: format!("Switchboard {}", d.name),
-            };
-            sb_driver_dmx::build(&opts)?;
-            Ok((Box::new(sb_driver_dmx::DmxDriver::new(opts)), address))
-        }
-        "companion" => {
-            let list = |v: &Option<serde_json::Value>| v.clone().unwrap_or_else(|| serde_json::json!([]));
-            let opts: sb_driver_companion::CompanionOptions = serde_json::from_value(serde_json::json!({
-                "buttons": list(&d.buttons),
-                "variables": list(&d.variables),
-                "poll_ms": d.poll_ms.unwrap_or(1000),
-            }))
-            .map_err(|e| format!("its buttons or variables are not valid: {e}"))?;
-            sb_driver_companion::build(&opts)?;
-            let host = d.host.as_deref().unwrap_or("127.0.0.1");
-            Ok((
-                Box::new(sb_driver_companion::CompanionDriver::new(opts)),
-                resolve(host, port(sb_driver_companion::DEFAULT_PORT))?,
-            ))
-        }
-        "companion_buttons" => {
-            use sb_driver_companion::satellite::{self, SatelliteDriver, SatelliteOptions};
-            let default = SatelliteOptions::default();
-            let opts = SatelliteOptions {
-                pages: d.pages.clone().unwrap_or(default.pages),
-                rows: d.rows.unwrap_or(default.rows),
-                columns: d.columns.unwrap_or(default.columns),
-                buttons: match &d.buttons {
-                    Some(b) => {
-                        serde_json::from_value(b.clone()).map_err(|e| format!("its buttons are not valid: {e}"))?
-                    }
-                    None => default.buttons,
-                },
-            };
-            satellite::check(&opts)?;
-            let host = d.host.as_deref().unwrap_or("127.0.0.1");
-            Ok((
-                Box::new(SatelliteDriver::new(opts)),
-                resolve(host, port(satellite::DEFAULT_PORT))?,
-            ))
-        }
-        other => Err(format!("the {other} driver is not available.")),
-    }
 }
 
 /// Starts every surface in the config on the system's MIDI ports.
@@ -546,6 +369,7 @@ async fn main() -> anyhow::Result<()> {
             model: None,
             options: None,
             controls: None,
+            profile: None,
         });
         sb_config::save(&config_path, &config)?;
         println!("Saved the X32 at {host} to {}.", config_path.display());
@@ -576,7 +400,8 @@ async fn main() -> anyhow::Result<()> {
         _mock = Some(m);
     }
     for d in &config.devices {
-        match device_driver(d, &args.data_dir) {
+        match sb_server::drivers::device_driver(d, &args.data_dir, &|f| std::fs::read_to_string(args.data_dir.join(f)))
+        {
             Ok((driver, address)) => {
                 let cfg = DeviceConfig {
                     device_id: d.id.clone(),

@@ -1,0 +1,13 @@
+{
+  "name": "Tasmota switch or plug over MQTT",
+  "driver": "mqtt",
+  "port": 1883,
+  "notes": "Written from Tasmota's MQTT topics as remembered. Never tried with a device. Replace tasmota_ABC123 with the device's own topic (in its MQTT settings), in both places. The host is the MQTT broker, not the plug.",
+  "controls": [
+    {
+      "id": "power", "name": "Power", "kind": "toggle",
+      "send": "cmnd/tasmota_ABC123/POWER", "read": "stat/tasmota_ABC123/POWER",
+      "on": "ON", "off": "OFF"
+    }
+  ]
+}

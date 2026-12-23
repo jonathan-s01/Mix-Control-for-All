@@ -301,6 +301,10 @@
           "type": "object",
           "description": "Settings that belong to one driver. AES70: discover, root, objects, poll_ms, timeout_ms. Generic osc, udp, tcp, http, mqtt and websocket: see spec/generic-drivers.md."
         },
+        "profile": {
+          "type": "string",
+          "description": "Generic drivers: a profile file, relative to the data folder, holding the controls for a kind of device (see templates/profiles). Controls and options written in this entry are added to it, and a control with the same ID replaces the profile's."
+        },
         "controls": {
           "type": "array",
           "description": "Generic osc, udp, tcp, http, mqtt and websocket drivers: the controls this device has, each with how to send and how to read it. See spec/generic-drivers.md.",

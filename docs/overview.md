@@ -12,7 +12,7 @@ Mixer apps and hardware rely on screens, printed labels and drag gestures. Switc
 
 ## Pieces
 
-- Rust core in core/crates: parameter model, drivers (X32, mock, Home Assistant, DMX Art-Net and sACN, Companion), announcement engine, config, sync protocol, server, panels, control surfaces and an FFI layer for the app.
+- Rust core in core/crates: parameter model, drivers (X32 and other mixers, mock, Home Assistant, DMX Art-Net and sACN, Companion, AES70, and generic OSC, UDP, TCP, HTTP, MQTT and WebSocket devices described by profiles), announcement engine, config, sync protocol, server, panels, control surfaces and an FFI layer for the app.
 - iPad and iPhone app in apple: SwiftUI thin client, plus a direct mode that talks to the console itself.
 - Web client (branch m9-web): thin client served by the server, screen reader first.
 - Control surfaces: MIDI and Mackie Control devices (the iCON Platform Nano is the test device), Stream Deck, and Companion bridge.

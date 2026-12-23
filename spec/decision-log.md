@@ -330,3 +330,11 @@ The web client draws EQ, compressor and gate graphs in dashboards, with the same
 
 Two new editing operations in sb-ui, both undoable and spoken like the others: set_name renames the dashboard (not its file, so links keep working) and remove_style_rule removes one rule from a container by its number. The generated operation schema in spec/ui was regenerated. The web editor's Whole dashboard section has a name field, and a container's panel has a style rules form (every item, a kind, a tag, an ID, a row, a column, every other row or column, or a chessboard) that lists the existing rules in words with a remove button for each. The same choice as the newest rule updates it, as on the iPad. The SwiftUI editor does not use these two operations yet; it needs a Mac build to add them.
 
+
+## AES70 and generic drivers (2026-12-23)
+
+- AES70 is written here, not taken from a Rust crate. The Rust crates found (aes70-ocp1 and related, MPL-2.0, version 0.1.0 alpha, announced as never checked against the standard or a real device) are young and have an API that changes. The protocol parts a controller needs are small, and writing them means they are tested here against a fake device. Revisit if a crate becomes stable. AES70.js (GPL-2.0) was read only to learn the wire layout; no code was copied.
+- One generic crate for OSC, UDP, TCP, HTTP, MQTT and WebSocket, configured by controls in text, instead of a crate per protocol. Reason: most devices of this kind need only "send this text, find the value in that reply", and the descriptions can be shared as profile files. The device entry gained options, controls and profile fields.
+- MQTT uses the rumqttc library (Apache-2.0) with TLS off, rather than a hand written client, because reconnects and packet handling are easy to get wrong.
+- The generic HTTP client is hand written and plain text only, to keep the dependency list short and because HTTPS needs the certificate handling already in sb-driver-ha. Revisit by moving tls.rs somewhere shared.
+- A set while a TCP, WebSocket or MQTT link is down fails with a spoken error instead of being queued, because a queued "fire" or "power off" arriving a minute late is worse than an error.

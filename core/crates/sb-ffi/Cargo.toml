@@ -40,9 +40,12 @@ sb-driver-allenheath.workspace = true
 sb-driver-soundcraft.workspace = true
 sb-driver-dlive.workspace = true
 sb-engine.workspace = true
+sb-config.workspace = true
+sb-driver-generic.workspace = true
 sb-server.workspace = true
 sb-surface.workspace = true
 sb-panel.workspace = true
 sb-ui.workspace = true
 
 [dev-dependencies]
+sb-driver-aes70.workspace = true

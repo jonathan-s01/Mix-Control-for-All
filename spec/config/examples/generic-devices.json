@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "id": "qlab",
+      "driver": "osc",
+      "name": "QLab",
+      "host": "192.168.1.40",
+      "profile": "builtin:qlab"
+    },
+    {
+      "id": "projector",
+      "driver": "tcp",
+      "name": "Projector",
+      "host": "192.168.1.60",
+      "profile": "builtin:pjlink-projector"
+    },
+    {
+      "id": "lamp",
+      "driver": "http",
+      "name": "Lobby lamp",
+      "host": "192.168.1.71",
+      "controls": [
+        {
+          "id": "power",
+          "name": "Lamp",
+          "kind": "toggle",
+          "send": "GET /relay/0?turn={value}",
+          "on": "on",
+          "off": "off",
+          "request": "GET /relay/0",
+          "pattern": "/ison"
+        }
+      ]
+    },
+    {
+      "id": "broker",
+      "driver": "mqtt",
+      "name": "Lights over MQTT",
+      "host": "192.168.1.5",
+      "token_file": "mqtt-password.txt",
+      "options": { "username": "switchboard" },
+      "controls": [
+        {
+          "id": "hall",
+          "name": "Hall light",
+          "kind": "toggle",
+          "send": "lights/hall/set",
+          "read": "lights/hall/state",
+          "on": "ON",
+          "off": "OFF"
+        }
+      ]
+    }
+  ]
+}

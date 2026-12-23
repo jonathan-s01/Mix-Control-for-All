@@ -42,6 +42,8 @@ pub(crate) struct LocalCore {
     task: JoinHandle<()>,
     pub(crate) server: Arc<Server>,
     _mock: Option<MockX32>,
+    /// Devices that could not be connected when several were asked for.
+    problems: Vec<String>,
 }
 
 impl Drop for LocalCore {
@@ -148,6 +150,16 @@ async fn start(
     if let Some(d) = engine.driver(DIRECT_DEVICE) {
         d.refresh(RefreshScope::All).await.map_err(|e| fail(e.to_string()))?;
     }
+    serve_engine(engine, options, mock).await
+}
+
+/// Starts the private server around an engine whose devices are already connected, and
+/// connects this app to it as the paired admin.
+async fn serve_engine(
+    engine: Engine,
+    options: DirectOptions,
+    mock: Option<MockX32>,
+) -> Result<(SwitchboardClient, LocalCore), SwitchboardError> {
     // A private server: this app is its only client, paired in advance as admin.
     let mut store = ClientStore::in_memory();
     let client_id = "this-device";
@@ -164,6 +176,7 @@ async fn start(
         task,
         server,
         _mock: mock,
+        problems: Vec::new(),
     };
     let opts = ClientOptions {
         url,
@@ -211,4 +224,288 @@ pub fn direct_mixer_types() -> Vec<String> {
     ["x32", "xair", "wing", "sq", "dlive", "soundcraft"]
         .map(String::from)
         .to_vec()
+}
+
+/// One device for `connect_direct_devices`. Mirrors an entry of the server's config.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DirectDevice {
+    /// Short ID: lowercase letters, digits and hyphens.
+    pub id: String,
+    /// Spoken name.
+    pub name: String,
+    /// Driver: x32, xair, wing, sq, dlive, soundcraft, aes70, osc, udp, tcp, http, mqtt,
+    /// websocket, artnet, sacn, home_assistant or companion.
+    pub driver: String,
+    /// Address: a name or number, optionally with :port.
+    pub address: String,
+    /// Model, for drivers that come in sizes (xair).
+    pub model: String,
+    /// For the generic drivers: `builtin:` and a built-in profile's name, or the profile's JSON text.
+    pub profile: String,
+    /// Driver settings as JSON text, or empty.
+    pub options_json: String,
+    /// Controls (generic drivers) as JSON text, or empty.
+    pub controls_json: String,
+    /// A password or token, if the device needs one. Kept in memory only.
+    pub secret: String,
+}
+
+fn entry_from(d: &DirectDevice) -> Result<(sb_config::DeviceEntry, Option<String>), String> {
+    let a = d.address.trim();
+    let (host, port) = match a.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (
+            h.to_string(),
+            Some(
+                p.parse::<u16>()
+                    .map_err(|_| "the port is not a number up to 65535.".to_string())?,
+            ),
+        ),
+        _ => (a.to_string(), None),
+    };
+    let json = |text: &str, what: &str| -> Result<Option<serde_json::Value>, String> {
+        if text.trim().is_empty() {
+            Ok(None)
+        } else {
+            serde_json::from_str(text)
+                .map(Some)
+                .map_err(|e| format!("its {what} are not valid JSON: {e}"))
+        }
+    };
+    let (profile, inline) = match d.profile.trim() {
+        "" => (None, None),
+        p if p.starts_with("builtin:") => (Some(p.to_string()), None),
+        p => (Some("inline-profile".to_string()), Some(p.to_string())),
+    };
+    let entry = serde_json::json!({
+        "id": d.id, "driver": d.driver, "name": d.name,
+        "host": if host.is_empty() { serde_json::Value::Null } else { host.into() },
+        "port": port,
+        "model": if d.model.trim().is_empty() { serde_json::Value::Null } else { d.model.trim().into() },
+        "profile": profile,
+        "options": json(&d.options_json, "options")?,
+        "controls": json(&d.controls_json, "controls")?,
+        "token_file": if d.secret.is_empty() { serde_json::Value::Null } else { "secret".into() },
+    });
+    let entry: sb_config::DeviceEntry = serde_json::from_value(entry).map_err(|e| e.to_string())?;
+    Ok((entry, inline))
+}
+
+/// Builds the driver for one device and finds its address, off the main runtime thread
+/// because a name lookup can block.
+async fn make_driver(d: DirectDevice) -> Result<(Box<dyn Driver>, std::net::SocketAddr), String> {
+    let (entry, inline) = entry_from(&d)?;
+    let secret = d.secret.clone();
+    tokio::task::spawn_blocking(move || {
+        let read = |f: &str| -> std::io::Result<String> {
+            match f {
+                "secret" => Ok(secret.clone()),
+                "inline-profile" => Ok(inline.clone().unwrap_or_default()),
+                _ => Err(std::io::Error::other("files are not available in the app's own mode.")),
+            }
+        };
+        sb_server::drivers::device_driver(&entry, std::path::Path::new(""), &read)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn start_devices(
+    options: DirectOptions,
+    devices: Vec<DirectDevice>,
+) -> Result<(SwitchboardClient, LocalCore), SwitchboardError> {
+    if devices.is_empty() {
+        return Err(fail("Add at least one device."));
+    }
+    let mut engine = Engine::new();
+    let mut problems = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for d in devices {
+        let name = d.name.clone();
+        if !seen.insert(d.id.clone()) {
+            return Err(fail(format!("Two devices have the ID {}.", d.id)));
+        }
+        let (driver, address) = match make_driver(d.clone()).await {
+            Ok(x) => x,
+            Err(e) => {
+                problems.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        let cfg = DeviceConfig {
+            device_id: d.id.clone(),
+            address,
+            max_messages_per_second: None,
+        };
+        if let Err(e) = engine.add_device(name.clone(), driver, cfg).await {
+            problems.push(format!("{name}: {e}"));
+            continue;
+        }
+        if let Some(drv) = engine.driver(&d.id) {
+            let _ = drv.refresh(RefreshScope::All).await;
+        }
+    }
+    if engine.devices().is_empty() {
+        return Err(fail(format!("Could not connect to any device. {}", problems.join(" "))));
+    }
+    let (client, mut core) = serve_engine(engine, options, None).await?;
+    core.problems = problems;
+    Ok((client, core))
+}
+
+/// Connects straight to several devices of any type at once, with no separate server. A device
+/// that cannot be reached is skipped and named by `direct_problems`; it fails only if none can
+/// be reached. Devices are not retried: connect again to try the missing ones.
+#[uniffi::export]
+pub async fn connect_direct_devices(
+    options: DirectOptions,
+    devices: Vec<DirectDevice>,
+) -> Result<Arc<SwitchboardClient>, SwitchboardError> {
+    let (client, core) = on_runtime(start_devices(options, devices)).await??;
+    *client.local.lock().unwrap() = Some(core);
+    Ok(Arc::new(client))
+}
+
+/// The driver names `connect_direct_devices` accepts, in the order to offer them.
+#[uniffi::export]
+pub fn direct_driver_types() -> Vec<String> {
+    [
+        "x32",
+        "xair",
+        "wing",
+        "sq",
+        "dlive",
+        "soundcraft",
+        "aes70",
+        "osc",
+        "udp",
+        "tcp",
+        "http",
+        "mqtt",
+        "websocket",
+        "artnet",
+        "sacn",
+        "home_assistant",
+        "companion",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// The names of the built-in profiles for the generic drivers, each used as `builtin:` and the name.
+#[uniffi::export]
+pub fn direct_builtin_profiles() -> Vec<String> {
+    sb_driver_generic::profile::BUILTIN
+        .iter()
+        .map(|(n, _)| n.to_string())
+        .collect()
+}
+
+#[uniffi::export]
+impl SwitchboardClient {
+    /// Devices that could not be connected when `connect_direct_devices` started, each as a
+    /// sentence with the device's name. Empty if all connected or this is not direct mode.
+    pub fn direct_problems(&self) -> Vec<String> {
+        self.local
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|l| l.problems.clone())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use sb_driver_aes70::Kind;
+    use sb_driver_aes70::fake::{FakeAes70, FakeObject};
+
+    use super::*;
+    use crate::RUNTIME;
+
+    fn options() -> DirectOptions {
+        DirectOptions {
+            console_address: String::new(),
+            demo: false,
+            device_name: "Test iPad".into(),
+            screen_reader_active: false,
+        }
+    }
+
+    fn device(id: &str, driver: &str, address: &str) -> DirectDevice {
+        DirectDevice {
+            id: id.into(),
+            name: format!("Device {id}"),
+            driver: driver.into(),
+            address: address.into(),
+            model: String::new(),
+            profile: String::new(),
+            options_json: String::new(),
+            controls_json: String::new(),
+            secret: String::new(),
+        }
+    }
+
+    #[test]
+    fn several_devices_of_different_kinds_run_at_once_and_a_dead_one_is_named() {
+        RUNTIME.block_on(async {
+            let aes = FakeAes70::start(vec![FakeObject::new(200, Kind::Gain, "Front gain")], vec![])
+                .await
+                .unwrap();
+            let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let dead_addr = dead.local_addr().unwrap().to_string();
+            drop(dead);
+
+            let mut osc = device("lights", "osc", &udp.local_addr().unwrap().to_string());
+            osc.controls_json = r#"[{"id":"go","name":"Go","kind":"trigger","send":"/go"}]"#.into();
+            let mut proj = device("projector", "tcp", &dead_addr);
+            proj.profile = "builtin:pjlink-projector".into();
+            let mut qlab = device("qlab", "osc", &udp.local_addr().unwrap().to_string());
+            qlab.profile = "builtin:qlab".into();
+            let devices = vec![device("stage-box", "aes70", &aes.addr().to_string()), osc, proj, qlab];
+
+            let (client, core) = start_devices(options(), devices).await.unwrap();
+            assert_eq!(core.problems.len(), 1, "{:?}", core.problems);
+            assert!(core.problems[0].starts_with("Device projector:"), "{:?}", core.problems);
+            let c = Arc::new(client);
+            *c.local.lock().unwrap() = Some(core);
+            let mut ids: Vec<String> = c.devices().into_iter().map(|d| d.id).collect();
+            ids.sort();
+            assert_eq!(ids, ["lights", "qlab", "stage-box"]);
+            assert_eq!(c.direct_problems().len(), 1);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        });
+    }
+
+    #[test]
+    fn nothing_reachable_is_an_error_and_bad_input_is_named() {
+        RUNTIME.block_on(async {
+            assert!(start_devices(options(), vec![]).await.is_err());
+            let mut bad = device("a", "osc", "127.0.0.1:9");
+            bad.controls_json = "not json".into();
+            let e = start_devices(options(), vec![bad]).await.err().unwrap();
+            assert!(e.to_string().contains("not valid JSON"), "{e}");
+            let dup = start_devices(
+                options(),
+                vec![device("a", "osc", "127.0.0.1:9"), device("a", "osc", "127.0.0.1:9")],
+            )
+            .await
+            .err()
+            .unwrap();
+            assert!(dup.to_string().contains("Two devices"), "{dup}");
+            let e = start_devices(options(), vec![device("a", "nonsense", "127.0.0.1:9")])
+                .await
+                .err()
+                .unwrap();
+            assert!(e.to_string().contains("not available"), "{e}");
+        });
+    }
+
+    #[test]
+    fn driver_and_profile_lists_are_offered() {
+        assert!(direct_driver_types().contains(&"aes70".to_string()));
+        assert!(direct_builtin_profiles().contains(&"qlab".to_string()));
+    }
 }
