@@ -35,6 +35,7 @@ sb-driver-allenheath = { path = "core/crates/sb-driver-allenheath" }
 sb-driver-soundcraft = { path = "core/crates/sb-driver-soundcraft" }
 sb-driver-dlive = { path = "core/crates/sb-driver-dlive" }
 sb-driver-aes70 = { path = "core/crates/sb-driver-aes70" }
+sb-driver-generic = { path = "core/crates/sb-driver-generic" }
 tokio-tungstenite = "0.30"
 httparse = "1.10"
 data-encoding = "2.11"

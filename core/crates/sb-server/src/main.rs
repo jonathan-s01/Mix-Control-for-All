@@ -195,6 +195,35 @@ fn device_driver(
                 resolve(host()?, port(10024))?,
             ))
         }
+        "osc" | "udp" | "tcp" | "http" | "mqtt" | "websocket" => {
+            let transport = sb_driver_generic::Transport::from_driver(&d.driver).expect("listed above");
+            let opts: sb_driver_generic::Options =
+                serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))
+                    .map_err(|e| format!("its options are not valid: {e}"))?;
+            let controls: Vec<sb_driver_generic::ControlSpec> =
+                serde_json::from_value(d.controls.clone().unwrap_or_else(|| serde_json::json!([])))
+                    .map_err(|e| format!("its controls are not valid: {e}"))?;
+            // A password or token, if the device has one, comes from a file as for Home Assistant.
+            let secret = match d.token_file.as_deref() {
+                Some(file) => {
+                    let path = data_dir.join(file);
+                    Some(
+                        std::fs::read_to_string(&path)
+                            .map_err(|e| format!("could not read the token file {}: {e}", path.display()))?
+                            .trim()
+                            .to_string(),
+                    )
+                }
+                None => None,
+            };
+            let port = d
+                .port
+                .or(transport.default_port())
+                .ok_or_else(|| format!("a {} device needs a port.", transport.name()))?;
+            let name = host()?;
+            let driver = sb_driver_generic::GenericDriver::new(transport, opts, &controls, secret, name)?;
+            Ok((Box::new(driver), resolve(name, port)?))
+        }
         "aes70" => {
             let opts: sb_driver_aes70::Aes70Options =
                 serde_json::from_value(d.options.clone().unwrap_or_else(|| serde_json::json!({})))

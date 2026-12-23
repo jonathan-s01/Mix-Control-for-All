@@ -25,12 +25,25 @@ fn objects() -> Vec<FakeObject> {
 }
 
 async fn start() -> (FakeAes70, Aes70Driver, mpsc::UnboundedReceiver<DriverEvent>) {
-    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())]).await.unwrap();
-    let mut d = Aes70Driver::new(Aes70Options { poll_ms: 100, timeout_ms: 500, ..Default::default() });
-    let (tx, rx) = mpsc::unbounded_channel();
-    d.connect(&DeviceConfig { device_id: "d".into(), address: fake.addr(), max_messages_per_second: None }, tx)
+    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())])
         .await
         .unwrap();
+    let mut d = Aes70Driver::new(Aes70Options {
+        poll_ms: 100,
+        timeout_ms: 500,
+        ..Default::default()
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    d.connect(
+        &DeviceConfig {
+            device_id: "d".into(),
+            address: fake.addr(),
+            max_messages_per_second: None,
+        },
+        tx,
+    )
+    .await
+    .unwrap();
     (fake, d, rx)
 }
 
@@ -113,34 +126,70 @@ async fn follows_changes_made_on_the_device() {
     let (f, d, mut rx) = start().await;
     f.inject(200, FakeValue::Num(-20.0));
     let e = event_where(&mut rx, |e| matches!(e, DriverEvent::ValueChanged { path, source: Source::Device, value: Value::Number(v) } if path == "b110/o200" && *v == -20.0)).await;
-    assert_eq!(e, DriverEvent::ValueChanged { path: "b110/o200".into(), value: Value::Number(-20.0), source: Source::Device });
+    assert_eq!(
+        e,
+        DriverEvent::ValueChanged {
+            path: "b110/o200".into(),
+            value: Value::Number(-20.0),
+            source: Source::Device
+        }
+    );
     assert_eq!(d.value("b110/o200"), Some(Value::Number(-20.0)));
     f.inject(201, FakeValue::Byte(1));
-    event_where(&mut rx, |e| matches!(e, DriverEvent::ValueChanged { path, value: Value::Bool(true), .. } if path == "b110/o201")).await;
+    event_where(
+        &mut rx,
+        |e| matches!(e, DriverEvent::ValueChanged { path, value: Value::Bool(true), .. } if path == "b110/o201"),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn falls_back_to_the_older_subscription_call() {
-    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())]).await.unwrap();
+    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())])
+        .await
+        .unwrap();
     fake.refuse_v2_subscriptions(true);
     let mut d = Aes70Driver::new(Aes70Options::default());
     let (tx, mut rx) = mpsc::unbounded_channel();
-    d.connect(&DeviceConfig { device_id: "d".into(), address: fake.addr(), max_messages_per_second: None }, tx)
-        .await
-        .unwrap();
+    d.connect(
+        &DeviceConfig {
+            device_id: "d".into(),
+            address: fake.addr(),
+            max_messages_per_second: None,
+        },
+        tx,
+    )
+    .await
+    .unwrap();
     fake.inject(200, FakeValue::Num(-1.0));
-    event_where(&mut rx, |e| matches!(e, DriverEvent::ValueChanged { path, .. } if path == "b110/o200")).await;
+    event_where(
+        &mut rx,
+        |e| matches!(e, DriverEvent::ValueChanged { path, .. } if path == "b110/o200"),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn polls_what_it_cannot_subscribe_to() {
-    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())]).await.unwrap();
-    fake.refuse_all_subscriptions(true);
-    let mut d = Aes70Driver::new(Aes70Options { poll_ms: 100, ..Default::default() });
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    d.connect(&DeviceConfig { device_id: "d".into(), address: fake.addr(), max_messages_per_second: None }, tx)
+    let fake = FakeAes70::start(objects(), vec![(110, 100, "Vocal".into())])
         .await
         .unwrap();
+    fake.refuse_all_subscriptions(true);
+    let mut d = Aes70Driver::new(Aes70Options {
+        poll_ms: 100,
+        ..Default::default()
+    });
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    d.connect(
+        &DeviceConfig {
+            device_id: "d".into(),
+            address: fake.addr(),
+            max_messages_per_second: None,
+        },
+        tx,
+    )
+    .await
+    .unwrap();
     fake.inject(200, FakeValue::Num(-33.0));
     // No notification will come, so only polling can find this out. The injected change is
     // visible to the poller because the fake keeps the value.
@@ -173,13 +222,24 @@ async fn objects_can_be_named_in_the_config_for_devices_that_cannot_list_them() 
     let fake = FakeAes70::start(objects(), vec![]).await.unwrap();
     let mut d = Aes70Driver::new(Aes70Options {
         discover: false,
-        objects: vec![ObjectSpec { ono: 200, class: Kind::Gain, name: Some("Lead vocal".into()) }],
+        objects: vec![ObjectSpec {
+            ono: 200,
+            class: Kind::Gain,
+            name: Some("Lead vocal".into()),
+        }],
         ..Default::default()
     });
     let (tx, _rx) = mpsc::unbounded_channel();
-    d.connect(&DeviceConfig { device_id: "d".into(), address: fake.addr(), max_messages_per_second: None }, tx)
-        .await
-        .unwrap();
+    d.connect(
+        &DeviceConfig {
+            device_id: "d".into(),
+            address: fake.addr(),
+            max_messages_per_second: None,
+        },
+        tx,
+    )
+    .await
+    .unwrap();
     let t = d.tree();
     assert_eq!(t.params().len(), 1);
     assert_eq!(t.param("b100/o200").unwrap().name, "Lead vocal");
@@ -191,7 +251,14 @@ async fn a_device_that_is_not_there_gives_a_spoken_error() {
     let mut d = Aes70Driver::default();
     let (tx, _rx) = mpsc::unbounded_channel();
     let e = d
-        .connect(&DeviceConfig { device_id: "d".into(), address: "127.0.0.1:1".parse().unwrap(), max_messages_per_second: None }, tx)
+        .connect(
+            &DeviceConfig {
+                device_id: "d".into(),
+                address: "127.0.0.1:1".parse().unwrap(),
+                max_messages_per_second: None,
+            },
+            tx,
+        )
         .await
         .unwrap_err();
     assert!(!e.to_string().is_empty());

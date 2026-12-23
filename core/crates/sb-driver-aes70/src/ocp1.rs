@@ -129,7 +129,8 @@ impl W {
     }
     /// Writes an OcaString: character count, then UTF-8.
     pub fn string(mut self, s: &str) -> Self {
-        self.0.extend_from_slice(&(s.chars().count().min(0xFFFF) as u16).to_be_bytes());
+        self.0
+            .extend_from_slice(&(s.chars().count().min(0xFFFF) as u16).to_be_bytes());
         self.0.extend_from_slice(s.as_bytes());
         self
     }
@@ -346,13 +347,25 @@ fn decode_pdus(kind: u8, count: usize, body: &[u8]) -> Result<Vec<Pdu>, String> 
                 let level = p.u16()?;
                 let index = p.u16()?;
                 let n = p.u8()?;
-                Pdu::Command(Command { handle, target, level, index, count: n, params: p.rest().to_vec() })
+                Pdu::Command(Command {
+                    handle,
+                    target,
+                    level,
+                    index,
+                    count: n,
+                    params: p.rest().to_vec(),
+                })
             }
             T_RESPONSE => {
                 let handle = p.u32()?;
                 let status = p.u8()?;
                 let n = p.u8()?;
-                Pdu::Response(Response { handle, status, count: n, params: p.rest().to_vec() })
+                Pdu::Response(Response {
+                    handle,
+                    status,
+                    count: n,
+                    params: p.rest().to_vec(),
+                })
             }
             T_NOTIFICATION => {
                 let target = p.u32()?;
@@ -409,7 +422,14 @@ mod tests {
 
     #[test]
     fn command_round_trip() {
-        let c = Command { handle: 7, target: 0x1234, level: 4, index: 2, count: 1, params: W::new().f32(-6.5).done() };
+        let c = Command {
+            handle: 7,
+            target: 0x1234,
+            level: 4,
+            index: 2,
+            count: 1,
+            params: W::new().f32(-6.5).done(),
+        };
         let mut f = Framer::default();
         let m = encode_command(&c);
         // Split the bytes to prove partial reads wait.
@@ -422,7 +442,14 @@ mod tests {
 
     #[test]
     fn header_layout_is_as_documented() {
-        let m = encode_command(&Command { handle: 1, target: 100, level: 3, index: 6, count: 0, params: vec![] });
+        let m = encode_command(&Command {
+            handle: 1,
+            target: 100,
+            level: 3,
+            index: 6,
+            count: 0,
+            params: vec![],
+        });
         assert_eq!(m[0], 0x3B);
         assert_eq!(&m[1..3], &[0, 1]);
         // Size counts everything after the sync byte: 9 header bytes plus the 17 byte command.
@@ -433,7 +460,12 @@ mod tests {
 
     #[test]
     fn response_and_notification_round_trip() {
-        let r = Response { handle: 9, status: 0, count: 1, params: W::new().u8(2).done() };
+        let r = Response {
+            handle: 9,
+            status: 0,
+            count: 1,
+            params: W::new().u8(2).done(),
+        };
         let n = Notification {
             target: 1055,
             level: 1,

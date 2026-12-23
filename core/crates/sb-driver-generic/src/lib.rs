@@ -1,0 +1,914 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+//! Generic drivers: one driver, six ways to reach a device (OSC, UDP, TCP, HTTP, MQTT,
+//! WebSocket). The device is described in the config by a list of controls, each saying what
+//! to send and how to read the value back. No code is needed to add a device.
+//!
+//! See spec/generic-drivers.md for the full description and for ready-made profiles.
+
+pub mod http;
+pub mod spec;
+pub mod tmpl;
+
+use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::{SinkExt, StreamExt};
+use rosc::{OscMessage, OscPacket, OscType};
+use sb_driver_api::{
+    Capabilities, DeviceConfig, Driver, DriverError, DriverEvent, EventSink, Health, LogLevel, MeterRequest,
+    RefreshScope, Result, Source,
+};
+use sb_model::{Group, GroupKind, ParamTree, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message as Frame;
+
+pub use spec::{Control, ControlKind, ControlSpec, Keepalive, Options, Transport, compile};
+use tmpl::{Dev, render};
+
+/// Waits between attempts after the connection is lost. The last one repeats.
+pub const BACKOFF: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
+/// The parameter tree for these controls.
+pub fn build_tree(controls: &[Control]) -> ParamTree {
+    let mut t = ParamTree::new();
+    t.add_group(Group {
+        path: "c".into(),
+        name: "Controls".into(),
+        kind: GroupKind::Device,
+        parent: None,
+        roles: BTreeMap::new(),
+    });
+    for c in controls {
+        t.add_param(c.def());
+    }
+    t
+}
+
+enum Out {
+    Osc(String, Vec<OscType>),
+    Bytes(Vec<u8>),
+    Text(String),
+    Http {
+        method: String,
+        path: String,
+        body: Option<Vec<u8>>,
+    },
+    Mqtt {
+        topic: String,
+        payload: Vec<u8>,
+        retain: bool,
+    },
+}
+
+enum Link {
+    Udp {
+        sock: Arc<UdpSocket>,
+        target: SocketAddr,
+    },
+    Tcp {
+        tx: mpsc::UnboundedSender<Vec<u8>>,
+        up: Arc<AtomicBool>,
+    },
+    Ws {
+        tx: mpsc::UnboundedSender<String>,
+        up: Arc<AtomicBool>,
+    },
+    Http,
+    Mqtt {
+        client: rumqttc::AsyncClient,
+        up: Arc<AtomicBool>,
+    },
+}
+
+struct Shared {
+    transport: Transport,
+    opts: Options,
+    controls: Vec<Control>,
+    by_path: HashMap<String, usize>,
+    /// OSC address or MQTT topic to the controls that read it.
+    by_key: HashMap<String, Vec<usize>>,
+    tree: Arc<ParamTree>,
+    values: Mutex<HashMap<String, Value>>,
+    sink: EventSink,
+    address: SocketAddr,
+    host: String,
+    secret: Option<String>,
+    link: OnceLock<Link>,
+}
+
+fn osc_arg_text(a: &OscType) -> Option<String> {
+    Some(match a {
+        OscType::Float(x) => tmpl::plain(*x as f64),
+        OscType::Double(x) => tmpl::plain(*x),
+        OscType::Int(x) => x.to_string(),
+        OscType::Long(x) => x.to_string(),
+        OscType::Bool(b) => (*b as u8).to_string(),
+        OscType::String(s) => s.clone(),
+        _ => return None,
+    })
+}
+
+fn json_to_osc(j: &serde_json::Value) -> std::result::Result<OscType, String> {
+    Ok(match j {
+        serde_json::Value::Bool(b) => OscType::Bool(*b),
+        serde_json::Value::String(s) => OscType::String(s.clone()),
+        serde_json::Value::Number(n) if n.is_i64() => OscType::Int(n.as_i64().unwrap() as i32),
+        serde_json::Value::Number(n) => OscType::Float(n.as_f64().unwrap_or(0.0) as f32),
+        _ => return Err("args can only hold numbers, text and true or false.".into()),
+    })
+}
+
+impl Shared {
+    fn emit(&self, e: DriverEvent) {
+        let _ = self.sink.send(e);
+    }
+
+    fn update(&self, path: &str, value: Value, source: Source) {
+        let old = self.values.lock().unwrap().insert(path.to_string(), value.clone());
+        if old.as_ref() != Some(&value) || source == Source::Local {
+            self.emit(DriverEvent::ValueChanged {
+                path: path.into(),
+                value,
+                source,
+            });
+        }
+    }
+
+    fn apply(&self, idx: usize, text: &str) {
+        let c = &self.controls[idx];
+        if let Some(v) = tmpl::to_value(c, text) {
+            self.update(&c.path, v, Source::Device);
+        }
+    }
+
+    fn on_osc(&self, m: OscMessage) {
+        let Some(ids) = self.by_key.get(&m.addr) else { return };
+        let Some(text) = m.args.first().and_then(osc_arg_text) else {
+            return;
+        };
+        for &i in ids {
+            let c = &self.controls[i];
+            if c.regex.is_some() || c.pointer.is_some() {
+                if let Some(t) = tmpl::extract(c, &text) {
+                    self.apply(i, &t);
+                }
+            } else {
+                self.apply(i, &text);
+            }
+        }
+    }
+
+    fn on_text(&self, text: &str) {
+        for (i, c) in self.controls.iter().enumerate() {
+            if c.regex.is_none() && c.pointer.is_none() {
+                continue;
+            }
+            if let Some(t) = tmpl::extract(c, text) {
+                self.apply(i, &t);
+            }
+        }
+    }
+
+    fn on_mqtt(&self, topic: &str, payload: &[u8]) {
+        let Some(ids) = self.by_key.get(topic) else { return };
+        let text = String::from_utf8_lossy(payload);
+        for &i in ids {
+            if let Some(t) = tmpl::extract(&self.controls[i], &text) {
+                self.apply(i, &t);
+            }
+        }
+    }
+
+    /// Builds what to send for a control. `value` is None for a request or an action.
+    fn compose(&self, idx: usize, value: Option<&Value>, request: bool) -> std::result::Result<Out, String> {
+        let c = &self.controls[idx];
+        let s = &c.spec;
+        let dev = match value {
+            Some(v) => tmpl::to_dev(c, v)?,
+            None => Dev::Num(0.0),
+        };
+        // Which template: a request, or one picked by the value, or the plain send.
+        let template: &str = if request {
+            s.request
+                .as_deref()
+                .ok_or_else(|| format!("{} has no request.", s.name))?
+        } else {
+            let special = match value {
+                Some(Value::Bool(true)) => s.send_on.as_deref(),
+                Some(Value::Bool(false)) => s.send_off.as_deref(),
+                Some(Value::Enum(k)) => s.options.iter().find(|o| &o.key == k).and_then(|o| o.send.as_deref()),
+                _ => None,
+            };
+            special
+                .or(s.send.as_deref())
+                .ok_or_else(|| format!("{} cannot be sent.", s.name))?
+        };
+        match self.transport {
+            Transport::Osc => {
+                let args = if request {
+                    Vec::new()
+                } else if !s.args.is_empty() {
+                    s.args
+                        .iter()
+                        .map(json_to_osc)
+                        .collect::<std::result::Result<Vec<_>, _>>()?
+                } else {
+                    osc_args(c, &dev)
+                };
+                Ok(Out::Osc(template.to_string(), args))
+            }
+            Transport::Udp | Transport::Tcp | Transport::Websocket => {
+                let text = render(template, &dev)?;
+                if self.opts.binary {
+                    Ok(Out::Bytes(tmpl::hex_bytes(&text)?))
+                } else if self.transport == Transport::Websocket {
+                    Ok(Out::Text(text))
+                } else {
+                    Ok(Out::Bytes(text.into_bytes()))
+                }
+            }
+            Transport::Http => {
+                let (m, p) = tmpl::split_request(template);
+                let body = match (&s.body, request) {
+                    (Some(b), false) => Some(render(b, &dev)?.into_bytes()),
+                    _ => None,
+                };
+                let method = if !m.is_empty() {
+                    m.to_string()
+                } else if body.is_some() {
+                    "POST".into()
+                } else {
+                    "GET".into()
+                };
+                let base = self.opts.path.as_deref().unwrap_or("").trim_end_matches('/');
+                Ok(Out::Http {
+                    method,
+                    path: format!("{base}{}", render(p, &dev)?),
+                    body,
+                })
+            }
+            Transport::Mqtt => {
+                let payload = match (&s.body, s.kind) {
+                    (Some(b), _) => render(b, &dev)?,
+                    (None, ControlKind::Trigger) => String::new(),
+                    (None, _) => render("{value}", &dev)?,
+                };
+                Ok(Out::Mqtt {
+                    topic: template.to_string(),
+                    payload: payload.into_bytes(),
+                    retain: s.retain,
+                })
+            }
+        }
+    }
+
+    async fn send(&self, out: Out) -> Result<()> {
+        let link = self.link.get().ok_or(DriverError::NotConnected)?;
+        let down = DriverError::NoResponse(self.address);
+        match (link, out) {
+            (Link::Udp { sock, target }, Out::Osc(addr, args)) => {
+                let bytes = rosc::encoder::encode(&OscPacket::Message(OscMessage { addr, args }))
+                    .map_err(|e| DriverError::BadValue(format!("Could not make the OSC message: {e}")))?;
+                sock.send_to(&bytes, target).await?;
+                Ok(())
+            }
+            (Link::Udp { sock, target }, Out::Bytes(b)) => {
+                sock.send_to(&b, target).await?;
+                Ok(())
+            }
+            (Link::Tcp { tx, up }, Out::Bytes(b)) => {
+                if !up.load(Ordering::SeqCst) {
+                    return Err(down);
+                }
+                tx.send(b).map_err(|_| down)
+            }
+            (Link::Ws { tx, up }, Out::Text(t)) => {
+                if !up.load(Ordering::SeqCst) {
+                    return Err(down);
+                }
+                tx.send(t).map_err(|_| down)
+            }
+            (Link::Mqtt { client, up }, Out::Mqtt { topic, payload, retain }) => {
+                if !up.load(Ordering::SeqCst) {
+                    return Err(down);
+                }
+                client
+                    .try_publish(topic, rumqttc::QoS::AtMostOnce, retain, payload)
+                    .map_err(|_| down)
+            }
+            (Link::Http, Out::Http { method, path, body }) => {
+                let a = self.http(&method, &path, body.as_deref()).await?;
+                if a.status >= 400 || a.status == 0 {
+                    return Err(DriverError::BadValue(format!(
+                        "The device answered with error {}.",
+                        a.status
+                    )));
+                }
+                Ok(())
+            }
+            _ => Err(DriverError::BadValue(
+                "That message does not fit this kind of device.".into(),
+            )),
+        }
+    }
+
+    async fn http(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<http::Answer> {
+        let mut headers: Vec<(String, String)> =
+            self.opts.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        if self.opts.auth.as_deref() == Some("bearer")
+            && let Some(t) = &self.secret
+        {
+            headers.push(("Authorization".into(), format!("Bearer {t}")));
+        }
+        if body.is_some() && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+            headers.push(("Content-Type".into(), "application/json".into()));
+        }
+        let timeout = Duration::from_millis(self.opts.timeout_ms.max(200));
+        http::request(self.address, &self.host, method, path, &headers, body, timeout)
+            .await
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::InvalidData => DriverError::Io(e),
+                _ => DriverError::NoResponse(self.address),
+            })
+    }
+
+    /// Asks for the current value of every control that has a request.
+    async fn poll(&self) -> Result<()> {
+        let mut failed = None;
+        for i in 0..self.controls.len() {
+            if self.controls[i].spec.request.is_none() {
+                continue;
+            }
+            let out = self.compose(i, None, true).map_err(DriverError::BadValue)?;
+            if self.transport == Transport::Http {
+                let Out::Http { method, path, .. } = out else { continue };
+                match self.http(&method, &path, None).await {
+                    Ok(a) if a.status < 400 => {
+                        let text = String::from_utf8_lossy(&a.body);
+                        if let Some(t) = tmpl::extract(&self.controls[i], &text) {
+                            self.apply(i, &t);
+                        }
+                    }
+                    Ok(a) => {
+                        failed = Some(DriverError::BadValue(format!(
+                            "The device answered with error {}.",
+                            a.status
+                        )))
+                    }
+                    Err(e) => failed = Some(e),
+                }
+            } else if let Err(e) = self.send(out).await {
+                failed = Some(e);
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+}
+
+/// OSC arguments for a value, by kind and `osc_type`.
+fn osc_args(c: &Control, dev: &Dev) -> Vec<OscType> {
+    let s = &c.spec;
+    let t = s.osc_type.as_deref();
+    match (s.kind, dev) {
+        (ControlKind::Trigger, _) => Vec::new(),
+        (ControlKind::Level | ControlKind::Number, Dev::Num(x)) => match t {
+            Some("i") => vec![OscType::Int(x.round() as i32)],
+            Some("s") => vec![OscType::String(tmpl::plain(*x))],
+            _ => vec![OscType::Float(*x as f32)],
+        },
+        (ControlKind::Toggle, Dev::Text(w)) => {
+            let on = *w == s.on;
+            match t {
+                Some("T") => vec![OscType::Bool(on)],
+                Some("f") => vec![OscType::Float(on as u8 as f32)],
+                Some("s") => vec![OscType::String(w.clone())],
+                _ => vec![OscType::Int(on as i32)],
+            }
+        }
+        (ControlKind::Enum, Dev::Text(w)) | (ControlKind::Text, Dev::Text(w)) => match (t, w.parse::<i32>()) {
+            (Some("s"), _) | (None, Err(_)) | (Some("T" | "f"), Err(_)) => vec![OscType::String(w.clone())],
+            (Some("f"), Ok(n)) => vec![OscType::Float(n as f32)],
+            (_, Ok(n)) if s.kind == ControlKind::Enum => vec![OscType::Int(n)],
+            _ => vec![OscType::String(w.clone())],
+        },
+        _ => Vec::new(),
+    }
+}
+
+fn frames(buf: &mut Vec<u8>, delimiter: &[u8], binary: bool) -> Vec<String> {
+    if binary {
+        let b = std::mem::take(buf);
+        return if b.is_empty() { vec![] } else { vec![tmpl::to_hex(&b)] };
+    }
+    if delimiter.is_empty() {
+        let b = std::mem::take(buf);
+        return if b.is_empty() {
+            vec![]
+        } else {
+            vec![String::from_utf8_lossy(&b).into_owned()]
+        };
+    }
+    let mut out = Vec::new();
+    while let Some(i) = buf.windows(delimiter.len()).position(|w| w == delimiter) {
+        let line: Vec<u8> = buf.drain(..i + delimiter.len()).take(i).collect();
+        out.push(String::from_utf8_lossy(&line).trim_end_matches('\r').to_string());
+    }
+    // A device that never ends its lines must not make the buffer grow without end.
+    if buf.len() > 1 << 20 {
+        buf.clear();
+    }
+    out
+}
+
+async fn tcp_loop(
+    shared: Arc<Shared>,
+    first: TcpStream,
+    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    up: Arc<AtomicBool>,
+) {
+    let timeout = Duration::from_millis(shared.opts.timeout_ms.max(200));
+    let delim = shared.opts.delimiter.clone().into_bytes();
+    let mut stream = Some(first);
+    let mut fails = 0usize;
+    let mut was_lost = false;
+    loop {
+        let s = match stream.take() {
+            Some(s) => s,
+            None => match tokio::time::timeout(timeout, TcpStream::connect(shared.address)).await {
+                Ok(Ok(s)) => s,
+                _ => {
+                    tokio::time::sleep(BACKOFF[fails.min(BACKOFF.len() - 1)]).await;
+                    fails += 1;
+                    continue;
+                }
+            },
+        };
+        s.set_nodelay(true).ok();
+        // Whatever was queued while the link was down is stale.
+        while was_lost && rx.try_recv().is_ok() {}
+        up.store(true, Ordering::SeqCst);
+        if was_lost {
+            shared.emit(DriverEvent::Health(Health::Connected));
+        }
+        fails = 0;
+        let (mut rd, mut wr) = s.into_split();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            tokio::select! {
+                r = rd.read(&mut chunk) => match r {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        for f in frames(&mut buf, &delim, shared.opts.binary) {
+                            shared.on_text(&f);
+                        }
+                    }
+                },
+                m = rx.recv() => match m {
+                    Some(b) => if wr.write_all(&b).await.is_err() { break },
+                    None => return,
+                },
+            }
+        }
+        up.store(false, Ordering::SeqCst);
+        shared.emit(DriverEvent::Health(Health::Lost));
+        was_lost = true;
+        tokio::time::sleep(BACKOFF[0]).await;
+    }
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+async fn ws_connect(shared: &Shared) -> std::result::Result<Ws, String> {
+    let path = shared.opts.path.as_deref().unwrap_or("/");
+    let url = format!(
+        "ws://{}{}{}",
+        shared.address,
+        if path.starts_with('/') { "" } else { "/" },
+        path
+    );
+    let timeout = Duration::from_millis(shared.opts.timeout_ms.max(200));
+    match tokio::time::timeout(timeout, tokio_tungstenite::connect_async(url)).await {
+        Ok(Ok((ws, _))) => Ok(ws),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("no answer".into()),
+    }
+}
+
+async fn ws_loop(shared: Arc<Shared>, first: Ws, mut rx: mpsc::UnboundedReceiver<String>, up: Arc<AtomicBool>) {
+    let mut ws = Some(first);
+    let mut fails = 0usize;
+    let mut was_lost = false;
+    loop {
+        let s = match ws.take() {
+            Some(s) => s,
+            None => match ws_connect(&shared).await {
+                Ok(s) => s,
+                Err(_) => {
+                    tokio::time::sleep(BACKOFF[fails.min(BACKOFF.len() - 1)]).await;
+                    fails += 1;
+                    continue;
+                }
+            },
+        };
+        // Whatever was queued while the link was down is stale.
+        while was_lost && rx.try_recv().is_ok() {}
+        up.store(true, Ordering::SeqCst);
+        if was_lost {
+            shared.emit(DriverEvent::Health(Health::Connected));
+        }
+        fails = 0;
+        let (mut sink, mut stream) = s.split();
+        loop {
+            tokio::select! {
+                m = stream.next() => match m {
+                    Some(Ok(Frame::Text(t))) => shared.on_text(t.as_str()),
+                    Some(Ok(Frame::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(_)) => {}
+                },
+                m = rx.recv() => match m {
+                    Some(t) => if sink.send(Frame::Text(t.into())).await.is_err() { break },
+                    None => return,
+                },
+            }
+        }
+        up.store(false, Ordering::SeqCst);
+        shared.emit(DriverEvent::Health(Health::Lost));
+        was_lost = true;
+        tokio::time::sleep(BACKOFF[0]).await;
+    }
+}
+
+async fn udp_loop(shared: Arc<Shared>, sock: Arc<UdpSocket>, target: SocketAddr) {
+    let mut buf = vec![0u8; 65536];
+    loop {
+        let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        // Only the device we were told about is listened to.
+        if from.ip() != target.ip() {
+            continue;
+        }
+        if shared.transport == Transport::Osc {
+            if let Ok((_, packet)) = rosc::decoder::decode_udp(&buf[..n]) {
+                let mut stack = vec![packet];
+                while let Some(p) = stack.pop() {
+                    match p {
+                        OscPacket::Message(m) => shared.on_osc(m),
+                        OscPacket::Bundle(b) => stack.extend(b.content),
+                    }
+                }
+            }
+        } else if shared.opts.binary {
+            shared.on_text(&tmpl::to_hex(&buf[..n]));
+        } else {
+            shared.on_text(String::from_utf8_lossy(&buf[..n]).trim_end_matches(['\r', '\n']));
+        }
+    }
+}
+
+async fn mqtt_loop(
+    shared: Arc<Shared>,
+    client: rumqttc::AsyncClient,
+    mut ev: rumqttc::EventLoop,
+    up: Arc<AtomicBool>,
+    first: oneshot::Sender<std::result::Result<(), String>>,
+) {
+    let mut first = Some(first);
+    let topics: Vec<String> = shared.by_key.keys().cloned().collect();
+    let mut attempt = 0usize;
+    loop {
+        match ev.poll().await {
+            Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
+                for t in &topics {
+                    let _ = client.subscribe(t, rumqttc::QoS::AtMostOnce).await;
+                }
+                up.store(true, Ordering::SeqCst);
+                if let Some(f) = first.take() {
+                    let _ = f.send(Ok(()));
+                } else {
+                    shared.emit(DriverEvent::Health(Health::Connected));
+                }
+                attempt = 0;
+            }
+            Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => shared.on_mqtt(&p.topic, &p.payload),
+            Ok(_) => {}
+            Err(e) => {
+                if let Some(f) = first.take() {
+                    let _ = f.send(Err(e.to_string()));
+                    return;
+                }
+                if up.swap(false, Ordering::SeqCst) {
+                    shared.emit(DriverEvent::Health(Health::Lost));
+                }
+                tokio::time::sleep(BACKOFF[attempt.min(BACKOFF.len() - 1)]).await;
+                attempt += 1;
+            }
+        }
+    }
+}
+
+/// The generic driver.
+pub struct GenericDriver {
+    transport: Transport,
+    opts: Options,
+    controls: Vec<Control>,
+    secret: Option<String>,
+    host: String,
+    shared: Option<Arc<Shared>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl GenericDriver {
+    /// A driver for this transport. `secret` is the contents of the token file, if any: an
+    /// HTTP bearer token or an MQTT password. `host` is the name used in HTTP's Host header.
+    pub fn new(
+        transport: Transport,
+        opts: Options,
+        controls: &[ControlSpec],
+        secret: Option<String>,
+        host: &str,
+    ) -> std::result::Result<Self, String> {
+        let controls = compile(transport, &opts, controls)?;
+        Ok(Self {
+            transport,
+            opts,
+            controls,
+            secret,
+            host: host.into(),
+            shared: None,
+            tasks: Vec::new(),
+        })
+    }
+
+    fn shared(&self) -> Result<&Arc<Shared>> {
+        self.shared.as_ref().ok_or(DriverError::NotConnected)
+    }
+
+    fn stop(&mut self) {
+        for t in self.tasks.drain(..) {
+            t.abort();
+        }
+        self.shared = None;
+    }
+}
+
+#[async_trait]
+impl Driver for GenericDriver {
+    fn kind(&self) -> &'static str {
+        self.transport.name()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    async fn connect(&mut self, cfg: &DeviceConfig, sink: EventSink) -> Result<()> {
+        self.stop();
+        let tree = Arc::new(build_tree(&self.controls));
+        let by_path = self
+            .controls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.path.clone(), i))
+            .collect();
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, c) in self.controls.iter().enumerate() {
+            if let Some(k) = &c.read_key {
+                by_key.entry(k.clone()).or_default().push(i);
+            }
+        }
+        let shared = Arc::new(Shared {
+            transport: self.transport,
+            opts: self.opts.clone(),
+            controls: self.controls.clone(),
+            by_path,
+            by_key,
+            tree,
+            values: Mutex::default(),
+            sink,
+            address: cfg.address,
+            host: self.host.clone(),
+            secret: self.secret.clone(),
+            link: OnceLock::new(),
+        });
+        let timeout = Duration::from_millis(self.opts.timeout_ms.max(200));
+        let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+        let link = match self.transport {
+            Transport::Osc | Transport::Udp => {
+                let bind: SocketAddr = if cfg.address.is_ipv4() {
+                    ([0, 0, 0, 0], 0).into()
+                } else {
+                    ([0u16; 8], 0).into()
+                };
+                let mut bind = bind;
+                bind.set_port(self.opts.listen_port.unwrap_or(0));
+                let sock = Arc::new(UdpSocket::bind(bind).await?);
+                tasks.push(tokio::spawn(udp_loop(shared.clone(), sock.clone(), cfg.address)));
+                Link::Udp {
+                    sock,
+                    target: cfg.address,
+                }
+            }
+            Transport::Tcp => {
+                let s = tokio::time::timeout(timeout, TcpStream::connect(cfg.address))
+                    .await
+                    .map_err(|_| DriverError::NoResponse(cfg.address))??;
+                let (tx, rx) = mpsc::unbounded_channel();
+                let up = Arc::new(AtomicBool::new(true));
+                tasks.push(tokio::spawn(tcp_loop(shared.clone(), s, rx, up.clone())));
+                Link::Tcp { tx, up }
+            }
+            Transport::Websocket => {
+                let ws = ws_connect(&shared)
+                    .await
+                    .map_err(|e| DriverError::BadValue(format!("Could not open the WebSocket: {e}")))?;
+                let (tx, rx) = mpsc::unbounded_channel();
+                let up = Arc::new(AtomicBool::new(true));
+                tasks.push(tokio::spawn(ws_loop(shared.clone(), ws, rx, up.clone())));
+                Link::Ws { tx, up }
+            }
+            Transport::Http => {
+                // Only check that something is there. HTTP has no connection to keep.
+                tokio::time::timeout(timeout, TcpStream::connect(cfg.address))
+                    .await
+                    .map_err(|_| DriverError::NoResponse(cfg.address))??;
+                Link::Http
+            }
+            Transport::Mqtt => {
+                let id = self
+                    .opts
+                    .client_id
+                    .clone()
+                    .unwrap_or_else(|| format!("switchboard-{}", cfg.device_id));
+                let mut o = rumqttc::MqttOptions::new(id, cfg.address.ip().to_string(), cfg.address.port());
+                o.set_keep_alive(Duration::from_secs(15));
+                if let Some(u) = &self.opts.username {
+                    o.set_credentials(u.clone(), self.secret.clone().unwrap_or_default());
+                }
+                let (client, ev) = rumqttc::AsyncClient::new(o, 64);
+                let up = Arc::new(AtomicBool::new(false));
+                let (tx, rx) = oneshot::channel();
+                tasks.push(tokio::spawn(mqtt_loop(
+                    shared.clone(),
+                    client.clone(),
+                    ev,
+                    up.clone(),
+                    tx,
+                )));
+                match tokio::time::timeout(timeout, rx).await {
+                    Ok(Ok(Ok(()))) => {}
+                    Ok(Ok(Err(e))) => {
+                        tasks.iter().for_each(|t| t.abort());
+                        return Err(DriverError::BadValue(format!(
+                            "Could not connect to the MQTT broker: {e}"
+                        )));
+                    }
+                    _ => {
+                        tasks.iter().for_each(|t| t.abort());
+                        return Err(DriverError::NoResponse(cfg.address));
+                    }
+                }
+                Link::Mqtt { client, up }
+            }
+        };
+        let _ = shared.link.set(link);
+        // Keep alive, and ask for values now and then.
+        if let Some(k) = self.opts.keepalive.clone() {
+            let s = shared.clone();
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(k.every_ms.max(100))).await;
+                    let out = match s.transport {
+                        Transport::Osc => Some(Out::Osc(k.send.clone(), vec![])),
+                        Transport::Udp | Transport::Tcp if s.opts.binary => {
+                            tmpl::hex_bytes(&k.send).ok().map(Out::Bytes)
+                        }
+                        Transport::Udp | Transport::Tcp => Some(Out::Bytes(k.send.clone().into_bytes())),
+                        Transport::Websocket => Some(Out::Text(k.send.clone())),
+                        _ => None,
+                    };
+                    if let Some(o) = out {
+                        let _ = s.send(o).await;
+                    }
+                }
+            }));
+        }
+        if shared.controls.iter().any(|c| c.spec.request.is_some()) {
+            let _ = shared.poll().await;
+            let s = shared.clone();
+            tasks.push(tokio::spawn(async move {
+                let every = Duration::from_millis(s.opts.poll_ms.max(100));
+                let mut lost = false;
+                loop {
+                    tokio::time::sleep(every).await;
+                    match s.poll().await {
+                        Ok(()) if lost && s.transport == Transport::Http => {
+                            lost = false;
+                            s.emit(DriverEvent::Health(Health::Connected));
+                        }
+                        Err(e) if s.transport == Transport::Http && !lost => {
+                            lost = true;
+                            s.emit(DriverEvent::Log(LogLevel::Error, e.to_string()));
+                            s.emit(DriverEvent::Health(Health::Lost));
+                        }
+                        _ => {}
+                    }
+                }
+            }));
+        }
+        shared.emit(DriverEvent::Health(Health::Connected));
+        self.tasks = tasks;
+        self.shared = Some(shared);
+        Ok(())
+    }
+
+    async fn disconnect(&mut self) -> Result<()> {
+        self.stop();
+        Ok(())
+    }
+
+    fn tree(&self) -> Arc<ParamTree> {
+        match &self.shared {
+            Some(s) => s.tree.clone(),
+            None => Arc::new(build_tree(&self.controls)),
+        }
+    }
+
+    fn value(&self, path: &str) -> Option<Value> {
+        self.shared.as_ref()?.values.lock().unwrap().get(path).cloned()
+    }
+
+    async fn set(&self, path: &str, value: Value) -> Result<()> {
+        let s = self.shared()?;
+        let &i = s
+            .by_path
+            .get(path)
+            .ok_or_else(|| DriverError::UnknownParam(path.into()))?;
+        let c = &s.controls[i];
+        if c.spec.kind == ControlKind::Trigger {
+            return Err(DriverError::BadValue(format!(
+                "{} is an action and has no value.",
+                c.spec.name
+            )));
+        }
+        if c.spec.readonly {
+            return Err(DriverError::ReadOnly(c.spec.name.clone()));
+        }
+        let out = s.compose(i, Some(&value), false).map_err(DriverError::BadValue)?;
+        s.send(out).await?;
+        // Show the value as it was sent, after the limits were applied.
+        let shown = match (&value, c.spec.min, c.spec.max) {
+            (Value::Number(x), Some(lo), Some(hi)) => Value::Number(x.clamp(lo, hi)),
+            _ => value,
+        };
+        s.update(path, shown, Source::Local);
+        Ok(())
+    }
+
+    async fn trigger(&self, path: &str) -> Result<()> {
+        let s = self.shared()?;
+        let &i = s
+            .by_path
+            .get(path)
+            .ok_or_else(|| DriverError::UnknownParam(path.into()))?;
+        let c = &s.controls[i];
+        if c.spec.kind != ControlKind::Trigger {
+            return Err(DriverError::BadValue(format!("{} is not an action.", c.spec.name)));
+        }
+        let out = s.compose(i, None, false).map_err(DriverError::BadValue)?;
+        s.send(out).await
+    }
+
+    async fn refresh(&self, _scope: RefreshScope) -> Result<()> {
+        self.shared()?.poll().await
+    }
+
+    async fn meters(&self, _req: MeterRequest) -> Result<()> {
+        Err(DriverError::Unsupported("meters"))
+    }
+}
+
+impl Drop for GenericDriver {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests;

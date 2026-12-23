@@ -177,14 +177,23 @@ impl FakeAes70 {
     pub fn inject(&self, ono: u32, value: FakeValue) {
         let (level, bytes) = {
             let mut objs = self.state.objects.lock().unwrap();
-            let Some(o) = objs.iter_mut().find(|o| o.ono == ono) else { return };
+            let Some(o) = objs.iter_mut().find(|o| o.ono == ono) else {
+                return;
+            };
             o.value = value;
             (crate::Kind::level(o.kind), o.value_bytes())
         };
         if !self.state.subscribed.lock().unwrap().contains(&ono) {
             return;
         }
-        let data = W::new().u16(level).u16(1).done().into_iter().chain(bytes).chain([1]).collect();
+        let data = W::new()
+            .u16(level)
+            .u16(1)
+            .done()
+            .into_iter()
+            .chain(bytes)
+            .chain([1])
+            .collect();
         let m = ocp1::encode_notification(&Notification {
             target: 1055,
             level: 1,
@@ -202,7 +211,13 @@ impl FakeAes70 {
 
     /// The value of an object now.
     pub fn value(&self, ono: u32) -> Option<FakeValue> {
-        self.state.objects.lock().unwrap().iter().find(|o| o.ono == ono).map(|o| o.value.clone())
+        self.state
+            .objects
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|o| o.ono == ono)
+            .map(|o| o.value.clone())
     }
 
     /// Every set received: object number and raw parameters.
@@ -274,11 +289,21 @@ async fn client(state: Arc<State>, sock: tokio::net::TcpStream) {
 }
 
 fn ok(handle: u32, count: u8, params: Vec<u8>) -> Response {
-    Response { handle, status: 0, count, params }
+    Response {
+        handle,
+        status: 0,
+        count,
+        params,
+    }
 }
 
 fn err(handle: u32, status: u8) -> Response {
-    Response { handle, status, count: 0, params: vec![] }
+    Response {
+        handle,
+        status,
+        count: 0,
+        params: vec![],
+    }
 }
 
 fn handle(state: &State, c: &Command) -> Response {

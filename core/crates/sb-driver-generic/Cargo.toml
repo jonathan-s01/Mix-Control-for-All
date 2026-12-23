@@ -1,0 +1,26 @@
+[package]
+name = "sb-driver-generic"
+description = "Switchboard generic drivers: OSC, UDP, TCP, HTTP, MQTT and WebSocket devices described by a text profile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sb-model.workspace = true
+sb-driver-api.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rosc.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+httparse.workspace = true
+regex = "1.13.2"
+rumqttc = { version = "0.25.1", default-features = false }

@@ -104,7 +104,11 @@ impl Kind {
     }
     /// The class ID the driver reports for this kind (used by the fake device).
     pub fn class_id(self) -> &'static [u16] {
-        CLASSES.iter().find(|(_, k)| *k == self).map(|(p, _)| *p).unwrap_or(&[1])
+        CLASSES
+            .iter()
+            .find(|(_, k)| *k == self)
+            .map(|(p, _)| *p)
+            .unwrap_or(&[1])
     }
     /// Level of the class that defines the get and set methods and the main property.
     fn level(self) -> u16 {
@@ -228,7 +232,11 @@ impl Shared {
     fn update(&self, path: &str, value: Value, source: Source) {
         let old = self.values.lock().unwrap().insert(path.to_string(), value.clone());
         if old.as_ref() != Some(&value) || source == Source::Local {
-            self.emit(DriverEvent::ValueChanged { path: path.into(), value, source });
+            self.emit(DriverEvent::ValueChanged {
+                path: path.into(),
+                value,
+                source,
+            });
         }
     }
 
@@ -241,7 +249,9 @@ impl Shared {
         let Some(&i) = plan.by_ono.get(&n.emitter) else { return };
         let obj = &plan.objs[i];
         let mut r = R::new(&n.data);
-        let (Ok(level), Ok(index)) = (r.u16(), r.u16()) else { return };
+        let (Ok(level), Ok(index)) = (r.u16(), r.u16()) else {
+            return;
+        };
         let change = n.data[n.data.len() - 1];
         if (level, index) != (obj.kind.level(), 1) || change != 1 {
             return;
@@ -268,7 +278,10 @@ impl Shared {
             let o = &plan.objs[i];
             match r.map_err(|e| e.to_string()).and_then(|p| decode_value(o, &p)) {
                 Ok(v) => self.update(&o.path, v, Source::Device),
-                Err(e) => self.emit(DriverEvent::Log(LogLevel::Warn, format!("Could not read {}: {e}", o.path))),
+                Err(e) => self.emit(DriverEvent::Log(
+                    LogLevel::Warn,
+                    format!("Could not read {}: {e}", o.path),
+                )),
             }
         }
     }
@@ -276,7 +289,9 @@ impl Shared {
     /// Subscribes to every object. Those the device refuses are read by polling instead.
     async fn subscribe(&self, conn: &Conn) {
         let plan = self.plan();
-        let list: Vec<usize> = (0..plan.objs.len()).filter(|&i| !plan.objs[i].kind.readonly()).collect();
+        let list: Vec<usize> = (0..plan.objs.len())
+            .filter(|&i| !plan.objs[i].kind.readonly())
+            .collect();
         let results = join_all(list.iter().map(|&i| subscribe_one(conn, plan.objs[i].ono))).await;
         let mut polled = self.polled.lock().unwrap();
         polled.clear();
@@ -354,7 +369,14 @@ impl Conn {
         let handle = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(handle, tx);
-        let msg = ocp1::encode_command(&Command { handle, target, level, index, count, params });
+        let msg = ocp1::encode_command(&Command {
+            handle,
+            target,
+            level,
+            index,
+            count,
+            params,
+        });
         if self.tx.send(msg).is_err() {
             self.pending.lock().unwrap().remove(&handle);
             return Err(DriverError::NotConnected);
@@ -549,9 +571,22 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
     // Names: the object's label, else its role, else a plain default.
     let named: Vec<u32> = blocks.iter().map(|b| b.0).chain(things.iter().map(|t| t.0)).collect();
     let names = join_all(named.iter().map(|&ono| async move {
-        let label = conn.call(ono, 2, 8, 0, vec![]).await.ok().and_then(|p| R::new(&p).string().ok());
-        let role = conn.call(ono, 1, 5, 0, vec![]).await.ok().and_then(|p| R::new(&p).string().ok());
-        (ono, label.filter(|s| !s.trim().is_empty()).or(role.filter(|s| !s.trim().is_empty())))
+        let label = conn
+            .call(ono, 2, 8, 0, vec![])
+            .await
+            .ok()
+            .and_then(|p| R::new(&p).string().ok());
+        let role = conn
+            .call(ono, 1, 5, 0, vec![])
+            .await
+            .ok()
+            .and_then(|p| R::new(&p).string().ok());
+        (
+            ono,
+            label
+                .filter(|s| !s.trim().is_empty())
+                .or(role.filter(|s| !s.trim().is_empty())),
+        )
     }))
     .await
     .into_iter()
@@ -576,7 +611,11 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
             }
             plan.tree.add_group(Group {
                 path: group(b.0),
-                name: names.get(&b.0).cloned().flatten().unwrap_or_else(|| format!("Block {}", b.0)),
+                name: names
+                    .get(&b.0)
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_else(|| format!("Block {}", b.0)),
                 kind: GroupKind::Device,
                 parent: Some(group(b.2)),
                 roles: BTreeMap::new(),
@@ -589,7 +628,11 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
             for b in todo.drain(..) {
                 plan.tree.add_group(Group {
                     path: group(b.0),
-                    name: names.get(&b.0).cloned().flatten().unwrap_or_else(|| format!("Block {}", b.0)),
+                    name: names
+                        .get(&b.0)
+                        .cloned()
+                        .flatten()
+                        .unwrap_or_else(|| format!("Block {}", b.0)),
                     kind: GroupKind::Device,
                     parent: Some(group(opts.root)),
                     roles: BTreeMap::new(),
@@ -622,7 +665,11 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
     .await;
 
     for ((ono, kind, container), (range, positions)) in things.into_iter().zip(details) {
-        let parent = if added.contains(&container) { container } else { opts.root };
+        let parent = if added.contains(&container) {
+            container
+        } else {
+            opts.root
+        };
         let name = opts
             .objects
             .iter()
@@ -642,14 +689,23 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
                 d.tags = vec!["fader".into()];
             }
             Kind::Mute => {
-                d.toggle_labels = Some(ToggleLabels { on: "muted".into(), off: "not muted".into() });
+                d.toggle_labels = Some(ToggleLabels {
+                    on: "muted".into(),
+                    off: "not muted".into(),
+                });
                 d.tags = vec!["mute".into()];
             }
             Kind::Polarity => {
-                d.toggle_labels = Some(ToggleLabels { on: "inverted".into(), off: "normal".into() });
+                d.toggle_labels = Some(ToggleLabels {
+                    on: "inverted".into(),
+                    off: "normal".into(),
+                });
             }
             Kind::Bool => {
-                d.toggle_labels = Some(ToggleLabels { on: "on".into(), off: "off".into() });
+                d.toggle_labels = Some(ToggleLabels {
+                    on: "on".into(),
+                    off: "off".into(),
+                });
             }
             Kind::Switch => {
                 let n = match (&range, positions.len()) {
@@ -660,7 +716,11 @@ async fn discover(conn: &Conn, shared: &Shared) -> Result<Plan> {
                 d.options = (0..n)
                     .map(|i| EnumOption {
                         key: i.to_string(),
-                        label: positions.get(i).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| format!("Position {}", i + 1)),
+                        label: positions
+                            .get(i)
+                            .filter(|s| !s.is_empty())
+                            .cloned()
+                            .unwrap_or_else(|| format!("Position {}", i + 1)),
                     })
                     .collect();
             }
@@ -706,7 +766,10 @@ fn set_number_range(d: &mut ParamDef, range: Option<(f64, f64)>, lo: f64, hi: f6
     let (min, max) = range.unwrap_or((lo, hi));
     d.range = Some(Range { min, max });
     let span = max - min;
-    d.steps = Some(Steps { fine: span / 100.0, coarse: span / 10.0 });
+    d.steps = Some(Steps {
+        fine: span / 100.0,
+        coarse: span / 10.0,
+    });
 }
 
 impl ObjectSpec {
@@ -731,7 +794,11 @@ impl Default for Aes70Driver {
 impl Aes70Driver {
     /// A driver with these options.
     pub fn new(opts: Aes70Options) -> Self {
-        Self { opts, shared: None, tasks: Vec::new() }
+        Self {
+            opts,
+            shared: None,
+            tasks: Vec::new(),
+        }
     }
 
     fn shared(&self) -> Result<&Arc<Shared>> {
@@ -764,7 +831,9 @@ async fn supervise(shared: Arc<Shared>, address: SocketAddr) {
         loop {
             tokio::time::sleep(BACKOFF[attempt.min(BACKOFF.len() - 1)]).await;
             attempt += 1;
-            let Ok(c) = open(address, timeout, shared.clone()).await else { continue };
+            let Ok(c) = open(address, timeout, shared.clone()).await else {
+                continue;
+            };
             shared.subscribe(&c).await;
             shared.read(&c, None).await;
             if c.closed.load(Ordering::SeqCst) {
@@ -843,7 +912,10 @@ impl Driver for Aes70Driver {
     async fn set(&self, path: &str, value: Value) -> Result<()> {
         let s = self.shared()?;
         let plan = s.plan();
-        let &i = plan.by_path.get(path).ok_or_else(|| DriverError::UnknownParam(path.into()))?;
+        let &i = plan
+            .by_path
+            .get(path)
+            .ok_or_else(|| DriverError::UnknownParam(path.into()))?;
         let o = &plan.objs[i];
         let bytes = encode_set(o, &value)?;
         let conn = s.conn()?;
@@ -863,7 +935,9 @@ impl Driver for Aes70Driver {
         let plan = s.plan();
         let list: Vec<usize> = match &scope {
             RefreshScope::All => (0..plan.objs.len()).collect(),
-            RefreshScope::Prefix(p) => (0..plan.objs.len()).filter(|&i| plan.objs[i].path.starts_with(p.as_str())).collect(),
+            RefreshScope::Prefix(p) => (0..plan.objs.len())
+                .filter(|&i| plan.objs[i].path.starts_with(p.as_str()))
+                .collect(),
         };
         s.read(&conn, Some(&list)).await;
         Ok(())
