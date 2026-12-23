@@ -49,6 +49,17 @@ fn print(lines: &[String]) {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    // `sb check-layout FILE` needs no connection: it checks a layout file and prints a report.
+    if args.command.first().map(String::as_str) == Some("check-layout") {
+        let Some(path) = args.command.get(1) else {
+            eprintln!("Usage: sb check-layout FILE");
+            std::process::exit(2);
+        };
+        let json = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("Could not read {path}: {e}"))?;
+        let r = sb_ui::layout_report(&json);
+        println!("{}", r.text);
+        std::process::exit(if r.ok { 0 } else { 1 });
+    }
     let state = match args.state_file.clone().or_else(StateFile::default_path) {
         Some(p) => StateFile::open(&p),
         None => StateFile::in_memory(),

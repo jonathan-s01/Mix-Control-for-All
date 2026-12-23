@@ -100,6 +100,12 @@ pub fn check_dashboard(json: String) -> Vec<String> {
     }
 }
 
+/// Checks a layout and returns text to paste back to an AI: counts, then numbered findings.
+#[uniffi::export]
+pub fn layout_report(json: String) -> String {
+    sb_ui::layout_report(&json).text
+}
+
 /// Variables from the app (`sel.channel`), then parameter values (`x32-main:ch/01/fader`).
 struct ClientSource<'a> {
     vars: BTreeMap<String, sb_ui::Value>,

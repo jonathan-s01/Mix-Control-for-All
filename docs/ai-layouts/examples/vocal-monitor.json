@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "id": "vocal-monitor",
+  "name": "Vocal monitor",
+  "theme": "high-contrast-dark",
+  "screens": [
+    {
+      "id": "main",
+      "name": "Vocal monitor",
+      "views": [
+        {
+          "id": "main",
+          "title": "Vocal monitor",
+          "root": {
+            "id": "root",
+            "kind": "stack",
+            "props": {
+              "direction": "row"
+            },
+            "children": [
+              {
+                "id": "ch1",
+                "kind": "group",
+                "label": "Lead vocal",
+                "props": {
+                  "direction": "column"
+                },
+                "children": [
+                  {
+                    "id": "ch1-fader",
+                    "kind": "fader",
+                    "label": "Lead vocal level",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/01/fader"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "ch1-mute",
+                    "kind": "toggle",
+                    "label": "Lead vocal mute",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/01/mute"
+                      ]
+                    },
+                    "size": "large"
+                  }
+                ]
+              },
+              {
+                "id": "ch2",
+                "kind": "group",
+                "label": "Backing vocal",
+                "props": {
+                  "direction": "column"
+                },
+                "children": [
+                  {
+                    "id": "ch2-fader",
+                    "kind": "fader",
+                    "label": "Backing vocal level",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/02/fader"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "ch2-mute",
+                    "kind": "toggle",
+                    "label": "Backing vocal mute",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/02/mute"
+                      ]
+                    },
+                    "size": "large"
+                  }
+                ]
+              },
+              {
+                "id": "ch3",
+                "kind": "group",
+                "label": "Acoustic guitar",
+                "props": {
+                  "direction": "column"
+                },
+                "children": [
+                  {
+                    "id": "ch3-fader",
+                    "kind": "fader",
+                    "label": "Acoustic guitar level",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/03/fader"
+                      ]
+                    },
+                    "size": "large"
+                  },
+                  {
+                    "id": "ch3-mute",
+                    "kind": "toggle",
+                    "label": "Acoustic guitar mute",
+                    "bind": {
+                      "targets": [
+                        "x32-main:ch/03/mute"
+                      ]
+                    },
+                    "size": "large"
+                  }
+                ]
+              },
+              {
+                "id": "main-lr",
+                "kind": "group",
+                "label": "Main",
+                "props": {
+                  "direction": "column"
+                },
+                "children": [
+                  {
+                    "id": "main-fader",
+                    "kind": "fader",
+                    "label": "Main stereo level",
+                    "bind": {
+                      "targets": [
+                        "x32-main:main/st/fader"
+                      ]
+                    },
+                    "size": "huge"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "Three channels with big faders and mute switches, plus the main level. Example for the AI authoring guide."
+}

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "scenes",
+  "name": "Scenes and cues",
+  "theme": "high-contrast-dark",
+  "screens": [
+    {
+      "id": "main",
+      "name": "Scenes and cues",
+      "views": [
+        {
+          "id": "main",
+          "title": "Scenes and cues",
+          "root": {
+            "id": "root",
+            "kind": "stack",
+            "props": {
+              "direction": "column"
+            },
+            "children": [
+              {
+                "id": "scenes",
+                "kind": "scene_list",
+                "label": "Scenes",
+                "bind": {
+                  "targets": [
+                    "x32-main:scene"
+                  ]
+                },
+                "size": "huge"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "Recall scenes with big buttons. Recall asks for confirmation."
+}
