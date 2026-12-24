@@ -457,9 +457,15 @@ final class SwitchboardUITests: XCTestCase {
     /// Runs the audit and names every element it flags, so a failure says where. Every issue
     /// on an element fully on screen fails, of any type, and so does every issue of any other
     /// type wherever it is.
+    private static var auditCount = 0
     private func audit(_ app: XCUIApplication) throws {
         var found: [String] = []
         var logged: [String] = []
+        if let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {
+            // The screen as the audit starts, to compare with the one after a failure.
+            Self.auditCount += 1
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/before-\(Self.auditCount).png"))
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.lifetime = .keepAlways
         add(shot)

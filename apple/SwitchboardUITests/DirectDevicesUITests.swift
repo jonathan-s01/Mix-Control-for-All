@@ -214,6 +214,86 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertTrue(pasted.contains("togglee"), "The copied report does not name the problem.")
     }
 
+    /// Receives UDP datagrams on 127.0.0.1 for a test, with a plain BSD socket.
+    private final class UDPListener {
+        let fd: Int32
+        let port: UInt16
+        init?() {
+            let fd = socket(AF_INET, SOCK_DGRAM, 0)
+            guard fd >= 0 else { return nil }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            guard bound == 0 else { close(fd); return nil }
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            var got = sockaddr_in()
+            _ = withUnsafeMutablePointer(to: &got) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            }
+            self.fd = fd
+            port = UInt16(bigEndian: got.sin_port)
+            var tv = timeval(tv_sec: 0, tv_usec: 200_000)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        }
+        deinit { close(fd) }
+        /// Every datagram that arrives within `seconds`.
+        func collect(for seconds: TimeInterval) -> [[UInt8]] {
+            var out: [[UInt8]] = []
+            let end = Date().addingTimeInterval(seconds)
+            var buf = [UInt8](repeating: 0, count: 2048)
+            while Date() < end {
+                let n = recv(fd, &buf, buf.count, 0)
+                if n > 0 { out.append(Array(buf[0 ..< n])) }
+            }
+            return out
+        }
+    }
+
+    /// A pasted number control with scale 0.01 and osc_type f sends the scaled value. The edit
+    /// screen shows neither field, so they travel in the control's `extra`; without it the
+    /// device would get 50, not 0.5.
+    func testPastedScaleAndOscTypeReachTheDevice() throws {
+        let udp = try XCTUnwrap(UDPListener(), "Could not open a UDP port.")
+        let profile = """
+        {"name": "Scaled", "driver": "osc", "port": \(udp.port), "controls": [
+          {"id": "pct", "name": "Percent", "kind": "number", "send": "/pct",
+           "min": 0, "max": 100, "step": 50, "scale": 0.01, "osc_type": "f"}]}
+        """
+        let app = launch()
+        pasteProfile(app, profile)
+        let done = app.buttons["importProblemDone"]
+        if done.waitForExistence(timeout: 2) { done.tap() }
+        XCTAssertTrue(any(app, "control Percent").waitForExistence(timeout: 10), "The control did not come across.")
+        any(app, "saveDevice").tap()
+        let connect = any(app, "connectDevices")
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        connect.tap()
+        // A new device has no value to step from, so enter one: 50 percent, which the profile's
+        // scale of 0.01 turns into 0.5 on the wire.
+        let row = any(app, "control c/pct")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "The connected control did not appear.")
+        _ = udp.collect(for: 0.5)
+        row.tap()
+        let entry = app.textFields["entry"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "The entry sheet did not open.")
+        entry.tap()
+        entry.typeText("50")
+        app.buttons["Set"].tap()
+        let all = udp.collect(for: 3)
+        let packets = all.filter { $0.starts(with: Array("/pct".utf8)) }
+        let packet = try XCTUnwrap(packets.last, "No /pct packet arrived. Got \(all.count) packets: \(all.map { String(decoding: $0.prefix(16), as: UTF8.self) })")
+        // "/pct" padded to 8 bytes, ",f" padded to 4, then a big-endian float.
+        XCTAssertEqual(Array(packet[8 ..< 12]), Array(",f\0\0".utf8), "Not sent as a float: \(packet)")
+        let bits = packet[12 ..< 16].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        let value = Float(bitPattern: bits)
+        XCTAssertEqual(value, 0.5, accuracy: 0.0001, "The value was not scaled: \(value)")
+    }
+
     func testControlsAreSavedWithTheDeviceAndAppearWhenConnected() throws {
         let app = launch()
         openList(app)
