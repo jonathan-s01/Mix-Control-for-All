@@ -82,9 +82,9 @@ final class DashboardStore {
     }
 
     /// Saves a layout as a new file and returns its key. The file name comes from the layout's
-    /// ID, made free if it is taken.
+    /// ID, made safe by the core and made free if it is taken.
     func saveNew(_ json: String) throws -> String {
-        let id = Self.field("id", of: json) ?? "layout"
+        let id = layoutFileStem(json: json)
         var stem = id
         var k = 2
         while FileManager.default.fileExists(atPath: folder.appendingPathComponent(stem + ".json").path) {

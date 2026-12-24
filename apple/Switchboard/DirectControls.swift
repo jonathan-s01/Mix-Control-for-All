@@ -97,14 +97,15 @@ struct SavedControl: Codable, Identifiable, Equatable {
             for (k, v) in [("min", min), ("max", max), ("step", step)] {
                 let t = v.trimmingCharacters(in: .whitespaces)
                 if t.isEmpty { continue }
-                guard let x = Double(t) else {
+                // Double also reads "inf" and "nan", which JSON cannot hold and would crash on.
+                guard let x = Double(t), x.isFinite else {
                     return .failure(ControlProblem("\(n): the \(k) is not a number."))
                 }
                 d[k] = x
             }
         }
         if kind == "enum" {
-            if options.isEmpty { return .failure(ControlProblem("\(n): add at least one choice.")) }
+            if options.count < 2 { return .failure(ControlProblem("\(n): add at least two choices.")) }
             var seen = Set<String>()
             var list: [[String: Any]] = []
             for o in options {
@@ -124,6 +125,47 @@ struct SavedControl: Codable, Identifiable, Equatable {
         if readonly { d["readonly"] = true }
         if confirm { d["confirm"] = true }
         return .success(d)
+    }
+}
+
+// Saved lists outlive app versions, so a missing key means the default, not an unreadable list.
+// In extensions, so the plain initialisers stay.
+extension SavedOption {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? name
+        value = try c.decodeIfPresent(String.self, forKey: .value) ?? value
+        send = try c.decodeIfPresent(String.self, forKey: .send) ?? send
+    }
+}
+
+extension SavedControl {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        func text(_ key: CodingKeys, _ fallback: String) throws -> String {
+            try c.decodeIfPresent(String.self, forKey: key) ?? fallback
+        }
+        slugId = try text(.slugId, slugId)
+        name = try text(.name, name)
+        kind = try text(.kind, kind)
+        send = try text(.send, send)
+        sendOn = try text(.sendOn, sendOn)
+        sendOff = try text(.sendOff, sendOff)
+        request = try text(.request, request)
+        read = try text(.read, read)
+        pattern = try text(.pattern, pattern)
+        body = try text(.body, body)
+        unit = try text(.unit, unit)
+        min = try text(.min, min)
+        max = try text(.max, max)
+        step = try text(.step, step)
+        on = try text(.on, on)
+        off = try text(.off, off)
+        readonly = try c.decodeIfPresent(Bool.self, forKey: .readonly) ?? readonly
+        confirm = try c.decodeIfPresent(Bool.self, forKey: .confirm) ?? confirm
+        options = try c.decodeIfPresent([SavedOption].self, forKey: .options) ?? options
     }
 }
 

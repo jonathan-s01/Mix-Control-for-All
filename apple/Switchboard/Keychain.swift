@@ -10,7 +10,8 @@ enum Keychain {
     private static let deviceService = "org.switchboard.devices"
 
     static func deviceSecret(for id: String) -> String? { token(for: id, service: deviceService) }
-    static func saveDeviceSecret(_ secret: String, for id: String) { save(secret, for: id, service: deviceService) }
+    /// False if the keychain refused it.
+    static func saveDeviceSecret(_ secret: String, for id: String) -> Bool { save(secret, for: id, service: deviceService) }
     static func removeDeviceSecret(for id: String) { remove(for: id, service: deviceService) }
 
     static func token(for url: String) -> String? { token(for: url, service: service) }
@@ -31,7 +32,8 @@ enum Keychain {
 
     static func save(_ token: String, for url: String) { save(token, for: url, service: service) }
 
-    private static func save(_ token: String, for url: String, service: String) {
+    @discardableResult
+    private static func save(_ token: String, for url: String, service: String) -> Bool {
         remove(for: url, service: service)
         let attrs: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -40,7 +42,7 @@ enum Keychain {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
             kSecValueData as String: Data(token.utf8),
         ]
-        SecItemAdd(attrs as CFDictionary, nil)
+        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
     static func remove(for url: String) { remove(for: url, service: service) }

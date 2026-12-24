@@ -195,6 +195,18 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertTrue(problem.label.contains("Brightness"), problem.label)
     }
 
+    /// "inf" reads as a number but cannot be written as JSON. It crashed the app.
+    func testEndlessNumberIsRefusedNotACrash() throws {
+        let app = launch()
+        openList(app)
+        startDevice(app, driver: "Open Sound Control", name: "Desk lamp", address: "127.0.0.1:9000")
+        addControl(app, name: "Brightness", kind: "Number", fields: [("controlSend", "/lamp/level"), ("controlMax", "inf")])
+        any(app, "saveDevice").tap()
+        let problem = any(app, "deviceProblem")
+        XCTAssertTrue(problem.waitForExistence(timeout: 5), "No message about the endless number.")
+        XCTAssertTrue(problem.label.contains("not a number"), problem.label)
+    }
+
     func testChoiceControlNeedsChoices() throws {
         let app = launch()
         openList(app)
@@ -210,6 +222,14 @@ final class DirectDevicesUITests: XCTestCase {
         fill(app, "optionValue 1", "2")
         any(app, "doneControl").tap()
         any(app, "saveDevice").tap()
-        XCTAssertTrue(any(app, "device box").waitForExistence(timeout: 5), "A control with a choice should save.")
+        // The core needs two, so one is refused here and not later, when connecting.
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        XCTAssertTrue(problem.label.contains("two choices"), problem.label)
+        any(app, "control Input").tap()
+        any(app, "addOption").tap()
+        fill(app, "optionName 2", "Input 3")
+        any(app, "doneControl").tap()
+        any(app, "saveDevice").tap()
+        XCTAssertTrue(any(app, "device box").waitForExistence(timeout: 5), "A control with two choices should save.")
     }
 }

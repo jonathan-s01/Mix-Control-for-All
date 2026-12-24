@@ -50,6 +50,14 @@ struct SavedDevice: Codable, Identifiable, Equatable {
 
 enum DirectDeviceStore {
     private static let key = "directDevices"
+    /// The list as it was when part of it could not be read, so nothing is lost for good.
+    private static let unreadableKey = "directDevices.unreadable"
+
+    /// One entry that may be unreadable, so a bad one does not hide the others.
+    private struct Lossy: Decodable {
+        let device: SavedDevice?
+        init(from decoder: Decoder) throws { device = try? SavedDevice(from: decoder) }
+    }
 
     /// "-resetDirectDevices" on the launch line starts a test run with no saved devices.
     private static var resetDone = false
@@ -64,7 +72,13 @@ enum DirectDeviceStore {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
-        return UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([SavedDevice].self, from: $0) } ?? []
+        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
+        let entries = try? JSONDecoder().decode([Lossy].self, from: data)
+        let devices = (entries ?? []).compactMap(\.device)
+        if entries == nil || devices.count != entries?.count {
+            UserDefaults.standard.set(data, forKey: unreadableKey)
+        }
+        return devices
     }
 
     static func save(_ devices: [SavedDevice]) {
@@ -333,16 +347,21 @@ struct DirectDeviceEditView: View {
         var all = DirectDeviceStore.load()
         if isNew {
             device.id = DirectDeviceStore.newId(for: device.name, among: all)
+        }
+        // The secret first: a device saved without its password would fail to connect later
+        // with no hint why.
+        if secret.isEmpty {
+            Keychain.removeDeviceSecret(for: device.id)
+        } else if !Keychain.saveDeviceSecret(secret, for: device.id) {
+            fail("The password could not be saved in the keychain, so nothing was saved. Try again.")
+            return
+        }
+        if isNew {
             all.append(device)
         } else if let i = all.firstIndex(where: { $0.id == device.id }) {
             all[i] = device
         }
         DirectDeviceStore.save(all)
-        if secret.isEmpty {
-            Keychain.removeDeviceSecret(for: device.id)
-        } else {
-            Keychain.saveDeviceSecret(secret, for: device.id)
-        }
         model.announcer.say(isNew ? "Added \(device.name)." : "Saved \(device.name).")
         changed()
         dismiss()

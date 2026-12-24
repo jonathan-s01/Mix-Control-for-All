@@ -100,6 +100,30 @@ pub fn check_dashboard(json: String) -> Vec<String> {
     }
 }
 
+/// A file name, without its ending, for saving a layout. Made from the layout's ID, which may
+/// come from anywhere, so only letters, digits, hyphens and underscores are kept: an ID such as
+/// `../other` must not reach outside the layouts folder.
+#[uniffi::export]
+pub fn layout_file_stem(json: String) -> String {
+    let id = serde_json::from_str::<serde_json::Value>(&json)
+        .ok()
+        .and_then(|j| j.get("id")?.as_str().map(str::to_string))
+        .unwrap_or_default();
+    let mut stem = String::new();
+    for c in id.chars() {
+        if stem.len() >= 80 {
+            break;
+        }
+        if c.is_ascii_alphanumeric() || c == '_' {
+            stem.push(c);
+        } else if !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+    }
+    let stem = stem.trim_end_matches('-');
+    if stem.is_empty() { "layout".into() } else { stem.into() }
+}
+
 /// Every parameter and group path of a device.
 fn known_paths(t: &sb_model::ParamTree) -> Vec<String> {
     t.params()
@@ -518,6 +542,18 @@ impl RuleRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_file_names_stay_in_their_folder() {
+        let stem = |id: &str| layout_file_stem(serde_json::json!({ "id": id }).to_string());
+        assert_eq!(stem("my-foh_mix"), "my-foh_mix");
+        assert_eq!(stem("../Mappings/evil"), "Mappings-evil");
+        assert_eq!(stem("Front of house"), "Front-of-house");
+        assert_eq!(stem("../.."), "layout");
+        assert_eq!(stem(""), "layout");
+        assert_eq!(stem(&"a".repeat(500)).len(), 80);
+        assert_eq!(layout_file_stem("not json".into()), "layout");
+    }
 
     struct Fake;
     impl Env for Fake {
