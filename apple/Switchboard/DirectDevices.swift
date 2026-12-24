@@ -218,6 +218,9 @@ struct DirectDeviceEditView: View {
     @State private var problem: String?
     @State private var confirmRemove = false
     @State private var openControl: UUID?
+    @State private var pastingProfile = false
+    @State private var pastedProfile: String?
+    @State private var notice: ImportNotice?
     private let drivers = directDriverTypes()
     private let profiles = directBuiltinProfiles()
 
@@ -283,6 +286,9 @@ struct DirectDeviceEditView: View {
                         openControl = c.uid
                     }
                     .accessibilityIdentifier("addControl")
+                    Button("Paste a profile") { pastingProfile = true }
+                        .accessibilityIdentifier("pasteProfile")
+                        .accessibilityHint("Fills in the controls from a profile copied from somewhere else, for example one written by an AI. It is checked first, and replaces the controls listed here.")
                 } header: {
                     SectionHeader("Controls")
                 }
@@ -322,10 +328,55 @@ struct DirectDeviceEditView: View {
             device.model = new == "xair" ? "xr18" : ""
             if !DirectDriverInfo.usesProfile(new) { device.profile = "" }
         }
+        .sheet(isPresented: $pastingProfile, onDismiss: {
+            // Apply once the paste sheet has closed, so the problems sheet is not dropped.
+            if let text = pastedProfile {
+                pastedProfile = nil
+                applyProfile(text)
+            }
+        }) {
+            PasteLayoutSheet(noun: "profile") { pastedProfile = $0 }
+        }
+        .sheet(item: $notice) { n in
+            ImportProblemSheet(report: n.report, imported: n.imported, noun: n.noun)
+        }
         .confirmationDialog("Remove \(device.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive, action: remove)
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    /// Checks pasted profile JSON with the core, and when it has no errors fills this screen in
+    /// from it: the controls are replaced by the profile's, the driver and port are taken from it,
+    /// and the name too when still empty. Nothing is saved until the person chooses Save.
+    /// Driver options in a profile are not kept by this screen and are said to be skipped.
+    private func applyProfile(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let full = profileReport(text: text)
+        guard DashboardStore.count("Error", in: full) == 0,
+              let data = text.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            notice = ImportNotice(report: full, imported: false, noun: "profile")
+            model.announcer.say("The profile was not applied. The problems are on screen.", priority: .high)
+            return
+        }
+        if let driver = dict["driver"] as? String, drivers.contains(driver) { device.driver = driver }
+        if device.name.trimmingCharacters(in: .whitespaces).isEmpty, let name = dict["name"] as? String { device.name = name }
+        if let port = dict["port"] as? Int, !device.address.isEmpty, !device.address.contains(":") {
+            device.address += ":\(port)"
+        }
+        let list = (dict["controls"] as? [[String: Any]]) ?? []
+        device.controls = list.map { SavedControl(profile: $0) }
+        var said = "Profile applied: \(list.count) \(list.count == 1 ? "control" : "controls"). Choose \(isNew ? "Add device" : "Save changes") to keep it."
+        if let options = dict["options"] as? [String: Any], !options.isEmpty {
+            said += " The profile's driver options were not applied; this screen does not keep them."
+        }
+        let warnings = DashboardStore.warningCount(in: full)
+        if warnings > 0 {
+            said += " \(warnings) \(warnings == 1 ? "warning" : "warnings"). The details are on screen."
+            notice = ImportNotice(report: full, imported: true, noun: "profile")
+        }
+        model.announcer.say(said, priority: .high)
     }
 
     private func save() {

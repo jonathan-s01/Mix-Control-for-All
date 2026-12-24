@@ -26,3 +26,8 @@ serde_json.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 tempfile = "3"
 tokio-rustls = { version = "0.26", default-features = false }
+
+# iOS has no certificate files for rustls-native-certs to read; its own trust store is reached
+# through the platform verifier.
+[target.'cfg(target_os = "ios")'.dependencies]
+rustls-platform-verifier = "0.7"

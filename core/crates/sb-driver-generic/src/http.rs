@@ -28,7 +28,7 @@ fn decode_chunked(mut b: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if b.len() < size + 2 {
+        if b.len() < size.checked_add(2)? {
             return None;
         }
         out.extend_from_slice(&b[..size]);
@@ -79,6 +79,33 @@ pub async fn request(
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer"))?
 }
 
+/// True when what has arrived is a whole answer by its own headers.
+fn answer_complete(raw: &[u8]) -> bool {
+    let mut h = [httparse::EMPTY_HEADER; 64];
+    let mut r = httparse::Response::new(&mut h);
+    let Ok(httparse::Status::Complete(off)) = r.parse(raw) else {
+        return false;
+    };
+    let rest = &raw[off..];
+    if r.headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("transfer-encoding") && h.value.eq_ignore_ascii_case(b"chunked"))
+    {
+        return decode_chunked(rest).is_some();
+    }
+    let len = r
+        .headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("content-length"))
+        .and_then(|h| std::str::from_utf8(h.value).ok())
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    match len {
+        Some(n) => rest.len() >= n,
+        // No length: the device marks the end by closing, except where there is no body at all.
+        None => matches!(r.code, Some(204 | 304) | Some(100..=199)),
+    }
+}
+
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     mut s: S,
     host: &str,
@@ -105,12 +132,29 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             s.write_all(b).await?;
         }
         let mut raw = Vec::new();
-        // Small devices often close an encrypted link without the closing notice. What was read
-        // is still used; a cut-short answer is caught below.
-        if let Err(e) = s.take(4 << 20).read_to_end(&mut raw).await
-            && raw.is_empty()
-        {
-            return Err(e);
+        // Read until the answer is complete by its own account (Content-Length, or the last
+        // chunk), or until the device closes. Small devices often close an encrypted link without
+        // the closing notice. What was read is still used; a cut-short answer is caught below.
+        let mut chunk = [0u8; 4096];
+        loop {
+            if answer_complete(&raw) {
+                break;
+            }
+            match s.read(&mut chunk).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    raw.extend_from_slice(&chunk[..n]);
+                    if raw.len() > 4 << 20 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    if raw.is_empty() {
+                        return Err(e);
+                    }
+                    break;
+                }
+            }
         }
         let mut h = [httparse::EMPTY_HEADER; 64];
         let mut r = httparse::Response::new(&mut h);
@@ -123,8 +167,19 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             .iter()
             .any(|h| h.name.eq_ignore_ascii_case("transfer-encoding") && h.value.eq_ignore_ascii_case(b"chunked"));
         let rest = &raw[off..];
+        let content_length = r
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("content-length"))
+            .and_then(|h| std::str::from_utf8(h.value).ok())
+            .and_then(|v| v.trim().parse::<usize>().ok());
         let body = if chunked {
             decode_chunked(rest).ok_or_else(|| io("The device's answer was cut short."))?
+        } else if let Some(n) = content_length {
+            if rest.len() < n {
+                return Err(io("The device's answer was cut short."));
+            }
+            rest[..n].to_vec()
         } else {
             rest.to_vec()
         };
@@ -132,5 +187,29 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             status: r.code.unwrap_or(0),
             body,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_chunk_size_is_refused_not_a_panic() {
+        assert!(decode_chunked(b"ffffffffffffffff\r\nabc").is_none());
+    }
+
+    #[test]
+    fn answers_are_complete_by_their_own_headers() {
+        assert!(!answer_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"));
+        assert!(answer_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"));
+        assert!(!answer_complete(b"HTTP/1.1 200 OK\r\n\r\nabc"));
+        assert!(answer_complete(b"HTTP/1.1 204 No Content\r\n\r\n"));
+        assert!(answer_complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+        ));
+        assert!(!answer_complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"
+        ));
     }
 }

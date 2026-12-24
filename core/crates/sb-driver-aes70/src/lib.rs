@@ -21,6 +21,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
+
+/// How many requests to a device run at once. A big device answers slowly if flooded.
+const CONCURRENT: usize = 16;
 use sb_driver_api::{
     Capabilities, DeviceConfig, Driver, DriverError, DriverEvent, EventSink, Health, LogLevel, MeterRequest,
     RefreshScope, Result, Source,
@@ -269,11 +272,16 @@ impl Shared {
             Some(o) => o.to_vec(),
             None => (0..plan.objs.len()).collect(),
         };
-        let results = join_all(list.iter().map(|&i| {
-            let o = &plan.objs[i];
-            async move { (i, conn.call(o.ono, o.kind.level(), 1, 0, vec![]).await) }
-        }))
-        .await;
+        let mut results = Vec::new();
+        for part in list.chunks(CONCURRENT) {
+            results.extend(
+                join_all(part.iter().map(|&i| {
+                    let o = &plan.objs[i];
+                    async move { (i, conn.call(o.ono, o.kind.level(), 1, 0, vec![]).await) }
+                }))
+                .await,
+            );
+        }
         for (i, r) in results {
             let o = &plan.objs[i];
             match r.map_err(|e| e.to_string()).and_then(|p| decode_value(o, &p)) {
@@ -292,7 +300,10 @@ impl Shared {
         let list: Vec<usize> = (0..plan.objs.len())
             .filter(|&i| !plan.objs[i].kind.readonly())
             .collect();
-        let results = join_all(list.iter().map(|&i| subscribe_one(conn, plan.objs[i].ono))).await;
+        let mut results: Vec<bool> = Vec::new();
+        for part in list.chunks(CONCURRENT) {
+            results.extend(join_all(part.iter().map(|&i| subscribe_one(conn, plan.objs[i].ono))).await);
+        }
         let mut polled = self.polled.lock().unwrap();
         polled.clear();
         for (i, o) in plan.objs.iter().enumerate() {
@@ -340,6 +351,9 @@ struct Conn {
     next: AtomicU32,
     closed: AtomicBool,
     closed_notify: Notify,
+    /// Milliseconds since `born` at which something last arrived.
+    last_rx: std::sync::atomic::AtomicU64,
+    born: std::time::Instant,
     timeout: Duration,
     address: SocketAddr,
 }
@@ -349,6 +363,12 @@ impl Conn {
         self.closed.store(true, Ordering::SeqCst);
         self.pending.lock().unwrap().clear();
         self.closed_notify.notify_waiters();
+    }
+
+    /// How long since anything came from the device.
+    fn quiet_for(&self) -> Duration {
+        let last = self.last_rx.load(Ordering::SeqCst);
+        self.born.elapsed().saturating_sub(Duration::from_millis(last))
     }
 
     async fn wait_closed(&self) {
@@ -393,6 +413,7 @@ impl Conn {
 }
 
 async fn open(address: SocketAddr, timeout: Duration, shared: Arc<Shared>) -> Result<Arc<Conn>> {
+    let root = shared.opts.root;
     let stream = tokio::time::timeout(timeout, TcpStream::connect(address))
         .await
         .map_err(|_| DriverError::NoResponse(address))??;
@@ -405,14 +426,21 @@ async fn open(address: SocketAddr, timeout: Duration, shared: Arc<Shared>) -> Re
         next: AtomicU32::new(1),
         closed: AtomicBool::new(false),
         closed_notify: Notify::new(),
+        last_rx: std::sync::atomic::AtomicU64::new(0),
+        born: std::time::Instant::now(),
         timeout,
         address,
     });
     let c = conn.clone();
     tokio::spawn(async move {
-        while let Some(m) = rx.recv().await {
-            if wr.write_all(&m).await.is_err() {
-                break;
+        loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some(m) => if wr.write_all(&m).await.is_err() { break },
+                    None => break,
+                },
+                // Ending here drops the socket's writing half.
+                _ = c.wait_closed() => break,
             }
         }
         c.close();
@@ -422,10 +450,15 @@ async fn open(address: SocketAddr, timeout: Duration, shared: Arc<Shared>) -> Re
         let mut framer = Framer::default();
         let mut buf = [0u8; 4096];
         'outer: loop {
-            let n = match rd.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => n,
+            let n = tokio::select! {
+                r = rd.read(&mut buf) => match r {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                },
+                // Ending here drops the socket's reading half, which closes the connection.
+                _ = c.wait_closed() => break,
             };
+            c.last_rx.store(c.born.elapsed().as_millis() as u64, Ordering::SeqCst);
             framer.push(&buf[..n]);
             loop {
                 match framer.next_message() {
@@ -452,11 +485,22 @@ async fn open(address: SocketAddr, timeout: Duration, shared: Arc<Shared>) -> Re
         }
         c.close();
     });
-    // Tell the device how often to expect a sign of life, and keep sending one.
+    // Tell the device how often to expect a sign of life, and keep sending one. A device that
+    // has said nothing for a while is asked a small question; if that is not answered either, the
+    // connection is closed so the supervisor reconnects and the app is told it was lost.
     let c = conn.clone();
+    let quiet_limit = (timeout * 2).max(Duration::from_secs(3));
     tokio::spawn(async move {
         loop {
             if c.closed.load(Ordering::SeqCst) || c.tx.send(ocp1::encode_keepalive(5000)).is_err() {
+                break;
+            }
+            if c.quiet_for() > quiet_limit
+                && c.call(root, 1, 1, 0, vec![])
+                    .await
+                    .is_err_and(|e| matches!(e, DriverError::NoResponse(_)))
+            {
+                c.close();
                 break;
             }
             tokio::select! {

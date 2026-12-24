@@ -472,6 +472,14 @@ pub fn compile(transport: Transport, opts: &Options, controls: &[ControlSpec]) -
                 {
                     return Err(format!("{n}: the topic to send to cannot be empty or use wildcards."));
                 }
+                if s.read
+                    .as_deref()
+                    .is_some_and(|t| t.is_empty() || t.contains(['+', '#']))
+                {
+                    return Err(format!(
+                        "{n}: the topic to read cannot be empty or use wildcards (it would be followed but never matched)."
+                    ));
+                }
                 if s.request
                     .as_deref()
                     .is_some_and(|t| t.is_empty() || t.contains(['+', '#']))

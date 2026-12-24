@@ -864,6 +864,86 @@ final class SwitchboardUITests: XCTestCase {
         b.tap()
     }
 
+    // MARK: Adding mappings from the clipboard
+
+    private func exampleText(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Opens Mappings and pastes `text` through the Paste sheet.
+    private func pasteMapping(_ app: XCUIApplication, _ text: String) {
+        UIPasteboard.general.string = text
+        openMappings(app)
+        app.buttons["pasteMapping"].tap()
+        let paste = app.buttons["pasteFromClipboard"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "The paste sheet did not appear.")
+        paste.tap()
+    }
+
+    func testPasteAGoodMapping() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        pasteMapping(app, try exampleText("docs/ai-mappings/examples/streamdeck-scenes.map"))
+        // It opens in the editor. The mock device may not have every path: warnings are allowed.
+        XCTAssertFalse(app.staticTexts["Mapping not imported"].exists)
+        let text = app.textViews["mappingText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The new mapping did not open.")
+        XCTAssertTrue((text.value as? String ?? "").contains("surface deck-scenes"), "The editor holds something else.")
+        let done = app.buttons["importProblemDone"]
+        if done.waitForExistence(timeout: 3) {
+            XCTAssertTrue(app.staticTexts["importProblemText"].exists)
+            XCTAssertTrue(app.staticTexts["Mapping imported with warnings"].exists, "The warnings sheet has the wrong title.")
+            done.tap()
+        }
+        let stem = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'deck-scenes'")).firstMatch.identifier
+        XCTAssertFalse(stem.isEmpty, "The editor is not named after the surface.")
+        goBack(app)
+        XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 5))
+        tapMapping(app, "deleteMapping \(stem)")
+        let confirm = app.buttons["Delete mapping"]
+        waitHittable(confirm, "The delete confirmation")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["editMapping \(stem)"].waitForNonExistence(timeout: 5), "\(stem) is still listed.")
+    }
+
+    func testPasteABrokenMappingShowsAndCopiesTheErrors() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        pasteMapping(app, try exampleText("docs/ai-mappings/examples/streamdeck-scenes.map") + "\nwibble wobble\n")
+        let text = app.staticTexts["importProblemText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The error sheet did not appear.")
+        XCTAssertTrue(text.label.contains("wibble"), "The errors do not name the problem: \(text.label)")
+        XCTAssertTrue(app.staticTexts["Mapping not imported"].exists, "The sheet has the wrong title.")
+        let copy = app.buttons["copyImportErrors"]
+        XCTAssertEqual(copy.label, "Copy errors")
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        copy.tap()
+        app.buttons["importProblemDone"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        // Nothing was added: only the default is listed after making one to paste into.
+        app.buttons["newMapping"].tap()
+        let editor = app.textViews["mappingText"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        let stem = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'new-mapping'")).firstMatch.identifier
+        editor.tap()
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        app.typeKey("v", modifierFlags: .command)
+        let pasted = (editor.value as? String) ?? ""
+        XCTAssertTrue(pasted.hasPrefix("Switchboard did not accept the mapping."), "Copied: \(pasted.prefix(200))")
+        XCTAssertTrue(pasted.contains("wibble"), "The copied report does not name the problem.")
+        // Leave the new default file as it was, and delete it.
+        app.typeKey("z", modifierFlags: .command)
+        goBack(app)
+        XCTAssertTrue(app.buttons["newMapping"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["editMapping deck-scenes"].exists, "The broken mapping was added.")
+        tapMapping(app, "deleteMapping \(stem)")
+        let confirm = app.buttons["Delete mapping"]
+        waitHittable(confirm, "The delete confirmation")
+        confirm.tap()
+    }
+
     /// New from default, check, break it, check again, save, duplicate, delete both.
     func testMappingsNewDuplicateCheckDelete() throws {
         let app = launch(layout: "compact")

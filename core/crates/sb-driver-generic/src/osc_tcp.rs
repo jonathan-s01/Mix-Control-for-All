@@ -10,13 +10,17 @@ const ESC_ESC: u8 = 0xDD;
 /// Bigger than this is a broken stream, not an OSC packet.
 const MAX_PACKET: usize = 1 << 20;
 
+/// How packets are marked on a TCP stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {
+    /// OSC 1.0: a four-byte length in front.
     Size,
+    /// OSC 1.1: SLIP.
     Slip,
 }
 
 impl Framing {
+    /// "size" or "slip".
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "size" => Some(Self::Size),
@@ -26,6 +30,7 @@ impl Framing {
     }
 }
 
+/// Wraps one OSC packet for the wire.
 pub fn frame(f: Framing, packet: &[u8]) -> Vec<u8> {
     match f {
         Framing::Size => {
@@ -56,6 +61,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// A decoder for this framing.
     pub fn new(f: Framing) -> Self {
         Self { f, buf: Vec::new() }
     }

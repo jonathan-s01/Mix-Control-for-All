@@ -10,6 +10,9 @@ struct MappingsView: View {
     @State private var editing: String?
     @State private var pendingDelete: String?
     @State private var confirmDelete = false
+    @State private var pasting = false
+    @State private var pastedText: String?
+    @State private var notice: ImportNotice?
 
     var body: some View {
         List {
@@ -24,6 +27,11 @@ struct MappingsView: View {
                 }
                 .accessibilityIdentifier("newMapping")
                 .accessibilityHint("Writes the default surface mapping as a text file you can edit.")
+                Button { pasting = true } label: {
+                    Text("Add from the clipboard").foregroundStyle(Color(uiColor: .label))
+                }
+                .accessibilityIdentifier("pasteMapping")
+                .accessibilityHint("Adds a mapping copied from somewhere else, for example one written by an AI. It is checked before it is added.")
             } header: {
                 SectionHeader("Surface mappings")
             } footer: {
@@ -73,7 +81,46 @@ struct MappingsView: View {
         } message: {
             Text("The file moves to the Deleted folder inside Mappings, so you can bring it back with the Files app.")
         }
+        .sheet(isPresented: $pasting, onDismiss: {
+            // Import once the paste sheet has closed, so the problems sheet is not dropped.
+            if let text = pastedText {
+                pastedText = nil
+                importMapping(text)
+            }
+        }) {
+            PasteLayoutSheet(noun: "mapping") { pastedText = $0 }
+        }
+        .sheet(item: $notice) { n in
+            ImportProblemSheet(report: n.report, imported: n.imported, noun: n.noun)
+        }
         .onAppear { store.reload() }
+    }
+
+    private func report(_ text: String) -> String {
+        if let client = model.client, let device = model.deviceId {
+            return client.mappingReportForDevice(text: text, device: device)
+        }
+        return mappingReport(text: text)
+    }
+
+    /// Adds pasted mapping text. On success it opens; with warnings the report is shown too.
+    private func importMapping(_ text: String) {
+        do {
+            let (stem, full) = try store.importText(text, report: report)
+            editing = stem
+            if let full {
+                let n = DashboardStore.warningCount(in: full)
+                say("Imported \(stem). \(n) \(n == 1 ? "warning" : "warnings"). The details are on screen.")
+                notice = ImportNotice(report: full, imported: true, noun: "mapping")
+            } else {
+                say("Imported \(stem).")
+            }
+        } catch let failure as LayoutImportFailure {
+            notice = ImportNotice(report: failure.report, imported: false, noun: "mapping")
+            say("The mapping was not imported. The problems are on screen.")
+        } catch {
+            say(AppModel.message(error))
+        }
     }
 
     private func say(_ text: String) { model.announcer.say(text, priority: .high) }

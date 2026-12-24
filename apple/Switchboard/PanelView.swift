@@ -242,7 +242,7 @@ struct PanelView: View {
                 PasteLayoutSheet { pastedText = $0 }
             }
             .sheet(item: $importProblem) { problem in
-                ImportProblemSheet(report: problem.report, imported: problem.imported)
+                ImportProblemSheet(report: problem.report, imported: problem.imported, noun: problem.noun)
             }
         } detail: {
             NavigationStack {
@@ -808,6 +808,8 @@ struct ValueRow: View {
 struct ImportProblemSheet: View {
     let report: String
     var imported = false
+    /// What was pasted: "layout", "mapping" or "profile".
+    var noun = "layout"
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
 
@@ -825,7 +827,7 @@ struct ImportProblemSheet: View {
                 .accessibilityIdentifier("importProblemDone")
             }
             Section {
-                Text(imported ? "Layout imported with warnings" : "Layout not imported")
+                Text(imported ? "\(noun.capitalized) imported with warnings" : "\(noun.capitalized) not imported")
                     .font(.headline)
                     .foregroundStyle(Color(uiColor: .label))
                     .accessibilityAddTraits(.isHeader)
@@ -836,7 +838,7 @@ struct ImportProblemSheet: View {
                     .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
                     .accessibilityIdentifier("importProblemText")
                 Button {
-                    UIPasteboard.general.string = (imported ? "Switchboard imported the layout with warnings.\n" : "Switchboard did not accept the layout.\n") + report
+                    UIPasteboard.general.string = (imported ? "Switchboard imported the \(noun) with warnings.\n" : "Switchboard did not accept the \(noun).\n") + report
                     model.announcer.say(imported ? "Warnings copied. Paste them to the AI and ask for a corrected file." : "Errors copied. Paste them to the AI and ask for a corrected file.", priority: .high)
                 } label: {
                     Text(imported ? "Copy warnings" : "Copy errors").foregroundStyle(Color(uiColor: .label))
@@ -854,6 +856,8 @@ struct ImportProblemSheet: View {
 /// Takes a layout from the clipboard through the system Paste button, which iOS allows without
 /// the Allow Paste prompt that reading the clipboard from code raises, and which can be refused.
 struct PasteLayoutSheet: View {
+    /// What is being pasted: "layout", "mapping" or "profile".
+    var noun = "layout"
     let onText: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -871,7 +875,7 @@ struct PasteLayoutSheet: View {
                 .accessibilityIdentifier("pasteLayoutDone")
             }
             Section {
-                Text("Paste a layout")
+                Text("Paste a \(noun)")
                     .font(.headline)
                     .foregroundStyle(Color(uiColor: .label))
                     .accessibilityAddTraits(.isHeader)

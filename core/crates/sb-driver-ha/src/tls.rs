@@ -80,12 +80,28 @@ pub fn client_config(cert_file: Option<&Path>) -> Result<Arc<ClientConfig>, Stri
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?;
     let Some(file) = cert_file else {
-        let mut roots = RootCertStore::empty();
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        if roots.is_empty() {
-            return Err("This computer has no trusted certificates. Name Home Assistant's own in cert_file.".into());
+        // iOS has no certificate files to read, so it asks the system to check certificates.
+        #[cfg(target_os = "ios")]
+        {
+            use rustls_platform_verifier::BuilderVerifierExt;
+            return Ok(Arc::new(
+                builder
+                    .with_platform_verifier()
+                    .map_err(|e| e.to_string())?
+                    .with_no_client_auth(),
+            ));
         }
-        return Ok(Arc::new(builder.with_root_certificates(roots).with_no_client_auth()));
+        #[cfg(not(target_os = "ios"))]
+        {
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            if roots.is_empty() {
+                return Err(
+                    "This computer has no trusted certificates. Name Home Assistant's own in cert_file.".into(),
+                );
+            }
+            return Ok(Arc::new(builder.with_root_certificates(roots).with_no_client_auth()));
+        }
     };
     let verifier = pinned(file, provider)?;
     Ok(Arc::new(

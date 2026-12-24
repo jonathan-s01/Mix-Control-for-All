@@ -133,6 +133,8 @@ struct State {
     sets: Mutex<Vec<(u32, Vec<u8>)>>,
     refuse_v2: AtomicBool,
     refuse_all_subscriptions: AtomicBool,
+    silent: AtomicBool,
+    open: std::sync::atomic::AtomicUsize,
     kill: broadcast::Sender<()>,
 }
 
@@ -157,6 +159,8 @@ impl FakeAes70 {
             sets: Mutex::default(),
             refuse_v2: AtomicBool::new(false),
             refuse_all_subscriptions: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
+            open: std::sync::atomic::AtomicUsize::new(0),
             kill: broadcast::channel(4).0,
         });
         let s = state.clone();
@@ -237,6 +241,16 @@ impl FakeAes70 {
         self.state.refuse_v2.store(yes, Ordering::SeqCst);
     }
 
+    /// While on, the device reads commands but never answers, like one that has hung.
+    pub fn go_silent(&self, yes: bool) {
+        self.state.silent.store(yes, Ordering::SeqCst);
+    }
+
+    /// How many connections from controllers are open right now.
+    pub fn open_connections(&self) -> usize {
+        self.state.open.load(Ordering::SeqCst)
+    }
+
     /// Makes every subscription fail, so the driver has to poll.
     pub fn refuse_all_subscriptions(&self, yes: bool) {
         self.state.refuse_all_subscriptions.store(yes, Ordering::SeqCst);
@@ -255,6 +269,7 @@ async fn client(state: Arc<State>, sock: tokio::net::TcpStream) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     state.clients.lock().unwrap().push(tx.clone());
     let mut kill = state.kill.subscribe();
+    state.open.fetch_add(1, Ordering::SeqCst);
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
             if wr.write_all(&m).await.is_err() {
@@ -276,6 +291,9 @@ async fn client(state: Arc<State>, sock: tokio::net::TcpStream) {
                 Ok(Some(pdus)) => {
                     for p in pdus {
                         if let Pdu::Command(c) = p {
+                            if state.silent.load(Ordering::SeqCst) {
+                                continue;
+                            }
                             let r = handle(&state, &c);
                             let _ = tx.send(ocp1::encode_response(&r));
                         }
@@ -286,6 +304,7 @@ async fn client(state: Arc<State>, sock: tokio::net::TcpStream) {
         }
     }
     writer.abort();
+    state.open.fetch_sub(1, Ordering::SeqCst);
 }
 
 fn ok(handle: u32, count: u8, params: Vec<u8>) -> Response {

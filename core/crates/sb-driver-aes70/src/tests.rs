@@ -272,3 +272,24 @@ fn class_ids_match_by_prefix() {
     assert_eq!(Kind::from_class(&[1, 1, 2, 2, 1]), Some(Kind::LevelSensor));
     assert_eq!(Kind::from_class(&[1, 1, 3]), None);
 }
+
+#[tokio::test]
+async fn a_device_that_goes_silent_is_reported_lost() {
+    let (f, _d, mut rx) = start().await;
+    f.go_silent(true);
+    event_where(&mut rx, |e| matches!(e, DriverEvent::Health(Health::Lost))).await;
+}
+
+#[tokio::test]
+async fn disconnect_closes_the_socket() {
+    let (f, mut d, _rx) = start().await;
+    assert_eq!(f.open_connections(), 1);
+    d.disconnect().await.unwrap();
+    for _ in 0..50 {
+        if f.open_connections() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the device still sees a connection");
+}

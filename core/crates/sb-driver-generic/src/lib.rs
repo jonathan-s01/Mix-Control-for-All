@@ -409,10 +409,19 @@ impl Shared {
                             a.status
                         )))
                     }
+                    Err(e @ DriverError::NoResponse(_)) => {
+                        // A dead device: do not wait out the timeout for every control.
+                        failed = Some(e);
+                        break;
+                    }
                     Err(e) => failed = Some(e),
                 }
             } else if let Err(e) = self.send(out).await {
+                let dead = matches!(e, DriverError::NoResponse(_));
                 failed = Some(e);
+                if dead {
+                    break;
+                }
             }
         }
         failed.map_or(Ok(()), Err)
@@ -479,6 +488,7 @@ async fn tcp_loop(
     first: TcpStream,
     mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
     up: Arc<AtomicBool>,
+    mut first_report: Option<oneshot::Sender<std::result::Result<(), String>>>,
 ) {
     let timeout = Duration::from_millis(shared.opts.timeout_ms.max(200));
     let delim = shared.opts.delimiter.clone().into_bytes();
@@ -498,13 +508,11 @@ async fn tcp_loop(
             },
         };
         s.set_nodelay(true).ok();
-        // Whatever was queued while the link was down is stale.
-        while was_lost && rx.try_recv().is_ok() {}
-        up.store(true, Ordering::SeqCst);
-        if was_lost {
-            shared.emit(DriverEvent::Health(Health::Connected));
-        }
-        fails = 0;
+        // Ask the system to probe a quiet link, so a device that vanished is noticed.
+        let ka = socket2::TcpKeepalive::new()
+            .with_time(Duration::from_secs(15))
+            .with_interval(Duration::from_secs(5));
+        let _ = socket2::SockRef::from(&s).set_tcp_keepalive(&ka);
         let (mut rd, mut wr) = s.into_split();
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -512,9 +520,21 @@ async fn tcp_loop(
         let mut osc_in = shared.osc_framing().map(osc_tcp::Decoder::new);
         let mut prefix = String::new();
         if shared.opts.auth.as_deref() == Some("pjlink") {
-            match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
+            let checked = match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
+                Ok(p) if p.is_empty() => Ok(p),
+                // With a password, ask one harmless question now, so a wrong password is found
+                // here and not by the first real command.
+                Ok(p) => pjlink_check(&mut rd, &mut wr, &mut buf, &p, timeout).await.map(|_| p),
+                Err(e) => Err(e),
+            };
+            match checked {
                 Ok(p) => prefix = p,
                 Err(e) => {
+                    if let Some(f) = first_report.take() {
+                        // The first connection: tell connect(), which fails with this.
+                        let _ = f.send(Err(e));
+                        return;
+                    }
                     shared.emit(DriverEvent::Log(LogLevel::Error, e));
                     up.store(false, Ordering::SeqCst);
                     was_lost = true;
@@ -523,11 +543,29 @@ async fn tcp_loop(
                 }
             }
         }
+        if let Some(f) = first_report.take() {
+            let _ = f.send(Ok(()));
+        }
+        // Whatever was queued while the link was down is stale.
+        while was_lost && rx.try_recv().is_ok() {}
+        up.store(true, Ordering::SeqCst);
+        if was_lost {
+            shared.emit(DriverEvent::Health(Health::Connected));
+        }
+        fails = 0;
         loop {
             tokio::select! {
                 r = rd.read(&mut chunk) => match r {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        if !prefix.is_empty() && buf.is_empty() && chunk[..n].starts_with(b"PJLINK ERRA") {
+                            // A wrong password: the projector says so and hangs up.
+                            shared.emit(DriverEvent::Log(
+                                LogLevel::Error,
+                                "The projector refused the password.".into(),
+                            ));
+                            break;
+                        }
                         if let Some(dec) = osc_in.as_mut() {
                             for packet in dec.push(&chunk[..n]) {
                                 if let Ok((_, p)) = rosc::decoder::decode_udp(&packet) {
@@ -591,6 +629,43 @@ async fn pjlink_greeting(
     pjlink_prefix(&line, password)
 }
 
+/// Asks the projector which PJLink class it speaks. A projector that did not like the password
+/// answers `PJLINK ERRA` and hangs up.
+async fn pjlink_check(
+    rd: &mut tokio::net::tcp::OwnedReadHalf,
+    wr: &mut tokio::net::tcp::OwnedWriteHalf,
+    buf: &mut Vec<u8>,
+    prefix: &str,
+    timeout: Duration,
+) -> std::result::Result<(), String> {
+    let work = async {
+        wr.write_all(format!("{prefix}%1CLSS ?\r").as_bytes())
+            .await
+            .map_err(|_| "The projector closed the connection.".to_string())?;
+        let mut chunk = [0u8; 256];
+        loop {
+            if let Some(i) = buf.iter().position(|b| *b == b'\r') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                let line = String::from_utf8_lossy(&line).trim().to_string();
+                return if line.starts_with("PJLINK ERRA") {
+                    Err("The projector refused the password.".to_string())
+                } else {
+                    Ok(())
+                };
+            }
+            match rd.read(&mut chunk).await {
+                Ok(0) | Err(_) => {
+                    return Err("The projector refused the password or closed the connection.".to_string());
+                }
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    };
+    tokio::time::timeout(timeout, work)
+        .await
+        .map_err(|_| "The projector did not answer.".to_string())?
+}
+
 /// What goes in front of each command, from the projector's greeting line.
 pub fn pjlink_prefix(greeting: &str, password: Option<&str>) -> std::result::Result<String, String> {
     use md5::{Digest, Md5};
@@ -608,6 +683,14 @@ pub fn pjlink_prefix(greeting: &str, password: Option<&str>) -> std::result::Res
         (Some("ERRA"), _) => Err("The projector refused the connection (PJLink authentication error).".into()),
         _ => Err("The projector's greeting was not understood.".into()),
     }
+}
+
+/// A short text that differs between runs, so two copies of the app do not use the same MQTT
+/// client name (a broker drops the older one when a name is used twice).
+fn unique_suffix() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{:08x}", (n ^ (std::process::id() as u128) << 20) as u32)
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
@@ -668,12 +751,26 @@ async fn ws_loop(shared: Arc<Shared>, first: Ws, mut rx: mpsc::UnboundedReceiver
         }
         fails = 0;
         let (mut sink, mut stream) = s.split();
+        // A device that has said nothing for a while is pinged; one that stays silent is lost.
+        let mut last_rx = std::time::Instant::now();
+        let mut ping = tokio::time::interval(Duration::from_secs(5));
         loop {
             tokio::select! {
+                _ = ping.tick() => {
+                    if last_rx.elapsed() > Duration::from_secs(15) {
+                        break;
+                    }
+                    if sink.send(Frame::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                }
                 m = stream.next() => match m {
-                    Some(Ok(Frame::Text(t))) => shared.on_text(t.as_str()),
+                    Some(Ok(Frame::Text(t))) => {
+                        last_rx = std::time::Instant::now();
+                        shared.on_text(t.as_str())
+                    }
                     Some(Ok(Frame::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => last_rx = std::time::Instant::now(),
                 },
                 m = rx.recv() => match m {
                     Some(t) => if sink.send(Frame::Text(t.into())).await.is_err() { break },
@@ -730,8 +827,14 @@ async fn mqtt_loop(
     loop {
         match ev.poll().await {
             Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
-                for t in &topics {
-                    let _ = client.subscribe(t, rumqttc::QoS::AtMostOnce).await;
+                // One packet for all topics. Awaiting one subscribe each would block on a full request
+                // queue, because this loop is also what empties it.
+                if !topics.is_empty() {
+                    let filters: Vec<_> = topics
+                        .iter()
+                        .map(|t| rumqttc::SubscribeFilter::new(t.clone(), rumqttc::QoS::AtMostOnce))
+                        .collect();
+                    let _ = client.try_subscribe_many(filters);
                 }
                 up.store(true, Ordering::SeqCst);
                 if let Some(f) = first.take() {
@@ -873,7 +976,13 @@ impl Driver for GenericDriver {
                     .map_err(|_| DriverError::NoResponse(cfg.address))??;
                 let (tx, rx) = mpsc::unbounded_channel();
                 let up = Arc::new(AtomicBool::new(true));
-                tasks.push(tokio::spawn(tcp_loop(shared.clone(), s, rx, up.clone())));
+                let (ftx, frx) = oneshot::channel();
+                tasks.push(tokio::spawn(tcp_loop(shared.clone(), s, rx, up.clone(), Some(ftx))));
+                match tokio::time::timeout(timeout, frx).await {
+                    Ok(Ok(Ok(()))) => {}
+                    Ok(Ok(Err(e))) => return Err(DriverError::BadValue(e)),
+                    _ => return Err(DriverError::NoResponse(cfg.address)),
+                }
                 Link::Tcp { tx, up }
             }
             Transport::Websocket => {
@@ -897,7 +1006,7 @@ impl Driver for GenericDriver {
                     .opts
                     .client_id
                     .clone()
-                    .unwrap_or_else(|| format!("switchboard-{}", cfg.device_id));
+                    .unwrap_or_else(|| format!("switchboard-{}-{}", cfg.device_id, unique_suffix()));
                 // With TLS the name must be the one the certificate is for.
                 let broker = if shared.tls.is_some() {
                     self.host.clone()
@@ -911,6 +1020,8 @@ impl Driver for GenericDriver {
                     )));
                 }
                 o.set_keep_alive(Duration::from_secs(15));
+                // The default refuses incoming messages over 10 KB.
+                o.set_max_packet_size(256 * 1024, 256 * 1024);
                 if let Some(u) = &self.opts.username {
                     o.set_credentials(u.clone(), self.secret.clone().unwrap_or_default());
                 }

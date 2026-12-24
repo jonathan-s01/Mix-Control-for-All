@@ -42,9 +42,12 @@ struct SavedControl: Codable, Identifiable, Equatable {
     var readonly = false
     var confirm = false
     var options: [SavedOption] = []
+    /// Fields of a pasted profile that the edit screen does not show, such as scale, offset and
+    /// osc_type, as a JSON object. Without them the control would send the wrong values.
+    var extra = ""
 
     enum CodingKeys: String, CodingKey {
-        case slugId = "id", name, kind, send, sendOn, sendOff, request, read, pattern, body, unit, min, max, step, on, off, readonly, confirm, options
+        case slugId = "id", name, kind, send, sendOn, sendOff, request, read, pattern, body, unit, min, max, step, on, off, readonly, confirm, options, extra
     }
 
     static let kinds = ["trigger", "toggle", "level", "number", "enum", "text"]
@@ -82,7 +85,10 @@ struct SavedControl: Codable, Identifiable, Equatable {
     func json() -> Result<[String: Any], ControlProblem> {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if n.isEmpty { return .failure(ControlProblem("Give every control a name.")) }
-        var d: [String: Any] = ["id": slugId, "name": n, "kind": kind]
+        var d = (try? JSONSerialization.jsonObject(with: Data(extra.utf8)) as? [String: Any]) ?? [:]
+        d["id"] = slugId
+        d["name"] = n
+        d["kind"] = kind
         let text: [(String, String)] = [
             ("send", send), ("send_on", sendOn), ("send_off", sendOff), ("request", request),
             ("read", read), ("pattern", pattern), ("body", body),
@@ -166,6 +172,44 @@ extension SavedControl {
         readonly = try c.decodeIfPresent(Bool.self, forKey: .readonly) ?? readonly
         confirm = try c.decodeIfPresent(Bool.self, forKey: .confirm) ?? confirm
         options = try c.decodeIfPresent([SavedOption].self, forKey: .options) ?? options
+        extra = try text(.extra, extra)
+    }
+}
+
+extension SavedControl {
+    /// A control from one entry of a profile's "controls" list, the same fields the core reads.
+    /// Numbers become the text the edit screen shows, and fields it does not show are kept in
+    /// `extra`. Nothing here checks values: the core's profile report has already done that.
+    init(profile d: [String: Any]) {
+        func text(_ key: String) -> String {
+            switch d[key] {
+            case let s as String: return s
+            case let n as NSNumber: return n === kCFBooleanTrue || n === kCFBooleanFalse ? "" : n.stringValue
+            default: return ""
+            }
+        }
+        let shown: Set = ["id", "name", "kind", "send", "send_on", "send_off", "request", "read", "pattern", "body",
+                          "unit", "min", "max", "step", "on", "off", "readonly", "confirm", "options"]
+        let rest = d.filter { !shown.contains($0.key) && !($0.value is NSNull) }
+        if !rest.isEmpty, let data = try? JSONSerialization.data(withJSONObject: rest, options: [.sortedKeys]) {
+            extra = String(decoding: data, as: UTF8.self)
+        }
+        slugId = text("id")
+        name = text("name")
+        kind = text("kind").isEmpty ? "trigger" : text("kind")
+        send = text("send"); sendOn = text("send_on"); sendOff = text("send_off")
+        request = text("request"); read = text("read"); pattern = text("pattern"); body = text("body")
+        unit = text("unit"); min = text("min"); max = text("max"); step = text("step")
+        on = text("on"); off = text("off")
+        readonly = (d["readonly"] as? Bool) ?? false
+        confirm = (d["confirm"] as? Bool) ?? false
+        options = ((d["options"] as? [[String: Any]]) ?? []).map { o in
+            var option = SavedOption()
+            option.name = (o["name"] as? String) ?? (o["key"] as? String) ?? ""
+            if let v = o["value"] { option.value = v is String ? (v as! String) : "\(v)" }
+            option.send = (o["send"] as? String) ?? ""
+            return option
+        }
     }
 }
 

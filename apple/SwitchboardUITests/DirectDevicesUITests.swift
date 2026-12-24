@@ -146,6 +146,74 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertTrue(any(app, "addControl").waitForExistence(timeout: 5), "Did not return to the device after Done.")
     }
 
+    // MARK: Pasting a profile
+
+    private func exampleProfile() throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("docs/ai-profiles/examples/simple-osc-player.json"), encoding: .utf8)
+    }
+
+    /// Starts an OSC device and pastes `text` through the Paste sheet.
+    private func pasteProfile(_ app: XCUIApplication, _ text: String) {
+        UIPasteboard.general.string = text
+        openList(app)
+        startDevice(app, driver: "Open Sound Control", name: "Pasted player", address: "127.0.0.1")
+        let button = any(app, "pasteProfile")
+        var tries = 0
+        while tries < 8, !(button.exists && button.isHittable) { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(button.isHittable, "Paste a profile is not reachable.")
+        button.tap()
+        let paste = app.buttons["pasteFromClipboard"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "The paste sheet did not appear.")
+        paste.tap()
+    }
+
+    func testPasteAGoodProfileFillsInTheControls() throws {
+        let app = launch()
+        pasteProfile(app, try exampleProfile())
+        let volume = any(app, "control Volume")
+        XCTAssertTrue(volume.waitForExistence(timeout: 10), "The profile's controls did not appear.")
+        for name in ["Mute", "Play", "Stop"] { XCTAssertTrue(any(app, "control \(name)").exists, "No \(name) control.") }
+        XCTAssertFalse(any(app, "noControls").exists)
+        // Warnings, if any, are shown but do not stop it.
+        let done = app.buttons["importProblemDone"]
+        if done.waitForExistence(timeout: 2) { done.tap() }
+        // The port came across, and Save keeps the controls.
+        XCTAssertEqual(any(app, "deviceAddress").value as? String, "127.0.0.1:8000")
+        any(app, "saveDevice").tap()
+        XCTAssertTrue(any(app, "device pasted-player").waitForExistence(timeout: 5))
+        any(app, "device pasted-player").tap()
+        XCTAssertTrue(any(app, "control Volume").waitForExistence(timeout: 5), "The controls were not saved.")
+    }
+
+    func testPasteABrokenProfileShowsAndCopiesTheErrors() throws {
+        let app = launch()
+        let broken = try exampleProfile().replacingOccurrences(of: "\"kind\": \"toggle\"", with: "\"kind\": \"togglee\"")
+        XCTAssertNotEqual(broken, try exampleProfile(), "The example no longer has a toggle; update this test.")
+        pasteProfile(app, broken)
+        let text = app.staticTexts["importProblemText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The error sheet did not appear.")
+        XCTAssertTrue(text.label.contains("togglee"), "The errors do not name the problem: \(text.label)")
+        XCTAssertTrue(app.staticTexts["Profile not imported"].exists, "The sheet has the wrong title.")
+        let copy = app.buttons["copyImportErrors"]
+        XCTAssertEqual(copy.label, "Copy errors")
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        copy.tap()
+        // The copied report, pasted into the device name.
+        app.buttons["importProblemDone"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(any(app, "control Volume").exists, "A broken profile filled in controls.")
+        XCTAssertTrue(any(app, "noControls").exists)
+        let name = any(app, "deviceName")
+        name.tap()
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        app.typeKey("v", modifierFlags: .command)
+        let pasted = (name.value as? String) ?? ""
+        XCTAssertTrue(pasted.hasPrefix("Switchboard did not accept the profile."), "Copied: \(pasted.prefix(200))")
+        XCTAssertTrue(pasted.contains("togglee"), "The copied report does not name the problem.")
+    }
+
     func testControlsAreSavedWithTheDeviceAndAppearWhenConnected() throws {
         let app = launch()
         openList(app)

@@ -57,12 +57,15 @@ async fn resolve(address: &str, default_port: u16) -> Result<std::net::SocketAdd
     if a.is_empty() {
         return Err(fail("Enter the console's address, for example 192.168.1.50."));
     }
-    let with_port = if a.parse::<std::net::IpAddr>().is_ok() || !a.contains(':') {
-        if a.contains(':') {
-            format!("[{a}]:{X32_PORT}")
-        } else {
-            format!("{a}:{default_port}")
+    // A bare IPv6 address has colons but no port; a name or IPv4 address may carry a port after
+    // its last colon. A bracketed IPv6 address may too.
+    let with_port = if let Ok(ip) = a.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V6(_) => format!("[{a}]:{default_port}"),
+            std::net::IpAddr::V4(_) => format!("{a}:{default_port}"),
         }
+    } else if (a.starts_with('[') && !a.contains("]:")) || !a.contains(':') {
+        format!("{a}:{default_port}")
     } else {
         a.to_string()
     };
@@ -416,6 +419,15 @@ impl SwitchboardClient {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn addresses_get_the_drivers_port_not_the_x32_one() {
+        assert_eq!(super::resolve("::1", 1234).await.unwrap().port(), 1234);
+        assert_eq!(super::resolve("[::1]", 1234).await.unwrap().port(), 1234);
+        assert_eq!(super::resolve("[::1]:99", 1234).await.unwrap().port(), 99);
+        assert_eq!(super::resolve("127.0.0.1", 1234).await.unwrap().port(), 1234);
+        assert_eq!(super::resolve("127.0.0.1:99", 1234).await.unwrap().port(), 99);
+    }
+
     use std::time::Duration;
 
     use sb_driver_aes70::Kind;
