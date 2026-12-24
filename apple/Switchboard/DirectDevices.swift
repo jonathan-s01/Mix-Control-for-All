@@ -12,11 +12,34 @@ struct SavedDevice: Codable, Identifiable, Equatable {
     var model: String = ""
     /// For the generic drivers: empty, or "builtin:" and a built-in profile's name.
     var profile: String = ""
+    /// The device's own controls, for the generic drivers.
+    var controls: [SavedControl] = []
+
+    init(id: String, name: String, driver: String, address: String, model: String = "", profile: String = "", controls: [SavedControl] = []) {
+        self.id = id; self.name = name; self.driver = driver; self.address = address
+        self.model = model; self.profile = profile; self.controls = controls
+    }
+
+    enum CodingKeys: String, CodingKey { case id, name, driver, address, model, profile, controls }
+
+    // Lists saved before controls existed have no controls key.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        driver = try c.decode(String.self, forKey: .driver)
+        address = try c.decode(String.self, forKey: .address)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? ""
+        controls = try c.decodeIfPresent([SavedControl].self, forKey: .controls) ?? []
+    }
 
     /// The record the Rust core takes.
     func core(secret: String) -> DirectDevice {
-        DirectDevice(id: id, name: name, driver: driver, address: address, model: model,
-                     profile: profile, optionsJson: "", controlsJson: "", secret: secret)
+        var json = ""
+        if DirectDriverInfo.usesProfile(driver), case let .success(text) = DirectControls.jsonText(controls) { json = text }
+        return DirectDevice(id: id, name: name, driver: driver, address: address, model: model,
+                            profile: profile, optionsJson: "", controlsJson: json, secret: secret)
     }
 
     var spoken: String {
@@ -49,11 +72,16 @@ enum DirectDeviceStore {
     }
 
     /// A short ID the core accepts (lowercase letters, digits, hyphens) that no other device uses.
-    static func newId(for name: String, among devices: [SavedDevice]) -> String {
+    static func slug(_ name: String) -> String {
         var base = String(name.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
         while base.contains("--") { base = base.replacingOccurrences(of: "--", with: "-") }
         base = base.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        if base.isEmpty { base = "device" }
+        return base.isEmpty ? "control" : base
+    }
+
+    static func newId(for name: String, among devices: [SavedDevice]) -> String {
+        var base = slug(name)
+        if base == "control" { base = "device" }
         var id = base
         var n = 2
         while devices.contains(where: { $0.id == id }) {
@@ -175,11 +203,14 @@ struct DirectDeviceEditView: View {
     @State private var secret = ""
     @State private var problem: String?
     @State private var confirmRemove = false
+    @State private var openControl: UUID?
     private let drivers = directDriverTypes()
     private let profiles = directBuiltinProfiles()
 
     var body: some View {
         Form {
+            // No heading: the screen's title says the same, and a heading scrolled under the
+            // navigation bar failed the contrast audit.
             Section {
                 Picker("Driver", selection: $device.driver) {
                     ForEach(drivers, id: \.self) { Text(DirectDriverInfo.title($0)).tag($0) }
@@ -211,11 +242,39 @@ struct DirectDeviceEditView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("deviceSecret")
-            } header: {
-                SectionHeader(isNew ? "Add a device" : "Edit the device")
             }
             Section {
                 SectionNote("A password or token is kept in the keychain on this device, never in the saved list.")
+            }
+            if DirectDriverInfo.usesProfile(device.driver) {
+                Section {
+                    if device.controls.isEmpty {
+                        Text("No controls of your own. The built-in profile's controls, if you chose one, are still used.")
+                            .accessibilityIdentifier("noControls")
+                    }
+                    ForEach($device.controls) { $c in
+                        NavigationLink {
+                            DirectControlEditView(control: $c, driver: device.driver) {
+                                device.controls.removeAll { $0.uid == c.uid }
+                            }
+                        } label: {
+                            Text(c.spoken)
+                        }
+                        .accessibilityHint("Edit or remove this control.")
+                        .accessibilityIdentifier("control \(c.name)")
+                    }
+                    Button("Add a control") {
+                        let c = SavedControl()
+                        device.controls.append(c)
+                        openControl = c.uid
+                    }
+                    .accessibilityIdentifier("addControl")
+                } header: {
+                    SectionHeader("Controls")
+                }
+                Section {
+                    SectionNote("What this device can do: each control says what to send, and optionally how to ask for its value and find it in the answer. A control with the same name as one in the profile replaces it. Saved with the device when you choose Save.")
+                }
             }
             if let problem {
                 Section {
@@ -234,6 +293,13 @@ struct DirectDeviceEditView: View {
             }
         }
         .navigationTitle(isNew ? "Add a device" : "Edit device")
+        .navigationDestination(item: $openControl) { uid in
+            if let i = device.controls.firstIndex(where: { $0.uid == uid }) {
+                DirectControlEditView(control: $device.controls[i], driver: device.driver) {
+                    device.controls.removeAll { $0.uid == uid }
+                }
+            }
+        }
         .onAppear {
             if !isNew { secret = Keychain.deviceSecret(for: device.id) ?? "" }
             if device.driver == "xair", device.model.isEmpty { device.model = "xr18" }
@@ -254,6 +320,15 @@ struct DirectDeviceEditView: View {
         guard !device.name.isEmpty else {
             fail("Give the device a name.")
             return
+        }
+        if DirectDriverInfo.usesProfile(device.driver) {
+            device.controls = DirectControls.withIds(device.controls)
+            if case let .failure(e) = DirectControls.jsonText(device.controls) {
+                fail(e.text)
+                return
+            }
+        } else {
+            device.controls = []
         }
         var all = DirectDeviceStore.load()
         if isNew {
