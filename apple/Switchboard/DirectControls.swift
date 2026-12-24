@@ -127,6 +127,37 @@ struct SavedControl: Codable, Identifiable, Equatable {
     }
 }
 
+extension SavedControl {
+    /// A control from one entry of a profile's "controls" list, the same fields the core reads.
+    /// Numbers become the text the edit screen shows. Nothing here checks values: the core's
+    /// profile report has already done that.
+    init(profile d: [String: Any]) {
+        func text(_ key: String) -> String {
+            switch d[key] {
+            case let s as String: return s
+            case let n as NSNumber: return n === kCFBooleanTrue || n === kCFBooleanFalse ? "" : String(format: "%g", n.doubleValue)
+            default: return ""
+            }
+        }
+        slugId = text("id")
+        name = text("name")
+        kind = text("kind").isEmpty ? "trigger" : text("kind")
+        send = text("send"); sendOn = text("send_on"); sendOff = text("send_off")
+        request = text("request"); read = text("read"); pattern = text("pattern"); body = text("body")
+        unit = text("unit"); min = text("min"); max = text("max"); step = text("step")
+        on = text("on"); off = text("off")
+        readonly = (d["readonly"] as? Bool) ?? false
+        confirm = (d["confirm"] as? Bool) ?? false
+        options = ((d["options"] as? [[String: Any]]) ?? []).map { o in
+            var option = SavedOption()
+            option.name = (o["name"] as? String) ?? (o["key"] as? String) ?? ""
+            if let v = o["value"] { option.value = v is String ? (v as! String) : "\(v)" }
+            option.send = (o["send"] as? String) ?? ""
+            return option
+        }
+    }
+}
+
 struct ControlProblem: Error {
     let text: String
     init(_ text: String) { self.text = text }

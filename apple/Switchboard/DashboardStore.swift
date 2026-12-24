@@ -151,10 +151,13 @@ final class DashboardStore {
     }
 
     /// How many numbered lines of a report are warnings, such as "2. Warning: ...".
-    static func warningCount(in report: String) -> Int {
+    static func warningCount(in report: String) -> Int { count("Warning", in: report) }
+
+    /// How many numbered lines of a report start with `kind`, such as "1. Error: ...".
+    static func count(_ kind: String, in report: String) -> Int {
         report.split(separator: "\n").filter { line in
-            guard let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty else { return false }
-            return line[line.index(after: dot)...].drop(while: { $0 == " " }).hasPrefix("Warning")
+            guard let dot = line.firstIndex(of: "."), !line[..<dot].isEmpty, line[..<dot].allSatisfy(\.isNumber) else { return false }
+            return line[line.index(after: dot)...].drop(while: { $0 == " " }).hasPrefix(kind)
         }.count
     }
 
@@ -205,4 +208,6 @@ struct ImportNotice: Identifiable {
     let id = UUID()
     let report: String
     let imported: Bool
+    /// "layout", "mapping" or "profile".
+    var noun = "layout"
 }

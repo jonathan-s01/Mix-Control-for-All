@@ -109,6 +109,32 @@ final class MappingStore {
         reload()
     }
 
+    /// Adds a mapping from text, for example pasted from an AI. A mapping with errors is not
+    /// saved: `LayoutImportFailure` carries the report. Warnings are returned with the new
+    /// name, so they can be shown once it opens. `report` makes the report text.
+    func importText(_ raw: String, report: (String) -> String = { mappingReport(text: $0) }) throws -> (stem: String, report: String?) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+        let full = report(text)
+        if DashboardStore.count("Error", in: full) > 0 {
+            throw LayoutImportFailure(report: full)
+        }
+        let stem = freeStem(Self.stem(of: text))
+        try write(text, stem: stem)
+        return (stem, DashboardStore.count("Warning", in: full) > 0 ? full : nil)
+    }
+
+    /// A file name from the "surface" line of mapping text, or a default.
+    static func stem(of text: String) -> String {
+        for line in text.split(separator: "\n") {
+            let words = line.split(separator: " ", omittingEmptySubsequences: true)
+            if words.first == "surface", words.count > 1 {
+                let slug = DirectDeviceStore.slug(String(words[1]))
+                if !slug.isEmpty { return slug }
+            }
+        }
+        return "pasted-mapping"
+    }
+
     /// The core's verdict on some mapping text: nil when it is fine, else the spoken problems.
     nonisolated static func problems(in text: String) -> String? {
         do {
