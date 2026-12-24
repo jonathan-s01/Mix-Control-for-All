@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Switchboard-AppStore-exception
+
+import SwiftUI
+
+/// A device added for the app's own mode. Everything but the secret is kept in app storage as
+/// JSON. The secret (a password or token) is kept only in the keychain, under the device's ID.
+struct SavedDevice: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var driver: String
+    var address: String
+    var model: String = ""
+    /// For the generic drivers: empty, or "builtin:" and a built-in profile's name.
+    var profile: String = ""
+
+    /// The record the Rust core takes.
+    func core(secret: String) -> DirectDevice {
+        DirectDevice(id: id, name: name, driver: driver, address: address, model: model,
+                     profile: profile, optionsJson: "", controlsJson: "", secret: secret)
+    }
+
+    var spoken: String {
+        let d = DirectDriverInfo.title(driver)
+        return address.isEmpty ? "\(name), \(d)" : "\(name), \(d), \(address)"
+    }
+}
+
+enum DirectDeviceStore {
+    private static let key = "directDevices"
+
+    /// "-resetDirectDevices" on the launch line starts a test run with no saved devices.
+    private static var resetDone = false
+
+    static func load() -> [SavedDevice] {
+        if !resetDone {
+            resetDone = true
+            if ProcessInfo.processInfo.arguments.contains("-resetDirectDevices") {
+                for d in (UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([SavedDevice].self, from: $0) } ?? []) {
+                    Keychain.removeDeviceSecret(for: d.id)
+                }
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        return UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([SavedDevice].self, from: $0) } ?? []
+    }
+
+    static func save(_ devices: [SavedDevice]) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(devices), forKey: key)
+    }
+
+    /// A short ID the core accepts (lowercase letters, digits, hyphens) that no other device uses.
+    static func newId(for name: String, among devices: [SavedDevice]) -> String {
+        var base = String(name.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+        while base.contains("--") { base = base.replacingOccurrences(of: "--", with: "-") }
+        base = base.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if base.isEmpty { base = "device" }
+        var id = base
+        var n = 2
+        while devices.contains(where: { $0.id == id }) {
+            id = "\(base)-\(n)"
+            n += 1
+        }
+        return id
+    }
+}
+
+/// Plain-language names for the core's driver and profile names.
+enum DirectDriverInfo {
+    static func title(_ driver: String) -> String {
+        switch driver {
+        case "x32": "Behringer or Midas X32 and M32"
+        case "xair": "Behringer X Air or Midas MR"
+        case "wing": "Behringer WING"
+        case "sq": "Allen and Heath SQ"
+        case "dlive": "Allen and Heath dLive"
+        case "soundcraft": "Soundcraft Ui"
+        case "aes70": "AES70 device"
+        case "osc": "Open Sound Control"
+        case "udp": "Raw UDP"
+        case "tcp": "Raw TCP"
+        case "http": "HTTP"
+        case "mqtt": "MQTT"
+        case "websocket": "WebSocket"
+        case "artnet": "Art-Net lighting"
+        case "sacn": "sACN lighting"
+        case "home_assistant": "Home Assistant"
+        case "companion": "Bitfocus Companion"
+        default: driver
+        }
+    }
+
+    /// Drivers that take a device profile.
+    static func usesProfile(_ driver: String) -> Bool {
+        ["osc", "udp", "tcp", "http", "mqtt", "websocket"].contains(driver)
+    }
+
+    static func profileTitle(_ profile: String) -> String {
+        profile.hasPrefix("builtin:") ? String(profile.dropFirst("builtin:".count)) : profile
+    }
+}
+
+/// The devices added for the app's own mode, and the Connect action.
+struct DirectDevicesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var devices = DirectDeviceStore.load()
+
+    private var busy: Bool {
+        if case .connecting = model.phase { return true }
+        return false
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if devices.isEmpty {
+                    Text("No devices added yet.")
+                        .accessibilityIdentifier("noDevices")
+                }
+                ForEach(devices) { d in
+                    NavigationLink {
+                        DirectDeviceEditView(device: d, isNew: false) { devices = DirectDeviceStore.load() }
+                    } label: {
+                        Text(d.spoken)
+                    }
+                    .accessibilityHint("Edit or remove this device.")
+                    .accessibilityIdentifier("device \(d.id)")
+                }
+                NavigationLink {
+                    DirectDeviceEditView(device: SavedDevice(id: "", name: "", driver: "x32", address: ""), isNew: true) {
+                        devices = DirectDeviceStore.load()
+                    }
+                } label: {
+                    Text("Add a device")
+                }
+                .accessibilityIdentifier("addDevice")
+            } header: {
+                SectionHeader("Devices")
+            }
+            Section {
+                // Not dimmed when empty: selecting it then says what is missing.
+                Button(devices.count == 1 ? "Connect to 1 device" : "Connect to \(devices.count) devices") {
+                    Task { await model.connectSavedDevices() }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("connectDevices")
+            }
+            Section {
+                SectionNote("Connects to all of them at once, with no server. A device that cannot be reached is skipped and named once you are connected. Other apps will not see your changes as they happen.")
+            }
+            if busy || model.error != nil {
+                Section {
+                    if busy {
+                        Text(model.status)
+                    }
+                    if let e = model.error {
+                        Text(e)
+                            .foregroundStyle(Color(uiColor: .label))
+                            .accessibilityIdentifier("error")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Devices without a server")
+        .onAppear { devices = DirectDeviceStore.load() }
+    }
+}
+
+/// Add a device, or change or remove one.
+struct DirectDeviceEditView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+    @State var device: SavedDevice
+    let isNew: Bool
+    let changed: () -> Void
+    @State private var secret = ""
+    @State private var problem: String?
+    @State private var confirmRemove = false
+    private let drivers = directDriverTypes()
+    private let profiles = directBuiltinProfiles()
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Driver", selection: $device.driver) {
+                    ForEach(drivers, id: \.self) { Text(DirectDriverInfo.title($0)).tag($0) }
+                }
+                .accessibilityIdentifier("driver")
+                TextField("Name", text: $device.name, prompt: Text("For example Front of house"), axis: .vertical)
+                    .accessibilityIdentifier("deviceName")
+                TextField("Address and port", text: $device.address, prompt: Text("For example 192.168.1.50 or 192.168.1.50:8000"), axis: .vertical)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("deviceAddress")
+                if device.driver == "xair" {
+                    Picker("X Air model", selection: $device.model) {
+                        Text("XR18 or MR18").tag("xr18")
+                        Text("XR16").tag("xr16")
+                        Text("XR12").tag("xr12")
+                    }
+                    .accessibilityIdentifier("deviceModel")
+                }
+                if DirectDriverInfo.usesProfile(device.driver) {
+                    Picker("Built-in profile", selection: $device.profile) {
+                        Text("None").tag("")
+                        ForEach(profiles, id: \.self) { Text($0).tag("builtin:\($0)") }
+                    }
+                    .accessibilityIdentifier("deviceProfile")
+                }
+                SecureField("Password or token, if it needs one", text: $secret)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("deviceSecret")
+            } header: {
+                SectionHeader(isNew ? "Add a device" : "Edit the device")
+            }
+            Section {
+                SectionNote("A password or token is kept in the keychain on this device, never in the saved list.")
+            }
+            if let problem {
+                Section {
+                    Text(problem)
+                        .foregroundStyle(Color(uiColor: .label))
+                        .accessibilityIdentifier("deviceProblem")
+                }
+            }
+            Section {
+                Button(isNew ? "Add device" : "Save changes", action: save)
+                    .accessibilityIdentifier("saveDevice")
+                if !isNew {
+                    Button("Remove this device", role: .destructive) { confirmRemove = true }
+                        .accessibilityIdentifier("removeDevice")
+                }
+            }
+        }
+        .navigationTitle(isNew ? "Add a device" : "Edit device")
+        .onAppear {
+            if !isNew { secret = Keychain.deviceSecret(for: device.id) ?? "" }
+            if device.driver == "xair", device.model.isEmpty { device.model = "xr18" }
+        }
+        .onChange(of: device.driver) { _, new in
+            device.model = new == "xair" ? "xr18" : ""
+            if !DirectDriverInfo.usesProfile(new) { device.profile = "" }
+        }
+        .confirmationDialog("Remove \(device.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func save() {
+        device.name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        device.address = device.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !device.name.isEmpty else {
+            fail("Give the device a name.")
+            return
+        }
+        var all = DirectDeviceStore.load()
+        if isNew {
+            device.id = DirectDeviceStore.newId(for: device.name, among: all)
+            all.append(device)
+        } else if let i = all.firstIndex(where: { $0.id == device.id }) {
+            all[i] = device
+        }
+        DirectDeviceStore.save(all)
+        if secret.isEmpty {
+            Keychain.removeDeviceSecret(for: device.id)
+        } else {
+            Keychain.saveDeviceSecret(secret, for: device.id)
+        }
+        model.announcer.say(isNew ? "Added \(device.name)." : "Saved \(device.name).")
+        changed()
+        dismiss()
+    }
+
+    private func remove() {
+        var all = DirectDeviceStore.load()
+        all.removeAll { $0.id == device.id }
+        DirectDeviceStore.save(all)
+        Keychain.removeDeviceSecret(for: device.id)
+        model.announcer.say("Removed \(device.name).")
+        changed()
+        dismiss()
+    }
+
+    private func fail(_ text: String) {
+        problem = text
+        model.announcer.say(text, priority: .high)
+    }
+}

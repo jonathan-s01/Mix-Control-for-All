@@ -6,8 +6,16 @@ import Security
 /// Stores pairing tokens in the keychain, one per server URL.
 enum Keychain {
     private static let service = "org.switchboard.pairing"
+    /// Passwords and tokens for devices added in the app's own mode, one per device ID.
+    private static let deviceService = "org.switchboard.devices"
 
-    static func token(for url: String) -> String? {
+    static func deviceSecret(for id: String) -> String? { token(for: id, service: deviceService) }
+    static func saveDeviceSecret(_ secret: String, for id: String) { save(secret, for: id, service: deviceService) }
+    static func removeDeviceSecret(for id: String) { remove(for: id, service: deviceService) }
+
+    static func token(for url: String) -> String? { token(for: url, service: service) }
+
+    private static func token(for url: String, service: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -21,8 +29,10 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ token: String, for url: String) {
-        remove(for: url)
+    static func save(_ token: String, for url: String) { save(token, for: url, service: service) }
+
+    private static func save(_ token: String, for url: String, service: String) {
+        remove(for: url, service: service)
         let attrs: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -33,7 +43,9 @@ enum Keychain {
         SecItemAdd(attrs as CFDictionary, nil)
     }
 
-    static func remove(for url: String) {
+    static func remove(for url: String) { remove(for: url, service: service) }
+
+    private static func remove(for url: String, service: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

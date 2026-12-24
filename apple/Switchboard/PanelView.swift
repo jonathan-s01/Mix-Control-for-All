@@ -168,6 +168,16 @@ struct PanelView: View {
                         .sidebarRow(selected: selection == .wizard)
                     }
                 }
+                if !model.directProblems.isEmpty {
+                    Section {
+                        SidebarHeading("Devices that did not connect").sidebarRow(selected: false)
+                        ForEach(Array(model.directProblems.enumerated()), id: \.offset) { _, problem in
+                            Text(problem)
+                                .sidebarRow(selected: false)
+                                .accessibilityIdentifier("directProblem")
+                        }
+                    }
+                }
                 Section {
                     SidebarHeading("Server").sidebarRow(selected: false)
                     // With several devices each row chooses one. Plain wrapping text: a system

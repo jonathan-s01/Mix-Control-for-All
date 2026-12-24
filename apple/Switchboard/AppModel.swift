@@ -45,6 +45,8 @@ final class AppModel {
     /// How the app last connected, for kiosk mode to connect the same way.
     var lastConnection: ConnectionRecipe?
     var confirmation: Confirmation?
+    /// Devices that could not be reached when connecting to several without a server.
+    var directProblems: [String] = []
     /// The performance lock is on.
     var locked = false
     /// Shared dashboard variables from the server (the "shared" scope), as text. Merge them
@@ -137,6 +139,41 @@ final class AppModel {
         }
     }
 
+    /// Connects straight to the devices added under "Devices without a server", of any driver.
+    func connectSavedDevices() async {
+        let saved = DirectDeviceStore.load()
+        guard !saved.isEmpty else {
+            error = "Add at least one device first."
+            announcer.say(error ?? "", priority: .high)
+            return
+        }
+        lastConnection = ConnectionRecipe(kind: .devices, address: "")
+        error = nil
+        directProblems = []
+        phase = .connecting
+        status = saved.count == 1 ? "Connecting to 1 device." : "Connecting to \(saved.count) devices."
+        announcer.say(status)
+        let options = DirectOptions(
+            consoleAddress: "",
+            demo: false,
+            deviceName: "Switchboard on \(UIDevice.current.model)",
+            screenReaderActive: UIAccessibility.isVoiceOverRunning
+        )
+        let devices = saved.map { $0.core(secret: Keychain.deviceSecret(for: $0.id) ?? "") }
+        do {
+            let client = try await Switchboard.connectDirectDevices(options: options, devices: devices)
+            direct = true
+            directProblems = client.directProblems()
+            attach(client)
+            if !directProblems.isEmpty {
+                let n = directProblems.count
+                announcer.say("\(n == 1 ? "1 device" : "\(n) devices") did not connect. " + directProblems.joined(separator: " "), priority: .high)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
     func pair(code: String) async {
         guard case let .pairing(pairing, prompt, url) = phase else { return }
         error = nil
@@ -164,6 +201,7 @@ final class AppModel {
     func disconnect() {
         surfaces.stop()
         direct = false
+        directProblems = []
         client = nil
         listener = nil
         pages = []

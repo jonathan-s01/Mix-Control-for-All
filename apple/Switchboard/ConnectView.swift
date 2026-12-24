@@ -124,6 +124,20 @@ struct ConnectView: View {
                     SectionNote("Connect this device straight to the mixer you chose, with no server. Other apps will not see your changes as they happen. The demo console is an X32 and lets you try everything without a mixer.")
                 }
 
+                Section {
+                    NavigationLink {
+                        DirectDevicesView()
+                    } label: {
+                        Text("Devices without a server")
+                    }
+                    .accessibilityIdentifier("directDevices")
+                } header: {
+                    SectionHeader("Several devices")
+                }
+                Section {
+                    SectionNote("Add mixers, lights, projectors and other devices of any kind, then connect to all of them at once from this device, with no server.")
+                }
+
                 if busy || model.error != nil {
                     Section {
                         if busy {

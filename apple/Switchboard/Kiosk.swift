@@ -12,7 +12,7 @@ import UIKit
 
 /// How the app was connected, so kiosk mode can connect the same way by itself.
 struct ConnectionRecipe: Codable, Equatable {
-    enum Kind: String, Codable { case server, console, demo }
+    enum Kind: String, Codable { case server, console, demo, devices }
     var kind: Kind
     var address: String
     /// Direct mode only. Absent in recipes saved before the mixer picker: those mean an X32.
@@ -24,6 +24,7 @@ struct ConnectionRecipe: Codable, Equatable {
         case .server: "the server at \(address)"
         case .console: "the \((mixer ?? .x32).title) at \(address)"
         case .demo: "the demo console"
+        case .devices: "the devices you added"
         }
     }
 }
@@ -168,6 +169,7 @@ struct KioskConnectingView: View {
                 case .server: await model.connect(address: c.address)
                 case .console: await model.connectDirect(address: c.address, demo: false, mixer: c.mixer ?? .x32, xairModel: c.xairModel ?? .xr18)
                 case .demo: await model.connectDirect(address: "", demo: true)
+                case .devices: await model.connectSavedDevices()
                 }
             }
             if case .connected = model.phase { return }
