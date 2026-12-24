@@ -32,7 +32,15 @@ pub struct Profile {
 }
 
 /// Profiles that come with the app, by the name used after `builtin:` in a config.
-pub const BUILTIN: [(&str, &str); 6] = [
+pub const BUILTIN: [(&str, &str); 8] = [
+    (
+        "hyperdeck",
+        include_str!("../../../../templates/profiles/hyperdeck.json"),
+    ),
+    (
+        "shelly-gen2-switch",
+        include_str!("../../../../templates/profiles/shelly-gen2-switch.json"),
+    ),
     ("qlab", include_str!("../../../../templates/profiles/qlab.json")),
     ("resolume", include_str!("../../../../templates/profiles/resolume.json")),
     (

@@ -1,0 +1,23 @@
+{
+  "name": "Blackmagic HyperDeck recorder (Ethernet protocol)",
+  "driver": "tcp",
+  "port": 9993,
+  "notes": "Checked on 2026-12-24 against Blackmagic's HyperDeck Ethernet Protocol manual (https://documents.blackmagicdesign.com/DeveloperManuals/HyperDeckEthernetProtocol.pdf): TCP port 9993, one command per line, the deck greets with a 500 connection info message, play and stop and record are plain commands, stop also ends a recording, and transport info is answered with 208 and a status line. The manual lists the transport states preview, stopped, play, forward, rewind, jog, shuttle and record. The record control sends the plain record command. Not tried with a deck. Which commands each model supports differs; the manual says so.",
+  "options": {
+    "delimiter": "\n",
+    "poll_ms": 2000
+  },
+  "controls": [
+    { "id": "play", "name": "Play", "kind": "trigger", "send": "play\n" },
+    { "id": "stop", "name": "Stop", "kind": "trigger", "send": "stop\n" },
+    { "id": "record", "name": "Record", "kind": "trigger", "send": "record\n" },
+    {
+      "id": "state",
+      "name": "Transport state",
+      "kind": "text",
+      "readonly": true,
+      "request": "transport info\n",
+      "pattern": "status: (preview|stopped|play|forward|rewind|jog|shuttle|record)"
+    }
+  ]
+}

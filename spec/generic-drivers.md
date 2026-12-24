@@ -30,7 +30,7 @@ Crate: sb-driver-generic. One driver with six ways to reach a device. You descri
 
 OSC is a transport, not a vocabulary: every device has its own addresses. That is why a device's controls can be put in a profile file and shared. A profile is a JSON text file with a name, the driver, a note on how far it was tried, the usual port, options and controls. In the config, a device entry says profile and names the file, relative to the data folder, or builtin: and one of the names below.
 
-Built-in profiles, checked against vendor documents on 2026-12-23 (each file's notes say where) and never tried with the real thing: qlab, resolume (all OSC), pjlink-projector and ptz-visca-tcp (TCP), tasmota-plug (MQTT), shelly-gen1-relay (HTTP). Their files are in templates/profiles. Anything written in the device entry itself is added to the profile, and a control with the same ID replaces the profile's.
+Built-in profiles, checked against vendor documents on 2026-12-23 (each file's notes say where) and never tried with the real thing: qlab, resolume (all OSC), pjlink-projector and ptz-visca-tcp (TCP), hyperdeck (TCP, Blackmagic recorders), tasmota-plug (MQTT), shelly-gen1-relay and shelly-gen2-switch (HTTP). Their files are in templates/profiles. Anything written in the device entry itself is added to the profile, and a control with the same ID replaces the profile's.
 
 ### Settings for the whole device (options)
 

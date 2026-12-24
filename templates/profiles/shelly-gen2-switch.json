@@ -1,0 +1,21 @@
+{
+  "name": "Shelly switch, second generation and newer (HTTP)",
+  "driver": "http",
+  "port": 80,
+  "notes": "Checked on 2026-12-24 against the Shelly Gen2 API documentation for the Switch component (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/): calls look like /rpc/Switch.Set?id=0&on=true, and Switch.GetStatus?id=0 answers with an output field that is true when the output is on. Not tried with a device. If the device has a login set, use auth basic with username admin and a token file (Gen2 devices may use digest authentication, which is not built, so a device with a login may not work). id=0 is the first switch; a device with several outputs needs a copy of the control for each id. The host is the Shelly itself.",
+  "options": {
+    "poll_ms": 3000
+  },
+  "controls": [
+    {
+      "id": "switch",
+      "name": "Switch",
+      "kind": "toggle",
+      "send": "GET /rpc/Switch.Set?id=0&on={value}",
+      "on": "true",
+      "off": "false",
+      "request": "GET /rpc/Switch.GetStatus?id=0",
+      "pattern": "/output"
+    }
+  ]
+}
