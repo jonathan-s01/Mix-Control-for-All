@@ -1107,3 +1107,69 @@ async fn pjlink_signs_in_and_prefixes_every_command() {
     wait(&mut rx, changed("c/power", Value::Bool(true))).await;
     drop(d);
 }
+
+// ---------------------------------------------------------------- OSC over TCP
+
+async fn osc_tcp_case(framing: &str) {
+    use crate::osc_tcp::{Decoder, Framing, frame};
+    use rosc::{OscMessage, OscPacket, OscType};
+    let f = Framing::parse(framing).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut dec = Decoder::new(f);
+        let mut buf = [0u8; 512];
+        let got = loop {
+            let n = s.read(&mut buf).await.unwrap();
+            if let Some(p) = dec.push(&buf[..n]).into_iter().next() {
+                break p;
+            }
+        };
+        // Answer with a level, split in two writes to test reassembly.
+        let reply = rosc::encoder::encode(&OscPacket::Message(OscMessage {
+            addr: "/lvl".into(),
+            args: vec![OscType::Float(0.5)],
+        }))
+        .unwrap();
+        let wire = frame(f, &reply);
+        s.write_all(&wire[..3]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        s.write_all(&wire[3..]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        got
+    });
+    let controls = json!([{"id":"lvl","name":"Level","kind":"number","send":"/lvl","min":0,"max":1}]);
+    let (d, mut rx) = connect_dev(Transport::Osc, json!({"osc_framing":framing}), controls, addr, None)
+        .await
+        .unwrap();
+    d.set("c/lvl", Value::Number(0.25)).await.unwrap();
+    wait(&mut rx, changed("c/lvl", Value::Number(0.5))).await;
+    let got = server.await.unwrap();
+    let (_, p) = rosc::decoder::decode_udp(&got).unwrap();
+    match p {
+        OscPacket::Message(m) => {
+            assert_eq!(m.addr, "/lvl");
+            assert_eq!(m.args, vec![OscType::Float(0.25)]);
+        }
+        _ => panic!("expected a message"),
+    }
+}
+
+#[tokio::test]
+async fn osc_over_tcp_with_slip() {
+    osc_tcp_case("slip").await;
+}
+
+#[tokio::test]
+async fn osc_over_tcp_with_a_size_in_front() {
+    osc_tcp_case("size").await;
+}
+
+#[test]
+fn osc_framing_is_checked() {
+    let c = specs(json!([{"id":"a","name":"A","kind":"trigger","send":"/a"}]));
+    assert!(compile(Transport::Osc, &opts(json!({"osc_framing":"nope"})), &c).is_err());
+    assert!(compile(Transport::Tcp, &opts(json!({"osc_framing":"slip"})), &c).is_err());
+    assert!(compile(Transport::Osc, &opts(json!({"osc_framing":"slip"})), &c).is_ok());
+}

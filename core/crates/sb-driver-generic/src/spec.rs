@@ -119,6 +119,10 @@ pub struct Options {
     /// With `tls`: a PEM file holding the device's own certificate, for a home-made one.
     #[serde(default)]
     pub cert_file: Option<String>,
+    /// OSC: leave out for UDP. `size` (OSC 1.0, a length in front) or `slip` (OSC 1.1) send
+    /// OSC over a TCP connection instead.
+    #[serde(default)]
+    pub osc_framing: Option<String>,
     /// MQTT: client name, if the broker needs a particular one.
     #[serde(default)]
     pub client_id: Option<String>,
@@ -357,6 +361,14 @@ pub fn compile(transport: Transport, opts: &Options, controls: &[ControlSpec]) -
     match (opts.auth.as_deref(), transport) {
         (None, _) | (Some("bearer" | "basic"), Transport::Http) | (Some("pjlink"), Transport::Tcp) => {}
         _ => return Err("auth can be bearer or basic for http, or pjlink for tcp.".into()),
+    }
+    if let Some(f) = &opts.osc_framing {
+        if transport != Transport::Osc {
+            return Err("osc_framing is only for osc devices.".into());
+        }
+        if crate::osc_tcp::Framing::parse(f).is_none() {
+            return Err("osc_framing must be size (OSC 1.0) or slip (OSC 1.1).".into());
+        }
     }
     if opts.tls && !matches!(transport, Transport::Http | Transport::Websocket | Transport::Mqtt) {
         return Err("tls works with http, websocket and mqtt.".into());
