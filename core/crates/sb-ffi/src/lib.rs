@@ -828,7 +828,10 @@ mod snapshots;
 mod surface;
 mod ump;
 pub use custom::{CustomControl, CustomPage, CustomPanel, CustomSection, GroupChoice, TemplateInfo};
-pub use dashboard::{ThemeInfo, builtin_dashboard, check_dashboard, dashboard_themes, fader_position, layout_report};
+pub use dashboard::{
+    ThemeInfo, builtin_dashboard, check_dashboard, dashboard_themes, fader_position, layout_report, mapping_report,
+    profile_report,
+};
 pub use direct::{DirectOptions, connect_direct, connect_direct_mixer, direct_mixer_types};
 pub use snapshots::{SnapshotReply, WizardStep};
 pub use surface::{SurfaceHandle, SurfaceSink, surface_config_json};

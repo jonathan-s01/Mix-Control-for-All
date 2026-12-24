@@ -115,6 +115,18 @@ pub fn layout_report(json: String) -> String {
     sb_ui::layout_report(&json).text
 }
 
+/// Checks a text mapping file and returns text to paste back to an AI that wrote it.
+#[uniffi::export]
+pub fn mapping_report(text: String) -> String {
+    sb_surface::mapping_report(&text, &[]).text
+}
+
+/// Checks a generic device profile (JSON) and returns text to paste back to an AI.
+#[uniffi::export]
+pub fn profile_report(text: String) -> String {
+    sb_driver_generic::profile_report(&text).text
+}
+
 /// Variables from the app (`sel.channel`), then parameter values (`x32-main:ch/01/fader`).
 struct ClientSource<'a> {
     vars: BTreeMap<String, sb_ui::Value>,
@@ -233,6 +245,12 @@ impl SwitchboardClient {
     pub fn layout_report_for_device(&self, json: String, device: String) -> String {
         let known = self.inner.tree(&device).map(|t| known_paths(&t)).unwrap_or_default();
         sb_ui::layout_report_for(&json, &device, &known).text
+    }
+
+    /// As `mapping_report`, and also warns about paths that do not exist on `device`.
+    pub fn mapping_report_for_device(&self, text: String, device: String) -> String {
+        let known = self.inner.tree(&device).map(|t| known_paths(&t)).unwrap_or_default();
+        sb_surface::mapping_report(&text, &known).text
     }
 
     /// A compact text list of a device's parameters (paths, types, ranges, options), to paste

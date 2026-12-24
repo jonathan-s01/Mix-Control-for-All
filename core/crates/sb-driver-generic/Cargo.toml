@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+sb-ui.workspace = true
 sb-model.workspace = true
 sb-driver-api.workspace = true
 async-trait.workspace = true

@@ -1,0 +1,14 @@
+# A 5 by 3 Stream Deck. The first row recalls scenes, and the second row mutes the first five
+# input channels.
+surface deck-scenes
+name Stream Deck, scenes and mutes
+device x32-main
+profile streamdeck columns=5 rows=3
+
+layer main
+name Scenes and mutes
+  key6 -> param ch/01/mute
+  key7 -> param ch/02/mute
+  key8 -> param ch/03/mute
+  key9 -> param ch/04/mute
+  key10 -> param ch/05/mute

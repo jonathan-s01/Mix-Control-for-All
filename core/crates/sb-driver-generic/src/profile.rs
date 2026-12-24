@@ -98,6 +98,35 @@ pub fn merge(
     Ok((options, list))
 }
 
+/// Checks a profile file the way the app does when it loads one: reads it, then checks every
+/// control. The first problem found is reported, in a sentence that can be pasted back to an AI
+/// that wrote the file.
+pub fn profile_report(text: &str) -> sb_ui::Report {
+    let check = || -> Result<Vec<String>, String> {
+        let p = Profile::parse(text)?;
+        let t = crate::spec::Transport::from_driver(&p.driver).ok_or_else(|| {
+            format!(
+                "The driver \"{}\" is not one of osc, udp, tcp, http, mqtt or websocket.",
+                p.driver
+            )
+        })?;
+        let (o, c) = merge(&p, None, None)?;
+        crate::spec::compile(t, &o, &c)?;
+        let mut warnings = Vec::new();
+        if p.notes.trim().is_empty() {
+            warnings.push("The notes are empty. Say where the commands came from and that the profile was not tried with a device.".into());
+        }
+        if c.is_empty() {
+            warnings.push("The profile has no controls.".into());
+        }
+        Ok(warnings)
+    };
+    match check() {
+        Ok(w) => sb_ui::findings_report("profile", &[], &w),
+        Err(e) => sb_ui::findings_report("profile", &[e], &[]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -128,6 +157,38 @@ mod tests {
             n += 1;
         }
         assert!(n >= 5, "expected the shipped profiles, found {n}");
+    }
+
+    #[test]
+    fn the_report_passes_shipped_profiles_and_explains_mistakes() {
+        for (name, text) in BUILTIN {
+            let r = profile_report(text);
+            assert!(r.ok && r.text.contains("no problems"), "{name}: {}", r.text);
+        }
+        let bad = r#"{"name":"x","driver":"osc","notes":"n","controls":[{"id":"Vol","name":"Volume","kind":"level","send":"/v"}]}"#;
+        let r = profile_report(bad);
+        assert!(!r.ok && r.text.contains("lowercase letters"), "{}", r.text);
+        let r = profile_report("{");
+        assert!(
+            !r.ok && r.text.contains("1. Error: The profile is not valid"),
+            "{}",
+            r.text
+        );
+        let r = profile_report(r#"{"name":"x","driver":"carrier-pigeon","notes":"n"}"#);
+        assert!(!r.ok && r.text.contains("carrier-pigeon"), "{}", r.text);
+    }
+
+    #[test]
+    fn every_ai_guide_example_is_clean() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/ai-profiles/examples");
+        let mut n = 0;
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            let r = profile_report(&std::fs::read_to_string(&p).unwrap());
+            assert!(r.ok && r.text.contains("no problems"), "{}: {}", p.display(), r.text);
+            n += 1;
+        }
+        assert!(n >= 1, "expected the examples, found {n}");
     }
 
     #[test]

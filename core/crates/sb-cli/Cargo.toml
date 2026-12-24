@@ -20,6 +20,7 @@ sb-sync.workspace = true
 sb-surface.workspace = true
 sb-panel.workspace = true
 sb-ui.workspace = true
+sb-driver-generic.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 mdns-sd.workspace = true
