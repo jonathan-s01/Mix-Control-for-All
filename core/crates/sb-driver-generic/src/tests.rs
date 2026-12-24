@@ -1173,3 +1173,100 @@ fn osc_framing_is_checked() {
     assert!(compile(Transport::Tcp, &opts(json!({"osc_framing":"slip"})), &c).is_err());
     assert!(compile(Transport::Osc, &opts(json!({"osc_framing":"slip"})), &c).is_ok());
 }
+
+// ---------------------------------------------------------------- fixes from the code review
+
+#[tokio::test]
+async fn http_answer_is_used_when_the_device_keeps_the_connection_open() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut b = [0u8; 1024];
+                let _ = s.read(&mut b).await;
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"on\":true}")
+                    .await;
+                // Never closes.
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+        }
+    });
+    let controls =
+        json!([{"id":"lamp","name":"Lamp","kind":"toggle","send":"POST /lamp","request":"/state","pattern":"/on"}]);
+    let (_d, mut rx) = connect_dev(Transport::Http, json!({"timeout_ms":3000}), controls, addr, None)
+        .await
+        .unwrap();
+    wait(&mut rx, changed("c/lamp", Value::Bool(true))).await;
+}
+
+#[tokio::test]
+async fn mqtt_with_a_hundred_read_topics_connects() {
+    let broker = Broker::default();
+    let addr = broker.start().await;
+    let controls: Vec<Json> = (0..100)
+        .map(|i| json!({"id":format!("t{i}"),"name":format!("T{i}"),"kind":"toggle","send":format!("s/{i}"),"read":format!("r/{i}"),"on":"ON","off":"OFF"}))
+        .collect();
+    let (_d, mut rx) = connect_dev(Transport::Mqtt, json!({}), Json::Array(controls), addr, None)
+        .await
+        .unwrap();
+    broker.say("r/99", "ON");
+    wait(&mut rx, changed("c/t99", Value::Bool(true))).await;
+}
+
+#[test]
+fn mqtt_read_topics_with_wildcards_are_refused() {
+    let c = specs(json!([{"id":"a","name":"A","kind":"toggle","send":"a/set","read":"a/+/state","on":"1","off":"0"}]));
+    assert!(
+        compile(Transport::Mqtt, &opts(json!({})), &c)
+            .unwrap_err()
+            .contains("wildcards")
+    );
+}
+
+#[tokio::test]
+async fn pjlink_without_a_password_fails_to_connect_and_a_wrong_one_is_reported() {
+    let controls = json!([{"id":"power","name":"Power","kind":"toggle","send_on":"%1POWR 1\r","send_off":"%1POWR 0\r","request":"%1POWR ?\r","pattern":"^%1POWR=(\\d)"}]);
+    // Needs a password and none was given.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        s.write_all(b"PJLINK 1 a572f60c\r").await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    let e = connect_dev(
+        Transport::Tcp,
+        json!({"delimiter":"\r","auth":"pjlink"}),
+        controls.clone(),
+        addr,
+        None,
+    )
+    .await
+    .err()
+    .expect("must fail");
+    assert!(e.to_string().contains("password"), "{e}");
+
+    // A wrong password: the projector answers PJLINK ERRA and hangs up.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        s.write_all(b"PJLINK 1 a572f60c\r").await.unwrap();
+        let mut b = [0u8; 200];
+        let _ = s.read(&mut b).await;
+        s.write_all(b"PJLINK ERRA\r").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    });
+    let (_d, mut rx) = connect_dev(
+        Transport::Tcp,
+        json!({"delimiter":"\r","auth":"pjlink"}),
+        controls,
+        addr,
+        Some("wrong"),
+    )
+    .await
+    .unwrap();
+    wait(&mut rx, |e| matches!(e, DriverEvent::Health(Health::Lost))).await;
+}

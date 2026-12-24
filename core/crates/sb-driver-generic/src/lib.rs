@@ -408,10 +408,19 @@ impl Shared {
                             a.status
                         )))
                     }
+                    Err(e @ DriverError::NoResponse(_)) => {
+                        // A dead device: do not wait out the timeout for every control.
+                        failed = Some(e);
+                        break;
+                    }
                     Err(e) => failed = Some(e),
                 }
             } else if let Err(e) = self.send(out).await {
+                let dead = matches!(e, DriverError::NoResponse(_));
                 failed = Some(e);
+                if dead {
+                    break;
+                }
             }
         }
         failed.map_or(Ok(()), Err)
@@ -478,6 +487,7 @@ async fn tcp_loop(
     first: TcpStream,
     mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
     up: Arc<AtomicBool>,
+    mut first_report: Option<oneshot::Sender<std::result::Result<(), String>>>,
 ) {
     let timeout = Duration::from_millis(shared.opts.timeout_ms.max(200));
     let delim = shared.opts.delimiter.clone().into_bytes();
@@ -514,6 +524,11 @@ async fn tcp_loop(
             match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
                 Ok(p) => prefix = p,
                 Err(e) => {
+                    if let Some(f) = first_report.take() {
+                        // The first connection: tell connect(), which fails with this.
+                        let _ = f.send(Err(e));
+                        return;
+                    }
                     shared.emit(DriverEvent::Log(LogLevel::Error, e));
                     up.store(false, Ordering::SeqCst);
                     was_lost = true;
@@ -522,11 +537,22 @@ async fn tcp_loop(
                 }
             }
         }
+        if let Some(f) = first_report.take() {
+            let _ = f.send(Ok(()));
+        }
         loop {
             tokio::select! {
                 r = rd.read(&mut chunk) => match r {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        if !prefix.is_empty() && buf.is_empty() && chunk[..n].starts_with(b"PJLINK ERRA") {
+                            // A wrong password: the projector says so and hangs up.
+                            shared.emit(DriverEvent::Log(
+                                LogLevel::Error,
+                                "The projector refused the password.".into(),
+                            ));
+                            break;
+                        }
                         if let Some(dec) = osc_in.as_mut() {
                             for packet in dec.push(&chunk[..n]) {
                                 if let Ok((_, p)) = rosc::decoder::decode_udp(&packet) {
@@ -607,6 +633,14 @@ pub fn pjlink_prefix(greeting: &str, password: Option<&str>) -> std::result::Res
         (Some("ERRA"), _) => Err("The projector refused the connection (PJLink authentication error).".into()),
         _ => Err("The projector's greeting was not understood.".into()),
     }
+}
+
+/// A short text that differs between runs, so two copies of the app do not use the same MQTT
+/// client name (a broker drops the older one when a name is used twice).
+fn unique_suffix() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{:08x}", (n ^ (std::process::id() as u128) << 20) as u32)
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
@@ -729,8 +763,14 @@ async fn mqtt_loop(
     loop {
         match ev.poll().await {
             Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
-                for t in &topics {
-                    let _ = client.subscribe(t, rumqttc::QoS::AtMostOnce).await;
+                // One packet for all topics. Awaiting one subscribe each would block on a full request
+                // queue, because this loop is also what empties it.
+                if !topics.is_empty() {
+                    let filters: Vec<_> = topics
+                        .iter()
+                        .map(|t| rumqttc::SubscribeFilter::new(t.clone(), rumqttc::QoS::AtMostOnce))
+                        .collect();
+                    let _ = client.try_subscribe_many(filters);
                 }
                 up.store(true, Ordering::SeqCst);
                 if let Some(f) = first.take() {
@@ -872,7 +912,13 @@ impl Driver for GenericDriver {
                     .map_err(|_| DriverError::NoResponse(cfg.address))??;
                 let (tx, rx) = mpsc::unbounded_channel();
                 let up = Arc::new(AtomicBool::new(true));
-                tasks.push(tokio::spawn(tcp_loop(shared.clone(), s, rx, up.clone())));
+                let (ftx, frx) = oneshot::channel();
+                tasks.push(tokio::spawn(tcp_loop(shared.clone(), s, rx, up.clone(), Some(ftx))));
+                match tokio::time::timeout(timeout, frx).await {
+                    Ok(Ok(Ok(()))) => {}
+                    Ok(Ok(Err(e))) => return Err(DriverError::BadValue(e)),
+                    _ => return Err(DriverError::NoResponse(cfg.address)),
+                }
                 Link::Tcp { tx, up }
             }
             Transport::Websocket => {
@@ -896,7 +942,7 @@ impl Driver for GenericDriver {
                     .opts
                     .client_id
                     .clone()
-                    .unwrap_or_else(|| format!("switchboard-{}", cfg.device_id));
+                    .unwrap_or_else(|| format!("switchboard-{}-{}", cfg.device_id, unique_suffix()));
                 // With TLS the name must be the one the certificate is for.
                 let broker = if shared.tls.is_some() {
                     self.host.clone()
@@ -910,6 +956,8 @@ impl Driver for GenericDriver {
                     )));
                 }
                 o.set_keep_alive(Duration::from_secs(15));
+                // The default refuses incoming messages over 10 KB.
+                o.set_max_packet_size(256 * 1024, 256 * 1024);
                 if let Some(u) = &self.opts.username {
                     o.set_credentials(u.clone(), self.secret.clone().unwrap_or_default());
                 }
