@@ -412,7 +412,9 @@ final class AppModel {
     func adjust(_ path: String?, steps: Int32, coarse: Bool = false) {
         guard let path, let client, let deviceId else { return }
         do {
-            try client.adjust(device: deviceId, path: path, steps: steps, coarse: coarse)
+            // The core says something only when there was no value to step from.
+            let said = try client.adjust(device: deviceId, path: path, steps: steps, coarse: coarse)
+            if !said.isEmpty { announcer.say(said, priority: .high) }
             touch(path)
             revision += 1
         } catch {

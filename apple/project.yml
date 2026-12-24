@@ -36,6 +36,7 @@ targets:
         NSLocalNetworkUsageDescription: Switchboard connects to your Switchboard server and mixing console on the local network.
         NSBonjourServices:
           - _switchboard._tcp
+          - _oca._tcp
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

@@ -14,13 +14,15 @@ struct SavedDevice: Codable, Identifiable, Equatable {
     var profile: String = ""
     /// The device's own controls, for the generic drivers.
     var controls: [SavedControl] = []
+    /// Settings for the whole device, for the generic drivers.
+    var options = SavedOptions()
 
-    init(id: String, name: String, driver: String, address: String, model: String = "", profile: String = "", controls: [SavedControl] = []) {
+    init(id: String, name: String, driver: String, address: String, model: String = "", profile: String = "", controls: [SavedControl] = [], options: SavedOptions = SavedOptions()) {
         self.id = id; self.name = name; self.driver = driver; self.address = address
-        self.model = model; self.profile = profile; self.controls = controls
+        self.model = model; self.profile = profile; self.controls = controls; self.options = options
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, driver, address, model, profile, controls }
+    enum CodingKeys: String, CodingKey { case id, name, driver, address, model, profile, controls, options }
 
     // Lists saved before controls existed have no controls key.
     init(from decoder: Decoder) throws {
@@ -32,14 +34,20 @@ struct SavedDevice: Codable, Identifiable, Equatable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? ""
         controls = try c.decodeIfPresent([SavedControl].self, forKey: .controls) ?? []
+        options = try c.decodeIfPresent(SavedOptions.self, forKey: .options) ?? SavedOptions()
     }
 
     /// The record the Rust core takes.
     func core(secret: String) -> DirectDevice {
         var json = ""
         if DirectDriverInfo.usesProfile(driver), case let .success(text) = DirectControls.jsonText(controls) { json = text }
+        var opts = ""
+        if DirectDriverInfo.usesProfile(driver),
+           case let .success(text) = options.jsonText(driver: driver, certPath: DirectCerts.path(id), hasSecret: !secret.isEmpty) {
+            opts = text
+        }
         return DirectDevice(id: id, name: name, driver: driver, address: address, model: model,
-                            profile: profile, optionsJson: "", controlsJson: json, secret: secret)
+                            profile: profile, optionsJson: opts, controlsJson: json, secret: secret)
     }
 
     var spoken: String {
@@ -218,6 +226,8 @@ struct DirectDeviceEditView: View {
     @State private var problem: String?
     @State private var confirmRemove = false
     @State private var openControl: UUID?
+    @State private var certText = ""
+    @State private var finder = OcaFinder()
     @State private var pastingProfile = false
     @State private var pastedProfile: String?
     @State private var notice: ImportNotice?
@@ -262,6 +272,31 @@ struct DirectDeviceEditView: View {
             }
             Section {
                 SectionNote("A password or token is kept in the keychain on this device, never in the saved list.")
+            }
+            if device.driver == "aes70" {
+                Section {
+                    Button(finder.searching ? "Looking for devices" : "Find devices on the network") { finder.start() }
+                        .disabled(finder.searching)
+                        .accessibilityIdentifier("findDevices")
+                    ForEach(finder.found) { f in
+                        Button {
+                            choose(f)
+                        } label: {
+                            Text(f.name)
+                        }
+                        .accessibilityHint("Fills in the name and address.")
+                        .accessibilityIdentifier("found \(f.name)")
+                    }
+                    if finder.noneFound {
+                        Text("No AES70 devices were found on this network. Type the address instead.")
+                            .accessibilityIdentifier("noneFound")
+                    }
+                } header: {
+                    SectionHeader("Find a device")
+                }
+            }
+            if DirectDriverInfo.usesProfile(device.driver) {
+                DirectOptionsSection(device: $device, certText: $certText, hasSecret: !secret.isEmpty, profileOptions: profileOptions)
             }
             if DirectDriverInfo.usesProfile(device.driver) {
                 Section {
@@ -321,8 +356,18 @@ struct DirectDeviceEditView: View {
             }
         }
         .onAppear {
-            if !isNew { secret = Keychain.deviceSecret(for: device.id) ?? "" }
+            if !isNew {
+                secret = Keychain.deviceSecret(for: device.id) ?? ""
+                certText = DirectCerts.read(device.id)
+            }
             if device.driver == "xair", device.model.isEmpty { device.model = "xr18" }
+        }
+        .onDisappear { finder.stop() }
+        .onChange(of: finder.searching) { _, now in
+            if !now {
+                let n = finder.found.count
+                model.announcer.say(n == 0 ? "No AES70 devices were found on this network." : n == 1 ? "Found 1 device." : "Found \(n) devices.")
+            }
         }
         .onChange(of: device.driver) { _, new in
             device.model = new == "xair" ? "xr18" : ""
@@ -369,7 +414,8 @@ struct DirectDeviceEditView: View {
         device.controls = list.map { SavedControl(profile: $0) }
         var said = "Profile applied: \(list.count) \(list.count == 1 ? "control" : "controls"). Choose \(isNew ? "Add device" : "Save changes") to keep it."
         if let options = dict["options"] as? [String: Any], !options.isEmpty {
-            said += " The profile's driver options were not applied; this screen does not keep them."
+            device.options = SavedOptions(profile: options)
+            said += " Its settings for the whole device were filled in below."
         }
         let warnings = DashboardStore.warningCount(in: full)
         if warnings > 0 {
@@ -377,6 +423,37 @@ struct DirectDeviceEditView: View {
             notice = ImportNotice(report: full, imported: true, noun: "profile")
         }
         model.announcer.say(said, priority: .high)
+    }
+
+    /// What the chosen profile sets for the device, as sentences.
+    private var profileOptions: [String] {
+        device.profile.isEmpty ? [] : ProfileOptionsText.sentences(directProfileOptions(profile: device.profile))
+    }
+
+    private func choose(_ found: Discovery.Server) {
+        device.name = found.name
+        Task {
+            // Resolving can wait for ever when the device does not answer, so give up after a while.
+            let endpoint = found.endpoint
+            let address: String? = await withCheckedContinuation { cont in
+                let once = OnceFlag()
+                Task {
+                    let a = await Discovery.resolve(endpoint)
+                    if once.set() { cont.resume(returning: a) }
+                }
+                Task {
+                    try? await Task.sleep(for: .seconds(8))
+                    if once.set() { cont.resume(returning: nil) }
+                }
+            }
+            if let a = address {
+                device.address = a
+                problem = nil
+                model.announcer.say("\(found.name) at \(a).")
+            } else {
+                fail("Could not reach \(found.name). Check that it is on and on this network, or type its address.")
+            }
+        }
     }
 
     private func save() {
@@ -387,6 +464,15 @@ struct DirectDeviceEditView: View {
             return
         }
         if DirectDriverInfo.usesProfile(device.driver) {
+            let usesTls = SavedOptions.applies(device.driver).tls && device.options.tls
+            if usesTls, let e = DirectCerts.problem(certText) {
+                fail(e)
+                return
+            }
+            if case let .failure(e) = device.options.jsonText(driver: device.driver, certPath: nil, hasSecret: !secret.isEmpty) {
+                fail(e.text)
+                return
+            }
             device.controls = DirectControls.withIds(device.controls)
             if case let .failure(e) = DirectControls.jsonText(device.controls) {
                 fail(e.text)
@@ -394,6 +480,7 @@ struct DirectDeviceEditView: View {
             }
         } else {
             device.controls = []
+            device.options = SavedOptions()
         }
         var all = DirectDeviceStore.load()
         if isNew {
@@ -413,6 +500,17 @@ struct DirectDeviceEditView: View {
             all[i] = device
         }
         DirectDeviceStore.save(all)
+        let pem = certText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if DirectDriverInfo.usesProfile(device.driver), SavedOptions.applies(device.driver).tls, device.options.tls, !pem.isEmpty {
+            do {
+                try DirectCerts.write(pem + "\n", for: device.id)
+            } catch {
+                fail("The device was saved, but its certificate could not be. \(error.localizedDescription)")
+                return
+            }
+        } else {
+            DirectCerts.remove(device.id)
+        }
         model.announcer.say(isNew ? "Added \(device.name)." : "Saved \(device.name).")
         changed()
         dismiss()
@@ -423,6 +521,7 @@ struct DirectDeviceEditView: View {
         all.removeAll { $0.id == device.id }
         DirectDeviceStore.save(all)
         Keychain.removeDeviceSecret(for: device.id)
+        DirectCerts.remove(device.id)
         model.announcer.say("Removed \(device.name).")
         changed()
         dismiss()

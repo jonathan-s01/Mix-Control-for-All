@@ -5,6 +5,7 @@ import SwiftUI
 /// A page of a device that is not a mixer, such as lights or Companion buttons: headings,
 /// then controls in order.
 struct ControlPageView: View {
+    @Environment(AppModel.self) private var model
     let page: ControlPage
 
     var body: some View {
@@ -18,6 +19,15 @@ struct ControlPageView: View {
             }
         }
         .navigationTitle(page.title)
+        .safeAreaInset(edge: .bottom) {
+            if ProcessInfo.processInfo.arguments.contains("-showRuleState") {
+                // UI tests only: they cannot hear announcements.
+                Text("Said: \(model.announcer.last)")
+                    .font(.caption)
+                    .foregroundStyle(Color(uiColor: .label))
+                    .accessibilityIdentifier("said")
+            }
+        }
     }
 }
 

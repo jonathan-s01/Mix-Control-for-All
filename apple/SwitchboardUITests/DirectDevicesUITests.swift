@@ -49,8 +49,18 @@ final class DirectDevicesUITests: XCTestCase {
         item.tap()
     }
 
+    /// Long forms draw only the rows near the screen, so scroll until the element exists.
+    @discardableResult
+    private func reveal(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let e = any(app, id)
+        for i in 0..<14 where !e.exists || !e.isHittable {
+            if i < 7 { app.swipeUp() } else { app.swipeDown() }
+        }
+        return e
+    }
+
     private func fill(_ app: XCUIApplication, _ id: String, _ text: String) {
-        let f = any(app, id)
+        let f = reveal(app, id)
         XCTAssertTrue(f.waitForExistence(timeout: 5), "No field \(id).")
         f.tap()
         f.typeText(text)
@@ -64,7 +74,7 @@ final class DirectDevicesUITests: XCTestCase {
         fill(app, "deviceAddress", address)
         if let profile { choose(app, picker: "deviceProfile", option: profile) }
         if let secret { fill(app, "deviceSecret", secret) }
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "addDevice").waitForExistence(timeout: 5), "Did not return to the list after saving.")
     }
 
@@ -74,14 +84,14 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertTrue(any(app, "noDevices").exists)
         any(app, "addDevice").tap()
         XCTAssertTrue(any(app, "saveDevice").waitForExistence(timeout: 5))
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         let problem = any(app, "deviceProblem")
         XCTAssertTrue(problem.waitForExistence(timeout: 5), "No message about the missing name.")
         XCTAssertTrue(problem.label.contains("name"), problem.label)
 
         fill(app, "deviceName", "Stage lights")
         fill(app, "deviceAddress", "127.0.0.1:9000")
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "device stage-lights").waitForExistence(timeout: 5))
         XCTAssertFalse(any(app, "noDevices").exists)
         XCTAssertTrue(any(app, "device stage-lights").label.contains("Stage lights"))
@@ -180,7 +190,7 @@ final class DirectDevicesUITests: XCTestCase {
         if done.waitForExistence(timeout: 2) { done.tap() }
         // The port came across, and Save keeps the controls.
         XCTAssertEqual(any(app, "deviceAddress").value as? String, "127.0.0.1:8000")
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "device pasted-player").waitForExistence(timeout: 5))
         any(app, "device pasted-player").tap()
         XCTAssertTrue(any(app, "control Volume").waitForExistence(timeout: 5), "The controls were not saved.")
@@ -269,7 +279,7 @@ final class DirectDevicesUITests: XCTestCase {
         let done = app.buttons["importProblemDone"]
         if done.waitForExistence(timeout: 2) { done.tap() }
         XCTAssertTrue(any(app, "control Percent").waitForExistence(timeout: 10), "The control did not come across.")
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         let connect = any(app, "connectDevices")
         XCTAssertTrue(connect.waitForExistence(timeout: 5))
         connect.tap()
@@ -305,7 +315,7 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertTrue(any(app, "control Lamp").exists)
         XCTAssertFalse(any(app, "noControls").exists)
         try audit(app)
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "device desk-lamp").waitForExistence(timeout: 5))
 
         // Open it again: the controls were saved.
@@ -324,7 +334,7 @@ final class DirectDevicesUITests: XCTestCase {
         app.buttons["Remove"].firstMatch.tap()
         XCTAssertTrue(any(app, "addControl").waitForExistence(timeout: 5))
         XCTAssertFalse(any(app, "control Cue go").exists, "The control was not removed.")
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "connectDevices").waitForExistence(timeout: 5))
         any(app, "connectDevices").tap()
         let lamp = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Lamp'")).firstMatch
@@ -336,7 +346,7 @@ final class DirectDevicesUITests: XCTestCase {
         openList(app)
         startDevice(app, driver: "Open Sound Control", name: "Desk lamp", address: "127.0.0.1:9000")
         addControl(app, name: "Brightness", kind: "Number", fields: [("controlSend", "/lamp/level"), ("controlMin", "low")])
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         let problem = any(app, "deviceProblem")
         XCTAssertTrue(problem.waitForExistence(timeout: 5), "No message about the bad number.")
         XCTAssertTrue(problem.label.contains("not a number"), problem.label)
@@ -349,7 +359,7 @@ final class DirectDevicesUITests: XCTestCase {
         openList(app)
         startDevice(app, driver: "Open Sound Control", name: "Desk lamp", address: "127.0.0.1:9000")
         addControl(app, name: "Brightness", kind: "Number", fields: [("controlSend", "/lamp/level"), ("controlMax", "inf")])
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         let problem = any(app, "deviceProblem")
         XCTAssertTrue(problem.waitForExistence(timeout: 5), "No message about the endless number.")
         XCTAssertTrue(problem.label.contains("not a number"), problem.label)
@@ -360,7 +370,7 @@ final class DirectDevicesUITests: XCTestCase {
         openList(app)
         startDevice(app, driver: "HTTP", name: "Box", address: "127.0.0.1:8080")
         addControl(app, name: "Input", kind: "Choice from a list", fields: [("controlSend", "POST /input")])
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         let problem = any(app, "deviceProblem")
         XCTAssertTrue(problem.waitForExistence(timeout: 5))
         XCTAssertTrue(problem.label.contains("choice"), problem.label)
@@ -369,7 +379,7 @@ final class DirectDevicesUITests: XCTestCase {
         fill(app, "optionName 1", "Input 2")
         fill(app, "optionValue 1", "2")
         any(app, "doneControl").tap()
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         // The core needs two, so one is refused here and not later, when connecting.
         XCTAssertTrue(problem.waitForExistence(timeout: 5))
         XCTAssertTrue(problem.label.contains("two choices"), problem.label)
@@ -377,7 +387,202 @@ final class DirectDevicesUITests: XCTestCase {
         any(app, "addOption").tap()
         fill(app, "optionName 2", "Input 3")
         any(app, "doneControl").tap()
-        any(app, "saveDevice").tap()
+        reveal(app, "saveDevice").tap()
         XCTAssertTrue(any(app, "device box").waitForExistence(timeout: 5), "A control with two choices should save.")
+    }
+
+    // MARK: Settings for the whole device
+
+    private func problemText(_ app: XCUIApplication) -> String {
+        let p = any(app, "deviceProblem")
+        XCTAssertTrue(p.waitForExistence(timeout: 5), "No message was spoken or shown.")
+        return p.label
+    }
+
+    func testOptionsShowOnlyWhatAppliesAndAreChecked() throws {
+        let app = launch()
+        openList(app)
+        startDevice(app, driver: "Open Sound Control", name: "Lamp", address: "127.0.0.1:9000")
+        XCTAssertTrue(any(app, "optListen").waitForExistence(timeout: 5), "OSC has a port to listen on.")
+        XCTAssertTrue(any(app, "optFraming").exists)
+        XCTAssertFalse(any(app, "optPath").exists, "OSC has no path.")
+        XCTAssertFalse(any(app, "optDelimiter").exists, "OSC has no delimiter.")
+        fill(app, "optPoll", "50")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(problemText(app).contains("100"), "The poll rate has a minimum.")
+        let poll = any(app, "optPoll")
+        poll.tap()
+        poll.clearAndType("500")
+        fill(app, "optListen", "70000")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(problemText(app).contains("65535"))
+        let listen = any(app, "optListen")
+        listen.tap()
+        listen.clearAndType("9001")
+        choose(app, picker: "optFraming", option: "OSC over TCP, SLIP (OSC 1.1)")
+        try audit(app)
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(any(app, "device lamp").waitForExistence(timeout: 5))
+
+        // Saved with the device.
+        any(app, "device lamp").tap()
+        XCTAssertEqual(any(app, "optPoll").value as? String, "500")
+        XCTAssertEqual(any(app, "optListen").value as? String, "9001")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        // A TCP device has a delimiter and binary mode but no port to listen on.
+        startDevice(app, driver: "Raw TCP", name: "Box", address: "127.0.0.1:1")
+        XCTAssertTrue(any(app, "optDelimiter").waitForExistence(timeout: 5))
+        XCTAssertTrue(any(app, "optBinary").exists)
+        XCTAssertFalse(any(app, "optListen").exists)
+        XCTAssertFalse(any(app, "optFraming").exists)
+    }
+
+    func testSigningInAndCertificateAreChecked() throws {
+        let app = launch()
+        openList(app)
+        startDevice(app, driver: "HTTP", name: "Panel", address: "127.0.0.1:8080")
+        XCTAssertTrue(any(app, "optAuth").waitForExistence(timeout: 5))
+        XCTAssertTrue(any(app, "optPath").exists)
+        any(app, "addHeader").tap()
+        fill(app, "headerName 1", "X-Room")
+        fill(app, "headerValue 1", "Studio")
+        choose(app, picker: "optAuth", option: "User name and password")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(problemText(app).lowercased().contains("user name"))
+        fill(app, "optUsername", "jonathan")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(problemText(app).contains("password"), "Sign-in needs the password filled in.")
+        fill(app, "deviceSecret", "hunter2")
+        // Encryption with a certificate that is not one.
+        let tls = reveal(app, "optTls")
+        // The switch is at the right end of the row.
+        tls.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertEqual(tls.value as? String, "1", "Encryption did not switch on.")
+        fill(app, "optCert", "this is not a certificate")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(problemText(app).contains("BEGIN CERTIFICATE"))
+        let cert = any(app, "optCert")
+        cert.tap()
+        cert.clearAndType("-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----")
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(any(app, "device panel").waitForExistence(timeout: 5), "A certificate in PEM form should save.")
+        any(app, "device panel").tap()
+        let saved = any(app, "optCert")
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue((saved.value as? String ?? "").contains("BEGIN CERTIFICATE"), "The certificate was not kept.")
+        XCTAssertEqual((any(app, "optUsername").value as? String), "jonathan")
+    }
+
+    func testBuiltInProfileSettingsAreShown() throws {
+        let app = launch()
+        openList(app)
+        startDevice(app, driver: "Open Sound Control", name: "Cues", address: "127.0.0.1:9000")
+        choose(app, picker: "deviceProfile", option: "qlab")
+        let shown = any(app, "profileOptions")
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), "The profile's own settings are not shown.")
+        XCTAssertTrue(shown.label.contains("53001"), shown.label)
+    }
+
+    // MARK: A number with no value yet
+
+    func testNumberWithNoValueStartsFromTheEndOfItsRange() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-layout", "compact", "-resetKiosk", "-resetDirectDevices", "-showRuleState"]
+        app.launch()
+        openList(app)
+        startDevice(app, driver: "Open Sound Control", name: "Amp", address: "127.0.0.1:9000")
+        addControl(app, name: "Volume", kind: "Number", fields: [("controlSend", "/vol"), ("controlMin", "0"), ("controlMax", "10"), ("controlStep", "1")])
+        addControl(app, name: "Free", kind: "Number", fields: [("controlSend", "/free")])
+        reveal(app, "saveDevice").tap()
+        XCTAssertTrue(any(app, "device amp").waitForExistence(timeout: 5))
+        any(app, "connectDevices").tap()
+        let volume = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'control ' AND label CONTAINS 'Volume'")).firstMatch
+        if !volume.waitForExistence(timeout: 30) {
+            // The device's page is not the one shown: open it from the sidebar.
+            let page = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Amp' OR label CONTAINS[c] 'Volume'")).firstMatch
+            XCTAssertTrue(page.waitForExistence(timeout: 10), "The device's controls did not appear.")
+            page.tap()
+        }
+        XCTAssertTrue(volume.waitForExistence(timeout: 10), "The Volume control is missing.")
+        // The step button runs the same action as the adjustable gesture.
+        app.buttons["Volume up"].tap()
+        let said = any(app, "said")
+        XCTAssertTrue(said.waitForExistence(timeout: 5))
+        let first = NSPredicate(format: "label CONTAINS 'No value yet. Starting from the lowest'")
+        expectation(for: first, evaluatedWith: said)
+        waitForExpectations(timeout: 5)
+        let free = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'control ' AND label CONTAINS 'Free'")).firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+        app.buttons["Free up"].tap()
+        expectation(for: NSPredicate(format: "label CONTAINS 'No value yet. Type a value first.'"), evaluatedWith: said)
+        waitForExpectations(timeout: 5)
+    }
+
+    // MARK: Finding AES70 devices
+
+    func testFindingAes70DevicesSaysWhatItFound() throws {
+        let app = launch()
+        openList(app)
+        any(app, "addDevice").tap()
+        XCTAssertTrue(any(app, "deviceName").waitForExistence(timeout: 5))
+        XCTAssertFalse(any(app, "findDevices").exists, "Only AES70 has the find button.")
+        choose(app, picker: "driver", option: "AES70 device")
+        let find = any(app, "findDevices")
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        find.tap()
+        // Either some are listed or, after a few seconds, it says none were found.
+        let none = any(app, "noneFound")
+        let listed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'found '")).firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !none.exists, !listed.exists { usleep(300_000) }
+        XCTAssertTrue(none.exists || listed.exists, "Neither a list nor the message that none were found.")
+        if none.exists { XCTAssertTrue(none.label.contains("No AES70 devices")) }
+    }
+
+    /// With a pretend device advertised on this Mac:
+    ///   dns-sd -R "Test OCA" _oca._tcp local 55555   and   nc -l 55555
+    /// Run with SWITCHBOARD_TEST_OCA="Test OCA".
+    func testChoosingAFoundAes70DeviceFillsInTheAddress() throws {
+        guard let name = ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_OCA"] else {
+            throw XCTSkip("Set SWITCHBOARD_TEST_OCA to the name of an advertised _oca._tcp service.")
+        }
+        let app = launch()
+        openList(app)
+        any(app, "addDevice").tap()
+        choose(app, picker: "driver", option: "AES70 device")
+        any(app, "findDevices").tap()
+        let row = any(app, "found \(name)")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "The advertised device was not found.")
+        row.tap()
+        // Choosing resolves the service to an address. It either fills it in, or says it could not
+        // reach the device after a few seconds. (The pretend device here may only answer on a network
+        // interface the simulator cannot use, so both count.)
+        let deadline = Date().addingTimeInterval(20)
+        var outcome = ""
+        while Date() < deadline, outcome.isEmpty {
+            let a = any(app, "deviceAddress")
+            if a.exists, (a.value as? String ?? "").contains(":55555") { outcome = "filled"; break }
+            let p = any(app, "deviceProblem")
+            if p.exists { outcome = p.label; break }
+            usleep(500_000)
+            if Date() > deadline.addingTimeInterval(-8) { reveal(app, "saveDevice") }
+        }
+        if outcome.isEmpty {
+            for _ in 0..<8 { app.swipeDown() }
+            NSLog("OCADEBUG name=%@ address=%@ elements=%@", any(app, "deviceName").value as? String ?? "nil", any(app, "deviceAddress").value as? String ?? "nil", app.descendants(matching: .any).matching(NSPredicate(format: "identifier != ''")).allElementsBoundByIndex.prefix(40).map(\.identifier).joined(separator: ","))
+        }
+        XCTAssertFalse(outcome.isEmpty, "Choosing a found device neither filled in the address nor said it could not be reached.")
+        if outcome != "filled" { XCTAssertTrue(outcome.contains("Could not reach"), outcome) }
+        XCTAssertEqual(reveal(app, "deviceName").value as? String, name, "Choosing should fill in the name.")
+    }
+}
+
+private extension XCUIElement {
+    /// Replaces the text in a field.
+    func clearAndType(_ text: String) {
+        guard let current = value as? String, !current.isEmpty else { typeText(text); return }
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        typeText(text)
     }
 }

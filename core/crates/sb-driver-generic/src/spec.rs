@@ -322,6 +322,11 @@ impl Control {
             ControlKind::Level | ControlKind::Number => {
                 let (min, max) = (s.min.unwrap_or(0.0), s.max.unwrap_or(100.0));
                 d.range = Some(Range { min, max });
+                // 0 to 100 is only a stand-in when the control gives no limits. Clients that
+                // must pick a starting point (a first step with no value yet) check this tag.
+                if s.min.is_none() || s.max.is_none() {
+                    d.tags.push("open-range".into());
+                }
                 let fine = s.step.unwrap_or((max - min) / 100.0);
                 d.steps = Some(Steps {
                     fine,

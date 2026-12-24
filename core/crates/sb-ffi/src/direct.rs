@@ -403,6 +403,21 @@ pub fn direct_builtin_profiles() -> Vec<String> {
         .collect()
 }
 
+/// The settings a built-in or pasted profile sets for the device as a whole, as JSON text, so
+/// the app can show what a device inherits. Empty if the profile sets none or cannot be read.
+/// `profile` is `builtin:` and a name, or the profile's own JSON text.
+#[uniffi::export]
+pub fn direct_profile_options(profile: String) -> String {
+    let p = match profile.trim().strip_prefix("builtin:") {
+        Some(name) => sb_driver_generic::profile::Profile::builtin(name).and_then(Result::ok),
+        None => sb_driver_generic::profile::Profile::parse(&profile).ok(),
+    };
+    match p.map(|p| p.options) {
+        Some(o) if o.as_object().is_some_and(|m| !m.is_empty()) => o.to_string(),
+        _ => String::new(),
+    }
+}
+
 #[uniffi::export]
 impl SwitchboardClient {
     /// Devices that could not be connected when `connect_direct_devices` started, each as a
@@ -513,6 +528,48 @@ mod tests {
                 .unwrap();
             assert!(e.to_string().contains("not available"), "{e}");
         });
+    }
+
+    #[test]
+    fn a_number_with_no_value_starts_from_the_end_of_its_range() {
+        RUNTIME.block_on(async {
+            let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let mut osc = device("amp", "osc", &udp.local_addr().unwrap().to_string());
+            osc.controls_json = r#"[
+                {"id":"vol","name":"Volume","kind":"number","min":0,"max":10,"step":1,"send":"/vol"},
+                {"id":"free","name":"Free","kind":"number","send":"/free"}]"#
+                .into();
+            let (client, core) = start_devices(options(), vec![osc]).await.unwrap();
+            let c = Arc::new(client);
+            *c.local.lock().unwrap() = Some(core);
+            let paths: Vec<String> = c
+                .control_pages("amp".into())
+                .into_iter()
+                .flat_map(|p| p.sections)
+                .flat_map(|s| s.controls)
+                .map(|x| x.path)
+                .collect();
+            let path = |name: &str| paths.iter().find(|p| p.ends_with(name)).cloned().unwrap_or_else(|| panic!("{paths:?}"));
+            let up = c.adjust("amp".into(), path("vol"), 1, false).unwrap();
+            assert_eq!(up, "No value yet. Starting from the lowest, 0.", "{up}");
+            let again = c.adjust("amp".into(), path("vol"), 1, false).unwrap();
+            assert_eq!(again, "", "once it has a value it steps normally");
+            let none = c.adjust("amp".into(), path("free"), -1, false).unwrap();
+            assert_eq!(none, "No value yet. Type a value first.");
+        });
+    }
+
+    #[test]
+    fn a_profiles_options_can_be_read_for_display() {
+        let text = direct_profile_options("builtin:pjlink-projector".into());
+        assert!(text.is_empty() || serde_json::from_str::<serde_json::Value>(&text).unwrap().is_object());
+        assert!(direct_profile_options("builtin:nonsense".into()).is_empty());
+        let inline = r#"{"name":"X","driver":"osc","options":{"poll_ms":500},"controls":[]}"#;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&direct_profile_options(inline.into())).unwrap()["poll_ms"],
+            500
+        );
+        assert!(direct_profile_options("not json".into()).is_empty());
     }
 
     #[test]

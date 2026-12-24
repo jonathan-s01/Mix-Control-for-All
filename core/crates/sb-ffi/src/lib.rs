@@ -638,7 +638,12 @@ impl SwitchboardClient {
     /// Steps a level or number straight away and sends it in the background, so a screen
     /// reader reads the new value as soon as this returns. Errors arrive as `on_error`.
     /// Dangerous parameters are refused here: use `nudge` for those.
-    pub fn adjust(&self, device: String, path: String, steps: i32, coarse: bool) -> Result<(), SwitchboardError> {
+    ///
+    /// Returns a sentence to speak, or empty. A number with no value yet (a device that cannot
+    /// be asked) has no place to step from: with a range the first step up starts from the
+    /// lowest value and the first step down from the highest, and the sentence says so; with no
+    /// range nothing is sent and the sentence says to type a value first.
+    pub fn adjust(&self, device: String, path: String, steps: i32, coarse: bool) -> Result<String, SwitchboardError> {
         let def = self.def(&device, &path)?;
         if def.dangerous != sb_model::Danger::None {
             return Err(fail(format!(
@@ -646,18 +651,37 @@ impl SwitchboardClient {
                 def.name
             )));
         }
-        let cur = self
-            .value_of(&device, &path)
-            .ok_or_else(|| fail(format!("The value of {} is not known yet.", def.name)))?;
+        let param = format!("{device}:{path}");
+        let Some(cur) = self.value_of(&device, &path) else {
+            if !matches!(def.kind, sb_model::ParamKind::Level | sb_model::ParamKind::Number) || def.readonly {
+                return Err(fail(format!("The value of {} is not known yet.", def.name)));
+            }
+            // A range the control did not state itself (generic devices) is no place to start.
+            let Some(range) = def.range.filter(|_| !def.tags.iter().any(|t| t == "open-range")) else {
+                return Ok("No value yet. Type a value first.".into());
+            };
+            if steps == 0 {
+                return Ok(String::new());
+            }
+            let (v, which) = if steps > 0 { (range.min, "lowest") } else { (range.max, "highest") };
+            let start = Value::Number(v);
+            let said = speak_value(&def, &start, self.fmt());
+            let json = value_to_json(&start);
+            self.inner.set_local(&param, json.clone());
+            self.adjust_tx
+                .send((param, json))
+                .map_err(|_| fail("The connection to the server closed."))?;
+            return Ok(format!("No value yet. Starting from the {which}, {said}."));
+        };
         let size = if coarse { StepSize::Coarse } else { StepSize::Fine };
         let next = sb_model::step_value(&def, &cur, steps, size)
             .ok_or_else(|| fail(format!("{} cannot be stepped.", def.name)))?;
-        let param = format!("{device}:{path}");
         let json = value_to_json(&next);
         self.inner.set_local(&param, json.clone());
         self.adjust_tx
             .send((param, json))
-            .map_err(|_| fail("The connection to the server closed."))
+            .map_err(|_| fail("The connection to the server closed."))?;
+        Ok(String::new())
     }
 
     /// Speaks a strip's meter: the peak over the last second, for example "Vocal 1, peak
