@@ -7,6 +7,7 @@
 //! See spec/generic-drivers.md for the full description and for ready-made profiles.
 
 pub mod http;
+pub mod osc_tcp;
 pub mod profile;
 pub mod spec;
 pub mod tmpl;
@@ -156,6 +157,14 @@ impl Shared {
         }
     }
 
+    /// How OSC is framed on a TCP link, when it is OSC over TCP.
+    fn osc_framing(&self) -> Option<osc_tcp::Framing> {
+        if self.transport != Transport::Osc {
+            return None;
+        }
+        self.opts.osc_framing.as_deref().and_then(osc_tcp::Framing::parse)
+    }
+
     fn on_osc(&self, m: OscMessage) {
         let Some(ids) = self.by_key.get(&m.addr) else { return };
         let Some(text) = m.args.first().and_then(osc_arg_text) else {
@@ -295,6 +304,17 @@ impl Shared {
             (Link::Udp { sock, target }, Out::Bytes(b)) => {
                 sock.send_to(&b, target).await?;
                 Ok(())
+            }
+            (Link::Tcp { tx, up }, Out::Osc(addr, args)) => {
+                if !up.load(Ordering::SeqCst) {
+                    return Err(down);
+                }
+                let f = self
+                    .osc_framing()
+                    .ok_or_else(|| DriverError::BadValue("OSC over TCP needs osc_framing.".into()))?;
+                let bytes = rosc::encoder::encode(&OscPacket::Message(OscMessage { addr, args }))
+                    .map_err(|e| DriverError::BadValue(format!("Could not make the OSC message: {e}")))?;
+                tx.send(osc_tcp::frame(f, &bytes)).map_err(|_| down)
             }
             (Link::Tcp { tx, up }, Out::Bytes(b)) => {
                 if !up.load(Ordering::SeqCst) {
@@ -488,6 +508,7 @@ async fn tcp_loop(
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         // PJLink: the projector speaks first, and may want a password worked into every command.
+        let mut osc_in = shared.osc_framing().map(osc_tcp::Decoder::new);
         let mut prefix = String::new();
         if shared.opts.auth.as_deref() == Some("pjlink") {
             match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
@@ -506,6 +527,20 @@ async fn tcp_loop(
                 r = rd.read(&mut chunk) => match r {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        if let Some(dec) = osc_in.as_mut() {
+                            for packet in dec.push(&chunk[..n]) {
+                                if let Ok((_, p)) = rosc::decoder::decode_udp(&packet) {
+                                    let mut stack = vec![p];
+                                    while let Some(p) = stack.pop() {
+                                        match p {
+                                            OscPacket::Message(m) => shared.on_osc(m),
+                                            OscPacket::Bundle(b) => stack.extend(b.content),
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         buf.extend_from_slice(&chunk[..n]);
                         for f in frames(&mut buf, &delim, shared.opts.binary) {
                             shared.on_text(&f);
@@ -816,7 +851,7 @@ impl Driver for GenericDriver {
         let timeout = Duration::from_millis(self.opts.timeout_ms.max(200));
         let mut tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let link = match self.transport {
-            Transport::Osc | Transport::Udp => {
+            Transport::Osc | Transport::Udp if shared.osc_framing().is_none() => {
                 let bind: SocketAddr = if cfg.address.is_ipv4() {
                     ([0, 0, 0, 0], 0).into()
                 } else {
@@ -831,7 +866,7 @@ impl Driver for GenericDriver {
                     target: cfg.address,
                 }
             }
-            Transport::Tcp => {
+            Transport::Tcp | Transport::Osc | Transport::Udp => {
                 let s = tokio::time::timeout(timeout, TcpStream::connect(cfg.address))
                     .await
                     .map_err(|_| DriverError::NoResponse(cfg.address))??;

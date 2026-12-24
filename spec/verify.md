@@ -125,3 +125,4 @@ None yet.
 - Whether the control column keeps MIDI 2.0 Property Exchange as an alternative (spec 11) is still open.
 - Heartbeat interval and timeout for blocks are unset; Liveness takes a timeout from the caller.
 - Hardware devices pair like apps do: the server shows a 6-digit code, the device sends it back and keeps the token it gets, and sends the token in every later hello. The pairing messages (pair_required, pair, paired, refused) are a draft like the rest of the wire format. Real firmware must store the token safely. The listener still defaults to 127.0.0.1; a column on the network needs the address set, or the wizard answer for computers on the network.
+- GN-7. OSC over TCP (osc_framing size or slip) is tested only against this project's own fake. Which framing a given device uses (QLab, X32-family and others) was not confirmed from their documents, so the built-in profiles do not turn it on.

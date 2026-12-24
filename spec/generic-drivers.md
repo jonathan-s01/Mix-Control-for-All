@@ -78,9 +78,13 @@ Messages that arrive from an address other than the device's are ignored for OSC
 - auth: for http, "bearer" or "basic" (basic also needs username). For tcp, "pjlink" signs in with the projector password. The password or token is never in the config; it comes from token_file.
 - A control on an mqtt device may have request: a topic that gets an empty message, which Tasmota answers with its state.
 
+### OSC over TCP
+
+Set osc_framing on an osc device to use a TCP connection instead of UDP: "size" is OSC 1.0 (a four-byte length in front of each packet) and "slip" is OSC 1.1 (packets wrapped in SLIP). The device's manual says which it uses. Everything else (controls, templates, listening for answers) works the same. The link reconnects like a tcp device. Without osc_framing, OSC is UDP.
+
 ### Not built
 
-OSC over TCP, UDP multicast, serial and USB ports (not generally available on iPadOS), authentication handshakes (OBS WebSocket, for example), binary replies with lengths and checksums beyond what a pattern can read, and Modbus, KNX, SNMP, BACnet and Art-Net style protocols that need their own framing. Art-Net and sACN have their own driver already. Several of these could be added as more transports.
+UDP multicast, serial and USB ports (not generally available on iPadOS), authentication handshakes (OBS WebSocket, for example), binary replies with lengths and checksums beyond what a pattern can read, and Modbus, KNX, SNMP, BACnet and Art-Net style protocols that need their own framing. Art-Net and sACN have their own driver already. Several of these could be added as more transports.
 
 ## Ideas for sending binary messages without a driver
 
