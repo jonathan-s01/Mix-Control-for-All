@@ -2061,6 +2061,7 @@ dependencies = [
  "sb-model",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
