@@ -89,6 +89,57 @@ fn distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// Whether a target path (with `{...}` placeholders) names a parameter or a group of `known`.
+pub fn path_known(rest: &str, known: &[String]) -> bool {
+    let pattern: Vec<&str> = rest.split('/').collect();
+    known.iter().any(|k| {
+        let r: Vec<&str> = k.split('/').collect();
+        matches(&pattern, &r) || (r.len() > pattern.len() && matches(&pattern, &r[..pattern.len()]))
+    })
+}
+
+/// The entry of `list` that is most like `word`.
+pub fn closest<'a>(word: &str, list: &'a [String]) -> Option<&'a str> {
+    list.iter().min_by_key(|k| distance(word, k)).map(String::as_str)
+}
+
+/// A report for any kind of file: counts, then numbered errors and warnings, in plain
+/// sentences. Errors stop an import; warnings do not.
+pub fn findings_report(what: &str, errors: &[String], warnings: &[String]) -> Report {
+    if errors.is_empty() && warnings.is_empty() {
+        return Report {
+            ok: true,
+            text: format!("Switchboard checked this {what} and found no problems."),
+        };
+    }
+    let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    let mut text = format!(
+        "Switchboard checked this {what} and found {} and {}.",
+        plural(errors.len(), "error"),
+        plural(warnings.len(), "warning")
+    );
+    if errors.is_empty() {
+        text.push_str(" It can be imported. Warnings are things worth fixing.");
+    } else {
+        text.push_str(&format!(
+            " Errors stop the import. Please fix every error and send the whole corrected {what} again."
+        ));
+    }
+    for (n, m) in errors
+        .iter()
+        .map(|m| ("Error", m))
+        .chain(warnings.iter().map(|m| ("Warning", m)))
+        .enumerate()
+        .map(|(i, (k, m))| (format!("{}. {k}", i + 1), m))
+    {
+        text.push_str(&format!("\n{n}: {m}"));
+    }
+    Report {
+        ok: errors.is_empty(),
+        text,
+    }
+}
+
 /// Warnings for bind targets of `device` that match nothing in `known`.
 pub fn check_paths(d: &Dashboard, device: &str, known: &[String]) -> Vec<Issue> {
     let mut out = Vec::new();

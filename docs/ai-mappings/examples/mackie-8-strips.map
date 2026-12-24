@@ -1,0 +1,19 @@
+# Eight strips on a Mackie style surface. Faders and mute buttons follow the channel strips.
+# Pressing a select button chooses that channel, and the knobs set its pan.
+surface mackie-8
+name Mackie style surface, 8 strips
+device x32-main
+profile mackie strips=8
+announcer all
+publish sel.channel
+
+layer channels
+name Channels
+  fader* -> param ch/${nn}/fader
+  fader* -> speak ch/${nn}/fader
+  mute* -> param ch/${nn}/mute
+  solo* -> param ch/${nn}/solo
+  vpot* -> param ch/${nn}/pan
+  select* -> setvar sel.channel ${n}
+  bank_left -> bank -8
+  bank_right -> bank 8

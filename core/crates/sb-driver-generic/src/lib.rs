@@ -31,6 +31,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as Frame;
 
+pub use profile::profile_report;
 pub use spec::{Control, ControlKind, ControlSpec, Keepalive, Options, Transport, compile};
 use tmpl::{Dev, render};
 
