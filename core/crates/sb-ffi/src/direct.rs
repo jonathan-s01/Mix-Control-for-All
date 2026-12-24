@@ -64,9 +64,7 @@ async fn resolve(address: &str, default_port: u16) -> Result<std::net::SocketAdd
             std::net::IpAddr::V6(_) => format!("[{a}]:{default_port}"),
             std::net::IpAddr::V4(_) => format!("{a}:{default_port}"),
         }
-    } else if a.starts_with('[') && !a.contains("]:") {
-        format!("{a}:{default_port}")
-    } else if !a.contains(':') {
+    } else if (a.starts_with('[') && !a.contains("]:")) || !a.contains(':') {
         format!("{a}:{default_port}")
     } else {
         a.to_string()
