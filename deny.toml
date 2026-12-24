@@ -16,6 +16,9 @@ allow = [
   "Zlib",
   "MPL-2.0",
   "Unicode-3.0",
+  # A data licence, for the list of web certificates in webpki-root-certs. Approved by the owner
+  # on 2026-12-24.
+  "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
 
