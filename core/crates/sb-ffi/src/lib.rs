@@ -663,7 +663,11 @@ impl SwitchboardClient {
             if steps == 0 {
                 return Ok(String::new());
             }
-            let (v, which) = if steps > 0 { (range.min, "lowest") } else { (range.max, "highest") };
+            let (v, which) = if steps > 0 {
+                (range.min, "lowest")
+            } else {
+                (range.max, "highest")
+            };
             let start = Value::Number(v);
             let said = speak_value(&def, &start, self.fmt());
             let json = value_to_json(&start);

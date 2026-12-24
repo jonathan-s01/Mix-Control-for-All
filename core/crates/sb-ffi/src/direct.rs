@@ -549,7 +549,13 @@ mod tests {
                 .flat_map(|s| s.controls)
                 .map(|x| x.path)
                 .collect();
-            let path = |name: &str| paths.iter().find(|p| p.ends_with(name)).cloned().unwrap_or_else(|| panic!("{paths:?}"));
+            let path = |name: &str| {
+                paths
+                    .iter()
+                    .find(|p| p.ends_with(name))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{paths:?}"))
+            };
             let up = c.adjust("amp".into(), path("vol"), 1, false).unwrap();
             assert_eq!(up, "No value yet. Starting from the lowest, 0.", "{up}");
             let again = c.adjust("amp".into(), path("vol"), 1, false).unwrap();
