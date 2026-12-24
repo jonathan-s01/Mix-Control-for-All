@@ -508,13 +508,11 @@ async fn tcp_loop(
             },
         };
         s.set_nodelay(true).ok();
-        // Whatever was queued while the link was down is stale.
-        while was_lost && rx.try_recv().is_ok() {}
-        up.store(true, Ordering::SeqCst);
-        if was_lost {
-            shared.emit(DriverEvent::Health(Health::Connected));
-        }
-        fails = 0;
+        // Ask the system to probe a quiet link, so a device that vanished is noticed.
+        let ka = socket2::TcpKeepalive::new()
+            .with_time(Duration::from_secs(15))
+            .with_interval(Duration::from_secs(5));
+        let _ = socket2::SockRef::from(&s).set_tcp_keepalive(&ka);
         let (mut rd, mut wr) = s.into_split();
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -522,7 +520,14 @@ async fn tcp_loop(
         let mut osc_in = shared.osc_framing().map(osc_tcp::Decoder::new);
         let mut prefix = String::new();
         if shared.opts.auth.as_deref() == Some("pjlink") {
-            match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
+            let checked = match pjlink_greeting(&mut rd, &mut buf, shared.secret.as_deref(), timeout).await {
+                Ok(p) if p.is_empty() => Ok(p),
+                // With a password, ask one harmless question now, so a wrong password is found
+                // here and not by the first real command.
+                Ok(p) => pjlink_check(&mut rd, &mut wr, &mut buf, &p, timeout).await.map(|_| p),
+                Err(e) => Err(e),
+            };
+            match checked {
                 Ok(p) => prefix = p,
                 Err(e) => {
                     if let Some(f) = first_report.take() {
@@ -541,6 +546,13 @@ async fn tcp_loop(
         if let Some(f) = first_report.take() {
             let _ = f.send(Ok(()));
         }
+        // Whatever was queued while the link was down is stale.
+        while was_lost && rx.try_recv().is_ok() {}
+        up.store(true, Ordering::SeqCst);
+        if was_lost {
+            shared.emit(DriverEvent::Health(Health::Connected));
+        }
+        fails = 0;
         loop {
             tokio::select! {
                 r = rd.read(&mut chunk) => match r {
@@ -615,6 +627,43 @@ async fn pjlink_greeting(
         .await
         .map_err(|_| "The projector did not greet us.".to_string())??;
     pjlink_prefix(&line, password)
+}
+
+/// Asks the projector which PJLink class it speaks. A projector that did not like the password
+/// answers `PJLINK ERRA` and hangs up.
+async fn pjlink_check(
+    rd: &mut tokio::net::tcp::OwnedReadHalf,
+    wr: &mut tokio::net::tcp::OwnedWriteHalf,
+    buf: &mut Vec<u8>,
+    prefix: &str,
+    timeout: Duration,
+) -> std::result::Result<(), String> {
+    let work = async {
+        wr.write_all(format!("{prefix}%1CLSS ?\r").as_bytes())
+            .await
+            .map_err(|_| "The projector closed the connection.".to_string())?;
+        let mut chunk = [0u8; 256];
+        loop {
+            if let Some(i) = buf.iter().position(|b| *b == b'\r') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                let line = String::from_utf8_lossy(&line).trim().to_string();
+                return if line.starts_with("PJLINK ERRA") {
+                    Err("The projector refused the password.".to_string())
+                } else {
+                    Ok(())
+                };
+            }
+            match rd.read(&mut chunk).await {
+                Ok(0) | Err(_) => {
+                    return Err("The projector refused the password or closed the connection.".to_string());
+                }
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    };
+    tokio::time::timeout(timeout, work)
+        .await
+        .map_err(|_| "The projector did not answer.".to_string())?
 }
 
 /// What goes in front of each command, from the projector's greeting line.
@@ -702,12 +751,26 @@ async fn ws_loop(shared: Arc<Shared>, first: Ws, mut rx: mpsc::UnboundedReceiver
         }
         fails = 0;
         let (mut sink, mut stream) = s.split();
+        // A device that has said nothing for a while is pinged; one that stays silent is lost.
+        let mut last_rx = std::time::Instant::now();
+        let mut ping = tokio::time::interval(Duration::from_secs(5));
         loop {
             tokio::select! {
+                _ = ping.tick() => {
+                    if last_rx.elapsed() > Duration::from_secs(15) {
+                        break;
+                    }
+                    if sink.send(Frame::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                }
                 m = stream.next() => match m {
-                    Some(Ok(Frame::Text(t))) => shared.on_text(t.as_str()),
+                    Some(Ok(Frame::Text(t))) => {
+                        last_rx = std::time::Instant::now();
+                        shared.on_text(t.as_str())
+                    }
                     Some(Ok(Frame::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => last_rx = std::time::Instant::now(),
                 },
                 m = rx.recv() => match m {
                     Some(t) => if sink.send(Frame::Text(t.into())).await.is_err() { break },

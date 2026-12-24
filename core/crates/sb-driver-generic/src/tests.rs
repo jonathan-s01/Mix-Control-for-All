@@ -1085,13 +1085,26 @@ async fn pjlink_signs_in_and_prefixes_every_command() {
         let (mut s, _) = l.accept().await.unwrap();
         s.write_all(b"PJLINK 1 a572f60c\r").await.unwrap();
         let mut buf = [0u8; 200];
+        let mut lines = Vec::new();
         let mut got = Vec::new();
-        while !got.ends_with(b"\r") {
+        while lines.len() < 2 {
             let n = s.read(&mut buf).await.unwrap();
             got.extend_from_slice(&buf[..n]);
+            while let Some(i) = got.iter().position(|b| *b == b'\r') {
+                let line: Vec<u8> = got.drain(..=i).collect();
+                let line = String::from_utf8(line).unwrap();
+                // The sign-in check is answered first, then the real command.
+                s.write_all(if line.contains("CLSS") {
+                    b"%1CLSS=1\r".as_slice()
+                } else {
+                    b"%1POWR=1\r".as_slice()
+                })
+                .await
+                .unwrap();
+                lines.push(line);
+            }
         }
-        s.write_all(b"%1POWR=1\r").await.unwrap();
-        String::from_utf8(got).unwrap()
+        lines
     });
     let (d, mut rx) = connect_with(
         Transport::Tcp,
@@ -1102,8 +1115,9 @@ async fn pjlink_signs_in_and_prefixes_every_command() {
     )
     .await
     .unwrap();
-    let first = server.await.unwrap();
-    assert_eq!(first, "e3d97429adffa11bce1f7275813d4bde%1POWR ?\r");
+    let lines = server.await.unwrap();
+    assert_eq!(lines[0], "e3d97429adffa11bce1f7275813d4bde%1CLSS ?\r");
+    assert_eq!(lines[1], "e3d97429adffa11bce1f7275813d4bde%1POWR ?\r");
     wait(&mut rx, changed("c/power", Value::Bool(true))).await;
     drop(d);
 }
@@ -1226,7 +1240,7 @@ fn mqtt_read_topics_with_wildcards_are_refused() {
 }
 
 #[tokio::test]
-async fn pjlink_without_a_password_fails_to_connect_and_a_wrong_one_is_reported() {
+async fn pjlink_without_a_password_or_with_a_wrong_one_fails_to_connect() {
     let controls = json!([{"id":"power","name":"Power","kind":"toggle","send_on":"%1POWR 1\r","send_off":"%1POWR 0\r","request":"%1POWR ?\r","pattern":"^%1POWR=(\\d)"}]);
     // Needs a password and none was given.
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1259,7 +1273,7 @@ async fn pjlink_without_a_password_fails_to_connect_and_a_wrong_one_is_reported(
         s.write_all(b"PJLINK ERRA\r").await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
     });
-    let (_d, mut rx) = connect_dev(
+    let e = connect_dev(
         Transport::Tcp,
         json!({"delimiter":"\r","auth":"pjlink"}),
         controls,
@@ -1267,8 +1281,9 @@ async fn pjlink_without_a_password_fails_to_connect_and_a_wrong_one_is_reported(
         Some("wrong"),
     )
     .await
-    .unwrap();
-    wait(&mut rx, |e| matches!(e, DriverEvent::Health(Health::Lost))).await;
+    .err()
+    .expect("a wrong password must fail to connect");
+    assert!(e.to_string().contains("password"), "{e}");
 }
 
 #[tokio::test]

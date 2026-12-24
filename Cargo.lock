@@ -1975,6 +1975,7 @@ dependencies = [
  "sb-ui",
  "serde",
  "serde_json",
+ "socket2",
  "tempfile",
  "tokio",
  "tokio-rustls",
