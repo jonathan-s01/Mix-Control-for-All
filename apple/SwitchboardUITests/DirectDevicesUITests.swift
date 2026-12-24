@@ -568,10 +568,6 @@ final class DirectDevicesUITests: XCTestCase {
             usleep(500_000)
             if Date() > deadline.addingTimeInterval(-8) { reveal(app, "saveDevice") }
         }
-        if outcome.isEmpty {
-            for _ in 0..<8 { app.swipeDown() }
-            NSLog("OCADEBUG name=%@ address=%@ elements=%@", any(app, "deviceName").value as? String ?? "nil", any(app, "deviceAddress").value as? String ?? "nil", app.descendants(matching: .any).matching(NSPredicate(format: "identifier != ''")).allElementsBoundByIndex.prefix(40).map(\.identifier).joined(separator: ","))
-        }
         XCTAssertFalse(outcome.isEmpty, "Choosing a found device neither filled in the address nor said it could not be reached.")
         if outcome != "filled" { XCTAssertTrue(outcome.contains("Could not reach"), outcome) }
         XCTAssertEqual(reveal(app, "deviceName").value as? String, name, "Choosing should fill in the name.")
