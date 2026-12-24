@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sb_announce::{Announcement, Category, Priority};
-use sb_driver_api::{DeviceConfig, Driver, DriverError, DriverEvent, Health, MeterRequest, Source};
+use sb_driver_api::{DeviceConfig, Driver, DriverError, DriverEvent, Health, LogLevel, MeterRequest, Source};
 use sb_model::{Danger, ParamId, ParamKind, ParamTree, StepSize, Value, step_value};
 use tokio::sync::{broadcast, mpsc};
 
@@ -139,6 +139,16 @@ fn token() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Passes a driver's message on to the log, with the device's name.
+fn log(level: LogLevel, device: &str, text: &str) {
+    match level {
+        LogLevel::Debug => tracing::debug!("{device}: {text}"),
+        LogLevel::Info => tracing::info!("{device}: {text}"),
+        LogLevel::Warn => tracing::warn!("{device}: {text}"),
+        LogLevel::Error => tracing::error!("{device}: {text}"),
+    }
+}
+
 impl Engine {
     /// An empty engine.
     pub fn new() -> Self {
@@ -218,7 +228,10 @@ impl Engine {
                         device: device.clone(),
                         frame,
                     },
-                    DriverEvent::Log(..) => continue,
+                    DriverEvent::Log(level, text) => {
+                        log(level, &dname, &text);
+                        continue;
+                    }
                 };
                 let _ = events.send(out);
             }

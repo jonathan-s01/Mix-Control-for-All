@@ -17,6 +17,7 @@ sb-announce.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 getrandom.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 sb-driver-x32.workspace = true
