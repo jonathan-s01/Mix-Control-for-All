@@ -1270,3 +1270,30 @@ async fn pjlink_without_a_password_fails_to_connect_and_a_wrong_one_is_reported(
     .unwrap();
     wait(&mut rx, |e| matches!(e, DriverEvent::Health(Health::Lost))).await;
 }
+
+#[tokio::test]
+async fn pjlink_with_its_password_turned_off_connects_without_one() {
+    let controls = json!([{"id":"power","name":"Power","kind":"toggle","send_on":"%1POWR 1\r","send_off":"%1POWR 0\r","request":"%1POWR ?\r","pattern":"^%1POWR=(\\d)"}]);
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        s.write_all(b"PJLINK 0\r").await.unwrap();
+        let mut b = [0u8; 200];
+        let n = s.read(&mut b).await.unwrap();
+        // No digest in front of the command.
+        assert!(b[..n].starts_with(b"%1POWR"));
+        s.write_all(b"%1POWR=1\r").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    });
+    let (_d, mut rx) = connect_dev(
+        Transport::Tcp,
+        json!({"delimiter":"\r","auth":"pjlink"}),
+        controls,
+        addr,
+        None,
+    )
+    .await
+    .unwrap();
+    wait(&mut rx, changed("c/power", Value::Bool(true))).await;
+}
