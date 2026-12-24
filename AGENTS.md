@@ -34,7 +34,7 @@ Web and Apple commands are in web/AGENTS.md and apple/AGENTS.md. Swift cannot be
 - Unconfirmed hardware details: spec/verify.md
 - Drivers and profiles: spec/generic-drivers.md, templates/profiles
 - Dashboards design: spec/dashboards.md
-- AI-written layouts: docs/ai-layouts/README.md
+- AI-written layouts, mappings and device profiles: docs/ai-layouts, docs/ai-mappings, docs/ai-profiles (each README is the guide to give an AI). Check a file with sb check-layout, sb check-mapping or sb check-profile FILE; list a device's parameters with sb params.
 
 ## Working rules
 

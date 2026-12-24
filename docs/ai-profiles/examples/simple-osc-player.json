@@ -1,0 +1,36 @@
+{
+  "name": "Example OSC player",
+  "driver": "osc",
+  "port": 8000,
+  "notes": "An invented example for the AI guide, not a real product. Every address is made up. Not tried with any device.",
+  "controls": [
+    {
+      "id": "volume",
+      "name": "Volume",
+      "kind": "level",
+      "send": "/player/volume",
+      "min": -60,
+      "max": 0,
+      "unit": "db"
+    },
+    {
+      "id": "mute",
+      "name": "Mute",
+      "kind": "toggle",
+      "send": "/player/mute"
+    },
+    {
+      "id": "play",
+      "name": "Play",
+      "kind": "trigger",
+      "send": "/player/play"
+    },
+    {
+      "id": "stop",
+      "name": "Stop",
+      "kind": "trigger",
+      "send": "/player/stop",
+      "confirm": true
+    }
+  ]
+}

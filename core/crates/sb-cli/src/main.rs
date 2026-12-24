@@ -49,14 +49,24 @@ fn print(lines: &[String]) {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    // `sb check-layout FILE` needs no connection: it checks a layout file and prints a report.
-    if args.command.first().map(String::as_str) == Some("check-layout") {
+    // `sb check-layout FILE`, `sb check-mapping FILE` and `sb check-profile FILE` need no
+    // connection: they check a file and print a report that can be pasted back to an AI.
+    if let Some(which) = args
+        .command
+        .first()
+        .map(String::as_str)
+        .filter(|c| matches!(*c, "check-layout" | "check-mapping" | "check-profile"))
+    {
         let Some(path) = args.command.get(1) else {
-            eprintln!("Usage: sb check-layout FILE");
+            eprintln!("Usage: sb {which} FILE");
             std::process::exit(2);
         };
-        let json = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("Could not read {path}: {e}"))?;
-        let r = sb_ui::layout_report(&json);
+        let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("Could not read {path}: {e}"))?;
+        let r = match which {
+            "check-layout" => sb_ui::layout_report(&text),
+            "check-mapping" => sb_surface::mapping_report(&text, &[]),
+            _ => sb_driver_generic::profile_report(&text),
+        };
         println!("{}", r.text);
         std::process::exit(if r.ok { 0 } else { 1 });
     }

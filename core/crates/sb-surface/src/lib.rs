@@ -8,6 +8,7 @@ pub mod config;
 mod deck;
 pub mod midi;
 pub mod profile;
+mod report;
 mod runtime;
 pub mod text;
 pub mod wizard;
@@ -17,6 +18,7 @@ pub use config::{
     SurfaceBinding, SurfaceConfig,
 };
 pub use profile::{ControlInfo, Feedback, Input, InputEvent, Out, Profile};
+pub use report::mapping_report;
 pub use runtime::{CONFIRM_MS, Effect, SayKind, Surface, World};
 
 #[cfg(test)]
