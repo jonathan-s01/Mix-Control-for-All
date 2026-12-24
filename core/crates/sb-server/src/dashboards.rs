@@ -551,35 +551,6 @@ impl Server {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_plain_json_names_are_files() {
-        assert!(safe_name("wall.json"));
-        assert!(safe_name("foh_2-a.json"));
-        for bad in ["", ".hidden.json", "../x.json", "a/b.json", "x.txt", "a b.json"] {
-            assert!(!safe_name(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn files_are_listed_by_their_names() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("b.json"), "{").unwrap();
-        let d = sb_ui::builtin("focus", "x").unwrap();
-        std::fs::write(dir.path().join("a.json"), serde_json::to_string(&d).unwrap()).unwrap();
-        std::fs::write(dir.path().join("ignored.txt"), "x").unwrap();
-        let list = files_in(dir.path());
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0]["file"], "a.json");
-        assert_eq!(list[0]["name"], d.name);
-        // A file that cannot be read is still listed, by file name.
-        assert_eq!(list[1]["name"], "b.json");
-    }
-}
-
 #[derive(Default)]
 struct EditReply {
     said: Option<String>,
@@ -641,4 +612,33 @@ fn edit_state(es: &EditSession) -> Json {
         "can_redo": es.editor.can_redo(),
         "kinds": sb_ui::kinds(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_json_names_are_files() {
+        assert!(safe_name("wall.json"));
+        assert!(safe_name("foh_2-a.json"));
+        for bad in ["", ".hidden.json", "../x.json", "a/b.json", "x.txt", "a b.json"] {
+            assert!(!safe_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn files_are_listed_by_their_names() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("b.json"), "{").unwrap();
+        let d = sb_ui::builtin("focus", "x").unwrap();
+        std::fs::write(dir.path().join("a.json"), serde_json::to_string(&d).unwrap()).unwrap();
+        std::fs::write(dir.path().join("ignored.txt"), "x").unwrap();
+        let list = files_in(dir.path());
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["file"], "a.json");
+        assert_eq!(list[0]["name"], d.name);
+        // A file that cannot be read is still listed, by file name.
+        assert_eq!(list[1]["name"], "b.json");
+    }
 }

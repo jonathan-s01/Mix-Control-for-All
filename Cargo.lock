@@ -1893,7 +1893,6 @@ dependencies = [
  "sb-driver-api",
  "sb-model",
  "serde",
- "serde_json",
  "tokio",
 ]
 
