@@ -14,13 +14,13 @@ Mixer apps and hardware rely on screens, printed labels and drag gestures. Switc
 
 - Rust core in core/crates: parameter model, drivers (X32 and other mixers, mock, Home Assistant, DMX Art-Net and sACN, Companion, AES70, and generic OSC, UDP, TCP, HTTP, MQTT and WebSocket devices described by profiles), announcement engine, config, sync protocol, server, panels, control surfaces and an FFI layer for the app.
 - iPad and iPhone app in apple: SwiftUI thin client, plus a direct mode that talks to the console itself.
-- Web client (branch m9-web): thin client served by the server, screen reader first.
+- Web client (web folder): thin client served by the server, screen reader first.
 - Control surfaces: MIDI and Mackie Control devices (the iCON Platform Nano is the test device), Stream Deck, and Companion bridge.
-- Customizable dashboards: a no-code designer for panels with faders, knobs, buttons, displays and indicators, with themes for high contrast and light sensitivity, a traditional fader layout, and mapping files. Design in spec/dashboards.md, code in the sb-ui crate (branch claude/project-thread-kk5w9p).
+- Customizable dashboards: a no-code designer for panels with faders, knobs, buttons, displays and indicators, with themes for high contrast and light sensitivity, a traditional fader layout, and mapping files. Design in spec/dashboards.md, code in the sb-ui crate.
 
 ## Status
 
-Milestones M0 to M8 are on main: foundations, core model and X32 driver, server and sync, iPad app, direct mode, custom panels, control surfaces, Home Assistant and lighting, Companion bridge. Channel strip controls have been added. Unmerged or in progress: web client, overnight work (Stream Deck, satellite, speech, TLS for Home Assistant), iPad MIDI surfaces, and the dashboards designer. Nothing has been tested against a real X32 yet; see spec/verify.md.
+Milestones M0 to M8 are on main: foundations, core model and X32 driver, server and sync, iPad app, direct mode, custom panels, control surfaces, Home Assistant and lighting, Companion bridge. Channel strip controls have been added. The web client, the sb-ui crate, Stream Deck, Companion satellite, speech, iPad MIDI surfaces, and the AES70 and generic drivers with profiles are also on main. See docs/handoff.md for work in progress. Nothing has been tested against a real X32 yet; see spec/verify.md.
 
 ## Related work
 

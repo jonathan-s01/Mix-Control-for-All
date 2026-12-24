@@ -1,55 +1,46 @@
 # Agent guide
 
-Read this first if you are an AI coding session (or a new human) working in this repository. Keep it short and current; update it when something here stops being true.
-
 ## What this is
 
-Switchboard (working name; the repo is Mix Control for All) is an open-source, accessibility-first control app for audio mixers (Behringer X32 / Midas M32 first), lighting, Home Assistant, MIDI and other network devices. See docs/overview.md for the big picture.
-
-## Who it is for
-
-The owner, Jonathan, is blind or low vision and uses a screen reader. The app must work for anyone, with the screen reader experience first.
-
-- Never ask him to identify things by printed labels on hardware or by how something looks. Describe things by function, position or sound.
-- Keep messages, docs and issue text screen-reader friendly: plain sentences, no ASCII art, no tables that depend on layout, no emoji used as meaning.
-- Accessibility is a requirement, not polish. See ACCESSIBILITY.md. A UI feature is not done until it works with VoiceOver, supports Dynamic Type, and has every action reachable without drag gestures.
-
-## Where to look
-
-- spec/switchboard-spec.md: the specification (v0.2). Source of truth.
-- spec/decision-log.md: every deliberate deviation from the spec. Add an entry when you deviate.
-- spec/verify.md: things guessed or unverified against real hardware (VERIFY items). Flag new guesses there; never present a guess as fact.
-- spec/config, spec/protocol: JSON Schemas and examples for config and sync protocol.
-- spec/generic-drivers.md: the AES70 driver and the generic OSC, UDP, TCP, HTTP, MQTT and WebSocket drivers, with how to write a device profile (templates/profiles).
-- spec/modular-av.md: how this fits the modular AV concept repo, and the hardware protocol crate sb-hardware.
-- spec/dashboards.md (when present): design for the customizable dashboard and theme designer.
-- core/crates: Rust workspace, one crate per job (model, drivers sb-driver-*, engine, server, sync, surface, panel, announce, ffi, cli). Spec section 4.3 lists them.
-- apple: SwiftUI iPad/iPhone app (see apple/README.md). Thin client over the Rust core.
-- web: web thin client, on the m9-web branch until merged.
-- templates: panel templates. tools: build scripts.
-- docs/overview.md: project overview and status.
-- docs/ai-layouts: guide and examples for having an AI write a layout file. Check a file with: sb check-layout FILE. List a device's parameters for the AI with: sb params.
-
-## Architecture in one paragraph
-
-A Rust core holds device connections (drivers), a model of parameters, an announcement/speech engine, and a server that syncs state to thin clients. The iPad app (SwiftUI) can also run direct mode using the core through sb-ffi. Clients, control surfaces (MIDI, Stream Deck) and automation all go through the same model.
+Switchboard (working name; the repo is Mix Control for All) is an open-source, accessibility-first control app for audio mixers (Behringer X32 and Midas M32 first), lighting, Home Assistant, MIDI and other network devices. It has a Rust core in core/crates, a SwiftUI iPad and iPhone app in apple, and a web client in web. Overview: docs/overview.md.
 
 ## Build and test
 
-- Rust: cargo build --workspace; cargo test --workspace; cargo clippy --workspace. Linux needs libudev-dev (hidapi). Try without hardware: cargo run -p sb-cli -- --mock, or cargo run -p sb-server -- --mock.
-- Swift only builds on Jonathan's Mac. The cloud container cannot compile it. Swift changes must be built and tested on the Mac (a Remote Control session or the Mac "local model" session, project at ~/Projects/Mix-Control-for-All; Xcode at /Applications/Xcode.app, so set DEVELOPER_DIR; xcodegen generates the project; simulator "iPad Pro 13-inch (M5)"). UI tests need: sb-server --mock --no-mdns --test-pairing-code 246810. Say clearly when Swift code is uncompiled.
-- The Mac's Rust is newer than the cloud's, so run clippy there too.
-- Apple audit lessons: opaque listRowBackground in sidebar rows; Color(uiColor: .label) not .primary in list headers; plain Text rather than SF Symbol Labels in sidebar rows; no LabeledContent for values; list rows rather than toolbar buttons.
+Rust, from the repo root (the same steps as .github/workflows/ci.yml):
+- cargo fmt --all --check
+- cargo clippy --workspace --all-targets --all-features
+- cargo test --workspace --all-features
+- Try without hardware: cargo run -p sb-server -- --mock
+- Linux needs libasound2-dev and libudev-dev.
 
-## Workflow rules
+Web and Apple commands are in web/AGENTS.md and apple/AGENTS.md. Swift cannot be built in the Linux cloud container; say clearly when Swift code is uncompiled.
 
-- Merge straight to main. Jonathan has approved this; do not open a PR and wait, and do not ask before merging. Run the checks first and make sure CI is green. If you use a branch, fast-forward or merge it into main yourself.
-- Commit and push when work is done without asking.
-- Every commit needs a DCO sign-off (git commit -s, Signed-off-by line) and, when AI wrote it, a Co-Authored-By line. Commits are authored as jonathan-s01 with the noreply address.
-- Other threads may be working on other branches at the same time (for example the dashboards editor on claude/project-thread-kk5w9p). Fetch before starting and keep to your own area to avoid conflicts.
-- Do not start Android, Windows or TV clients until Jonathan says to; he wants to review the iPad and web UIs first.
-- Nothing is tested against a real X32 yet; everything uses the mock. Do not claim otherwise.
+## Always-on rules
 
-## Project memory
+- Accessibility is a requirement. A UI feature is not done until it works with VoiceOver, supports Dynamic Type, and every action is reachable without drag gestures. See ACCESSIBILITY.md.
+- Keep docs, messages and issue text screen-reader friendly: plain sentences, no ASCII art, no layout-dependent tables, no emoji as meaning.
+- Never describe hardware by printed labels or looks. Use function, position or sound.
+- Nothing is tested against a real X32 yet; everything uses the mock. Do not claim otherwise. Record guesses in spec/verify.md.
+- Every commit needs a DCO sign-off (git commit -s) and, when Claude wrote or helped write it, a Co-Authored-By line crediting Claude.
+- Do not start Android, Windows or TV clients until the owner says so.
+- Other branches are worked on at the same time. Fetch first and stay in your own area.
 
-Decisions and build progress also live in the Claude project memory (switchboard-build notes), which is outside the repo. The repo is the durable record; put lasting decisions in spec/decision-log.md.
+## Where things are
+
+- Full spec: spec/README.md (index); spec/switchboard-spec.md is v0.2, the source of truth.
+- Decisions: spec/decision-log.md (dated, with reasons). Add an entry when you deviate from the spec or settle a design question.
+- Current work: docs/handoff.md
+- Plans: docs/plans/
+- Unconfirmed hardware details: spec/verify.md
+- Drivers and profiles: spec/generic-drivers.md, templates/profiles
+- Dashboards design: spec/dashboards.md
+- AI-written layouts: docs/ai-layouts/README.md
+
+## Working rules
+
+- Before any medium or large change that the owner has not already asked for, write a plan to docs/plans/<short-name>.md and wait for approval. Work the owner has already asked for does not need a second approval.
+- When a design decision is settled, add a dated entry with the reason to spec/decision-log.md.
+- At the end of a session, or when asked for a handoff, overwrite docs/handoff.md with: current goal, done, in progress, next steps, open questions, files touched.
+- After a change, run the relevant tests or build and report the result before saying the work is done.
+- Never invent facts about this project. If something is unknown, ask.
+- Never put account, credential, token or personal-workflow rules in this file or any project file.
