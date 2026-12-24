@@ -1,6 +1,6 @@
 # Handoff
 
-As of 2026-12-24, written from the repository on main (aea626b) and the project threads. Overwrite this file at the end of each session.
+As of 2026-12-24, after the second reliability review (main 6afcbc2). Overwrite this file at the end of each session.
 
 ## Current goal
 
@@ -15,26 +15,26 @@ Build Switchboard, the accessibility-first control app, through the spec (spec/s
 - Stream Deck, Companion satellite, speech, and iPad MIDI surfaces.
 - Docs setup: AGENTS.md, area guides in apple and web, this handoff, docs/plans.
 
+- iPad devices without a server: several at once, any driver, own controls, pasted device profiles and mappings.
+- Reliability review of the above. Fixed: replies that crashed or hung the HTTP driver, MQTT with many topics, PJLink passwords, devices that go silent, sockets left open, layout file names, saved device lists, and pasted profiles losing scale and similar fields.
+
 ## In progress elsewhere
 
-- iPad screens for adding and connecting several devices in direct mode, being built by a Mac session on branch claude/project-thread-9f01hp. Swift is uncompiled until that session reports.
-- Branches claude/project-thread-kk5w9p and claude/dashboard-editor are fully merged into main (checked with git: no commits ahead of main). They can be deleted.
-- Other unmerged branches, checked by git: night-trial-all and claude/project-thread-wgg487 (6 commits each), night-report and m8-companion (1 each). I did not look at what they hold.
+- iPad editor for driver options (timeouts, headers, TLS, MQTT user name), then AES70 discovery, in the protocols thread. It holds sb-driver-generic, sb-driver-aes70, DirectDevices.swift and DirectControls.swift.
 
 ## Next steps
 
-- Finish the iPad direct-mode device screens and merge them.
-- Decide whether to delete the merged branches and what to do with the four small unmerged ones above.
-- Test against a real X32; none of it has been tested on real hardware (spec/verify.md).
+- Test against a real X32, and any real AES70, MQTT, PJLink or HTTP device; so far everything was tested against pretend ones (spec/verify.md).
 - Test the iCON Platform Nano surface for verify item 17.
+- Decide whether to delete old branches. Checked by content: night-trial-all, claude/project-thread-wgg487 and m8-companion hold nothing that main lacks, except lines main has since replaced. night-report holds only the overnight report of 14 December. claude/project-thread-kk5w9p and claude/dashboard-editor are fully merged.
 - Do not start Android, Windows or TV clients until the owner says so.
 
 ## Open questions
 
-- Does the owner want to review the iPad and web UIs before the next client work?
-- Is testOtherScreensAccessibilityAudit (contrast) still the only failing iPad UI test? testRules was reported failing earlier.
-- Are the Apple build commands in apple/README.md still current? They were not run here.
+- testVariablesInEditor fails now and then, alone as well as in a full run, on the "Add a screen" row in dark mode. The row measures 8.9 to 1 and the screen is the same in passing and failing runs. Cause not found. Set SWITCHBOARD_AUDIT_DIR to save the screen as each audit starts.
+- testOtherScreensAccessibilityAudit (contrast) failed on the iPad Pro 13-inch (M5) simulator and passed on the iPad Air 13-inch (M4). Cause not found.
+- One iPad device test has twice taken many minutes (1107 and 578 seconds) and then under a minute or two on other runs. Cause not found.
 
 ## Files touched this session
 
-AGENTS.md, CLAUDE.md, apple/AGENTS.md, web/AGENTS.md, docs/handoff.md, docs/plans/README.md, docs/overview.md.
+core/crates/sb-engine, core/crates/sb-ffi/src/dashboard.rs, apple/Switchboard/DashboardStore.swift, DirectControls.swift, DirectDevices.swift, Keychain.swift, apple/SwitchboardUITests, docs/handoff.md.
