@@ -1,6 +1,6 @@
 # Handoff
 
-As of 2026-12-24, after the second reliability review (main 6afcbc2). Overwrite this file at the end of each session.
+As of 2026-12-25, after the second reliability review and the iPad test fixes (main f213d8d). Overwrite this file at the end of each session.
 
 ## Current goal
 
@@ -31,9 +31,9 @@ Build Switchboard, the accessibility-first control app, through the spec (spec/s
 
 ## Open questions
 
-- testVariablesInEditor fails now and then, alone as well as in a full run, on the "Add a screen" row in dark mode. The row measures 8.9 to 1 and the screen is the same in passing and failing runs. Cause not found. Set SWITCHBOARD_AUDIT_DIR to save the screen as each audit starts.
-- testOtherScreensAccessibilityAudit (contrast) failed on the iPad Pro 13-inch (M5) simulator and passed on the iPad Air 13-inch (M4). Cause not found.
-- One iPad device test has twice taken many minutes (1107 and 578 seconds) and then under a minute or two on other runs. Cause not found.
+- Why did two iPad device tests once take 1107 and 578 seconds? In the first, each step from typing the address onward waited 60 seconds for "App animations complete". Nothing in the app was found to animate there, the Mac was awake, and it did not happen again in 12 single runs, 4 runs of the whole class and 2 full runs. UI tests now have a 6 minute limit; run them with -test-timeouts-enabled YES so that a stuck test stops and leaves a spindump.
+- The lowest rows of the iPad sidebar are checked to grow with large text, but not for clipped text at that size.
+- Settled on 25 December: the contrast failures in testVariablesInEditor and testOtherScreensAccessibilityAudit came from how the audit ran, not from the app. Contrast now runs as its own pass, and testSidebarAccessibilityAudit checks the sidebar row by row.
 
 ## Files touched this session
 
