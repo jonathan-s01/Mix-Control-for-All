@@ -11,6 +11,9 @@ final class SnapshotWizardUITests: XCTestCase {
     private var code: String { ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_CODE"] ?? "246810" }
 
     override func setUp() {
+        // A time limit, not a retry: a test stuck waiting for the app to go idle stops after this long.
+        // Enforced when test timeouts are on: xcodebuild ... -test-timeouts-enabled YES (see the README).
+        executionTimeAllowance = 360
         continueAfterFailure = false
     }
 

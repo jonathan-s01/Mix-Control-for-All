@@ -47,7 +47,9 @@ mkdir -p target/ui-test && cp apple/SwitchboardUITests/server-config.json target
 
 cargo run -p sb-server -- --mock --no-mdns --test-pairing-code 246810 --data-dir target/ui-test
 
-Then run: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' test
+Then run: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' -test-timeouts-enabled YES test
+
+`-test-timeouts-enabled YES` makes Xcode stop a test that runs past its limit (360 s, set in each test class) and attach a spindump and a screen recording. Without it a test stuck on "App animations complete notification not received" waits 60 s at every step and can run for 20 minutes. It is a time limit, not a retry.
 
 The fixed code is for testing only. Never use it on a shared network.
 

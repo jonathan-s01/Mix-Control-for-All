@@ -7,6 +7,9 @@ import XCTest
 /// addresses on this Mac (UDP accepts anything, nothing listens on TCP port 1).
 final class DirectDevicesUITests: XCTestCase {
     override func setUp() {
+        // A time limit, not a retry: a test stuck waiting for the app to go idle stops after this long.
+        // Enforced when test timeouts are on: xcodebuild ... -test-timeouts-enabled YES (see the README).
+        executionTimeAllowance = 360
         continueAfterFailure = false
     }
 

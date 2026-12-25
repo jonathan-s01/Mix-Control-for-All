@@ -10,6 +10,9 @@ final class SwitchboardUITests: XCTestCase {
     private var code: String { ProcessInfo.processInfo.environment["SWITCHBOARD_TEST_CODE"] ?? "246810" }
 
     override func setUp() {
+        // A time limit, not a retry: a test stuck waiting for the app to go idle stops after this long.
+        // Enforced when test timeouts are on: xcodebuild ... -test-timeouts-enabled YES (see the README).
+        executionTimeAllowance = 360
         continueAfterFailure = false
     }
 
@@ -186,7 +189,7 @@ final class SwitchboardUITests: XCTestCase {
             open(screen, in: app)
             // The sidebar is long, and its rows below the fold make the audit report text it
             // cannot tie to an element, at every size of iPad. The screen itself is clean once the
-            // sidebar is hidden. The sidebar has its own audits.
+            // sidebar is hidden. testSidebarAccessibilityAudit audits the sidebar.
             toggleSidebar(app)
             try audit(app, for: withoutFalseAlarms, clipped: ["Compact, one item per strip"])
             toggleSidebar(app)
@@ -1518,5 +1521,106 @@ final class SwitchboardUITests: XCTestCase {
         openBuiltin(app, "scenes")
         XCTAssertTrue(app.staticTexts["Scenes"].waitForExistence(timeout: 10), "Scenes did not open.")
         try audit(app)
+    }
+
+    /// Audits the sidebar, a long list: at the top, then scrolled down in steps until the bottom, so
+    /// every row is whole in at least one audit. The other screens are audited with the sidebar
+    /// hidden (testOtherScreensAccessibilityAudit), so this test covers the sidebar and its rows.
+    ///
+    /// The audit grows the text while it checks, which pushes rows in the lower part of the screen
+    /// out of view before they are measured, so text-size issues are counted only for rows in the
+    /// upper part of the list. Rows that never get there are named in the log, and
+    /// testSidebarBottomRowsGrowWithText checks that they grow with the text. An issue with no
+    /// element comes from a row scrolled off the top: the audit reports none at the top of the
+    /// list, so one with nothing scrolled off is a failure.
+    func testSidebarAccessibilityAudit() throws {
+        let app = launch(layout: "compact")
+        connect(app)
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let log = ProcessInfo.processInfo.environment["SWITCHBOARD_SIDEBAR_LOG"] != nil
+        var covered: Set<String> = []
+        var textMeasured: Set<String> = []
+        var elementless: [String] = []
+        var step = 0
+        var lastTop = ""
+        while step < 20 {
+            // Rows under the navigation bar or in the soft fade below it are seen through a blur.
+            let bar = app.navigationBars.allElementsBoundByIndex.map(\.frame).first { $0.minX < 10 && $0.width < 500 }
+            var area = list.frame
+            if let bar { area = CGRect(x: area.minX, y: bar.maxY + 80, width: area.width, height: area.maxY - bar.maxY - 80) }
+            let upper = CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height * 0.45)
+            func firstLabel(_ e: XCUIElementSnapshot) -> String {
+                if !e.label.isEmpty { return e.label }
+                for c in e.children { let l = firstLabel(c); if !l.isEmpty { return l } }
+                return ""
+            }
+            let rows = list.cells.allElementsBoundByIndex.compactMap { cell -> (String, CGRect)? in
+                let snap = try? cell.snapshot()
+                guard let snap, !snap.frame.isEmpty else { return nil }
+                return (firstLabel(snap), snap.frame)
+            }
+            let whole = rows.filter { area.contains($0.1) }
+            let scrolledOff = rows.filter { $0.1.maxY <= area.minY }
+            if log { NSLog("SIDEBAR step=%d whole=%@ scrolledOff=%d", step, whole.map(\.0).joined(separator: ","), scrolledOff.count) }
+            let textTypes: [XCUIAccessibilityAuditType] = [.dynamicType, .textClipped]
+            for types in [XCUIAccessibilityAuditType.contrast, XCUIAccessibilityAuditType.all.subtracting(.contrast).subtracting([.dynamicType, .elementDetection]), .dynamicType] {
+                try app.performAccessibilityAudit(for: types) { issue in
+                    let snap = issue.element.flatMap { try? $0.snapshot() }
+                    if log { NSLog("SIDEBAR   issue type=%d %@ el=%@ frame=%@", Int(issue.auditType.rawValue), issue.compactDescription, snap?.label ?? "none", snap.map { NSCoder.string(for: $0.frame) } ?? "none") }
+                    guard let snap else {
+                        elementless.append("step \(step) \(issue.compactDescription), rows scrolled off: \(scrolledOff.count)")
+                        XCTAssertGreaterThan(scrolledOff.count, 0, "Step \(step): \(issue.compactDescription) with no element and no row scrolled off.")
+                        return true
+                    }
+                    // A row cut by the edge, or scrolled under the bar, is judged from too few
+                    // pixels. It is audited in a step where it is whole.
+                    guard area.contains(snap.frame) else { return true }
+                    if textTypes.contains(issue.auditType), !upper.contains(snap.frame) { return true }
+                    XCTFail("Step \(step): \(issue.compactDescription): \(firstLabel(snap)) \(NSCoder.string(for: snap.frame))")
+                    return true
+                }
+            }
+            for r in whole {
+                covered.insert(r.0)
+                if upper.contains(r.1) { textMeasured.insert(r.0) }
+            }
+            let top = whole.first?.0 ?? ""
+            if step > 0, top == lastTop { break }
+            lastTop = top
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            sleep(1)
+            step += 1
+        }
+        let notMeasured = covered.subtracting(textMeasured).sorted()
+        print("Sidebar rows audited whole: \(covered.count). Rows never in the upper part, text size not measured: \(notMeasured)")
+        print("Sidebar audit issues with no element, from rows scrolled off: \(elementless)")
+        for name in ["Traditional faders", "Scenes", "Settings", "Inputs", "Sends to Bus 16", "Surface mappings", "Disconnect"] {
+            XCTAssertTrue(covered.contains { $0.hasPrefix(name) }, "\(name) was never whole in an audit. Covered: \(covered.sorted())")
+        }
+        XCTAssertLessThanOrEqual(notMeasured.count, 12, "Too many rows without a text-size audit: \(notMeasured)")
+    }
+
+    /// The rows at the bottom of the sidebar cannot be text-size audited in place (see above), so
+    /// check that they grow with the text instead.
+    func testSidebarBottomRowsGrowWithText() throws {
+        var heights: [String: [CGFloat]] = [:]
+        for size in [nil, "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = XCUIApplication()
+            app.launchArguments += ["-layout", "compact", "-lastAddress", address, "-resetKiosk"]
+            if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+            app.launch()
+            connect(app)
+            let list = app.collectionViews.firstMatch
+            for _ in 0..<8 { list.swipeUp() }
+            for name in ["Disconnect", "Surface mappings", "Snapshots", "Set up a control surface", "Server", "Sends to Bus 16"] {
+                let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name) is missing.")
+                heights[name, default: []].append(row.frame.height)
+            }
+            app.terminate()
+        }
+        for (name, h) in heights { XCTAssertGreaterThan(h[1], h[0] + 20, "\(name) did not grow with the text: \(h)") }
     }
 }

@@ -9,7 +9,8 @@ SwiftUI iPad and iPhone thin client over the Rust core (through sb-ffi). Full bu
 - Build: xcodebuild -project apple/Switchboard.xcodeproj -scheme Switchboard -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5)' build
 - UI tests need a server: sb-server --mock --no-mdns --test-pairing-code 246810. Use your own fresh server on a free port and pass it with TEST_RUNNER_SWITCHBOARD_TEST_ADDRESS, because an old server on 8650 pollutes results.
 - The Mac's Rust is newer than CI's: run cargo clippy there too.
-- Known failing UI tests on main: testOtherScreensAccessibilityAudit (contrast). testRules was also reported failing earlier and may be fixed; check.
+- Run the UI tests with -test-timeouts-enabled YES, so a stuck test stops after 360 s with a spindump instead of waiting for many minutes (see README).
+- testRules was reported failing earlier and may be fixed; check.
 
 ## Audit lessons (Xcode accessibility audits)
 
