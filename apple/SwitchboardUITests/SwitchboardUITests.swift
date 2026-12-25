@@ -73,15 +73,21 @@ final class SwitchboardUITests: XCTestCase {
         clipped: [String] = [],
         faint: [String] = []
     ) throws {
-        try app.performAccessibilityAudit(for: types) { issue in
-            Self.logIssue(issue, app: app)
-            if issue.auditType == .textClipped, clipped.contains(issue.element?.label ?? "") { return true }
-            if issue.auditType == .contrast, faint.contains(issue.element?.label ?? "") { return true }
-            // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
-            if issue.auditType == .contrast, let frame = issue.element?.frame,
-               frame.maxY > app.windows.firstMatch.frame.maxY { return true }
-            XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
-            return true
+        // Contrast runs on its own: with the checks that resize the text it is sometimes measured
+        // while the screen is laid out again, and flags text that is fine (see the other audit).
+        var passes = [types]
+        if types.contains(.contrast), types != .contrast { passes = [.contrast, types.subtracting(.contrast)] }
+        for types in passes {
+            try app.performAccessibilityAudit(for: types) { issue in
+                Self.logIssue(issue, app: app)
+                if issue.auditType == .textClipped, clipped.contains(issue.element?.label ?? "") { return true }
+                if issue.auditType == .contrast, faint.contains(issue.element?.label ?? "") { return true }
+                // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
+                if issue.auditType == .contrast, let frame = issue.element?.frame,
+                   frame.maxY > app.windows.firstMatch.frame.maxY { return true }
+                XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
+                return true
+            }
         }
     }
 
@@ -178,8 +184,21 @@ final class SwitchboardUITests: XCTestCase {
         connect(app)
         for screen in ["Scenes", "Settings"] {
             open(screen, in: app)
+            // The sidebar is long, and its rows below the fold make the audit report text it
+            // cannot tie to an element, at every size of iPad. The screen itself is clean once the
+            // sidebar is hidden. The sidebar has its own audits.
+            toggleSidebar(app)
             try audit(app, for: withoutFalseAlarms, clipped: ["Compact, one item per strip"])
+            toggleSidebar(app)
         }
+    }
+
+    /// Shows or hides the sidebar with the button at the top of it.
+    private func toggleSidebar(_ app: XCUIApplication) {
+        let button = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "No sidebar button.")
+        button.tap()
+        sleep(1)
     }
 
     /// The pan knob's name must not wrap a letter at a time in the details sheet, at the default
@@ -479,36 +498,42 @@ final class SwitchboardUITests: XCTestCase {
         let bars = app.navigationBars.allElementsBoundByIndex.map {
             CGRect(x: $0.frame.minX, y: 0, width: $0.frame.width, height: $0.frame.maxY + 80)
         }
-        try app.performAccessibilityAudit { issue in
-            let e = issue.element
-            // An element can leave the screen while the audit runs; then it has no frame to read.
-            let snap = e.flatMap { try? $0.snapshot() }
-            guard e == nil || snap != nil else {
-                logged.append("\(issue.compactDescription): gone before it could be read")
+        // Contrast runs on its own. In one pass with the text-size checks, which resize the text
+        // while they run, it flagged the "Add a screen" row on about every second launch, though
+        // the row measures 8.9:1 and passes when contrast runs alone. Every type still runs.
+        let passes: [XCUIAccessibilityAuditType] = [.contrast, XCUIAccessibilityAuditType.all.subtracting(.contrast)]
+        for types in passes {
+            try app.performAccessibilityAudit(for: types) { issue in
+                let e = issue.element
+                // An element can leave the screen while the audit runs; then it has no frame to read.
+                let snap = e.flatMap { try? $0.snapshot() }
+                guard e == nil || snap != nil else {
+                    logged.append("\(issue.compactDescription): gone before it could be read")
+                    return true
+                }
+                let line = "\(issue.compactDescription): \(snap?.identifier ?? "") \(snap?.label ?? "") \(snap.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
+                let outOfSight: Bool
+                if let e, let snap {
+                    let f = snap.frame
+                    let cut = clips.contains { $0.intersects(f) && !$0.contains(f) } || bars.contains { $0.intersects(f) }
+                    outOfSight = !screen.contains(f) || !e.isHittable || cut
+                } else {
+                    outOfSight = true
+                }
+                // When the audit grows the text, rows in the bottom fifth of the screen are pushed
+                // out of view before they are measured, so text-size issues there are not reliable.
+                let nearBottom = snap.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
+                let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
+                // A text-size issue with no element is in a row scrolled out of view: it cannot be
+                // measured, so it is logged like the rows near the bottom.
+                let unmeasurable = e == nil && textSize
+                if (outOfSight && Self.loggedWhenOutOfSight.contains(issue.auditType)) || (nearBottom && textSize) || unmeasurable {
+                    logged.append(line)
+                } else {
+                    found.append(line + " (" + issue.detailedDescription + ")")
+                }
                 return true
             }
-            let line = "\(issue.compactDescription): \(snap?.identifier ?? "") \(snap?.label ?? "") \(snap.map { NSCoder.string(for: $0.frame) } ?? "no element: \(issue.detailedDescription)")"
-            let outOfSight: Bool
-            if let e, let snap {
-                let f = snap.frame
-                let cut = clips.contains { $0.intersects(f) && !$0.contains(f) } || bars.contains { $0.intersects(f) }
-                outOfSight = !screen.contains(f) || !e.isHittable || cut
-            } else {
-                outOfSight = true
-            }
-            // When the audit grows the text, rows in the bottom fifth of the screen are pushed
-            // out of view before they are measured, so text-size issues there are not reliable.
-            let nearBottom = snap.map { $0.frame.maxY > screen.maxY - screen.height * 0.2 } ?? false
-            let textSize = issue.auditType == .dynamicType || issue.auditType == .textClipped
-            // A text-size issue with no element is in a row scrolled out of view: it cannot be
-            // measured, so it is logged like the rows near the bottom.
-            let unmeasurable = e == nil && textSize
-            if (outOfSight && Self.loggedWhenOutOfSight.contains(issue.auditType)) || (nearBottom && textSize) || unmeasurable {
-                logged.append(line)
-            } else {
-                found.append(line + " (" + issue.detailedDescription + ")")
-            }
-            return true
         }
         if !logged.isEmpty { print("Audit issues logged only (element not fully in sight):\n" + logged.joined(separator: "\n")) }
         if !found.isEmpty, let dir = ProcessInfo.processInfo.environment["SWITCHBOARD_AUDIT_DIR"] {

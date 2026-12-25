@@ -20,12 +20,27 @@ final class DirectDevicesUITests: XCTestCase {
     /// Xcode's accessibility audit, naming the element at fault. Two checks that misfire on long
     /// forms are left out, as in the main UI tests.
     private func audit(_ app: XCUIApplication) throws {
-        try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .elementDetection])) { issue in
-            // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
-            if issue.auditType == .contrast, let frame = issue.element?.frame,
-               frame.maxY > app.windows.firstMatch.frame.maxY { return true }
-            XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
-            return true
+        // Contrast runs on its own: in one pass with the text-size checks, which resize the text
+        // while they run, it sometimes flags plain buttons that measure well above the limit.
+        // The keyboard covers part of the form, and the audit measures its pixels, not the
+        // button's: it flags the button under it. Put the keyboard away, as a person would to read.
+        var tries = 0
+        while app.keyboards.count > 0, tries < 3 {
+            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'hide keyboard' OR label CONTAINS[c] 'dismiss'")).firstMatch
+            if hide.exists { hide.tap() } else { app.keyboards.buttons["return"].firstMatch.tap() }
+            sleep(1)
+            tries += 1
+        }
+        XCTAssertEqual(app.keyboards.count, 0, "The keyboard would not go away.")
+        let rest = XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .elementDetection, .contrast])
+        for types in [XCUIAccessibilityAuditType.contrast, rest] {
+            try app.performAccessibilityAudit(for: types) { issue in
+                // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
+                if issue.auditType == .contrast, let frame = issue.element?.frame,
+                   frame.maxY > app.windows.firstMatch.frame.maxY { return true }
+                XCTFail("\(issue.compactDescription) Element: \(issue.element?.debugDescription.prefix(300) ?? "none")")
+                return true
+            }
         }
     }
 
