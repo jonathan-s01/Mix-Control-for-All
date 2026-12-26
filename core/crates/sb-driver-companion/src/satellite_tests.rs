@@ -234,6 +234,53 @@ async fn a_clock_is_named_by_its_place() {
 }
 
 #[tokio::test]
+async fn a_flashing_button_is_announced_once() {
+    let (f, addr) = fake().await;
+    let (_d, mut rx) = connect(addr).await.unwrap();
+    while rx.try_recv().is_ok() {}
+    // Red at first. Each colour stays long enough to be passed on by itself.
+    for n in 0..8 {
+        let colour = if n % 2 == 0 { "#000000" } else { "#cc0000" };
+        f.change("1/0/0", "Start stream", colour, 0);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    let mut said = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let DriverEvent::ValueChanged {
+            value: Value::Text(t), ..
+        } = e
+        {
+            said.push(t);
+        }
+    }
+    assert_eq!(said, ["black", "red", "black", "flashing red and black"]);
+    // Once it stops, the colour it stopped on is announced.
+    wait(&mut rx, |e| *e == changed("page-1/0-0-state", "red")).await;
+}
+
+#[test]
+fn only_two_colours_taking_turns_count_as_flashing() {
+    let mut k = keys(&opts()).unwrap().remove(1);
+    let start = Instant::now();
+    let at = |s: u64| start + Duration::from_secs(s);
+    // Three colours in turn, as for a button that steps through states.
+    for (n, c) in ["red", "green", "blue", "red", "green", "blue"].into_iter().enumerate() {
+        k.update("Mode".into(), c, false, at(n as u64));
+    }
+    assert_eq!(k.state().as_deref(), Some("blue"));
+    // Two colours, but too slowly to be a flash.
+    for n in 0..6 {
+        k.update(
+            "Mode".into(),
+            if n % 2 == 0 { "red" } else { "black" },
+            false,
+            at(10 + n * 4),
+        );
+    }
+    assert_eq!(k.state().as_deref(), Some("black"));
+}
+
+#[tokio::test]
 async fn presses_once_and_lets_go() {
     let (f, addr) = fake().await;
     let (d, _rx) = connect(addr).await.unwrap();

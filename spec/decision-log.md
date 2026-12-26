@@ -268,7 +268,7 @@ A second driver, companion_buttons, follows whole Companion pages. Each button w
 - The cost is a setting: Button Subscriptions API, under Satellite in Companion's settings, which is off at first. Companion warns that it lets any Satellite client on the network press any button, without its PIN lock. Without it, the driver says what to turn on. It needs Companion 4.3 or later.
 - A button with no text is left out, since an empty place and one with only a picture look the same without fetching pictures. Giving it a name in the config shows it. The config can also ask for confirmation.
 - Two buttons on a page with the same text also get their row and column. A label that keeps changing, such as a clock, is read as the state and its button is named by its place, so that names stay put.
-- Changes are passed on about three times a second at most. A button that flashes slowly is still announced each time it changes. Saying "flashing red" once instead would be better, and is not done.
+- Changes are passed on about three times a second at most. A button that goes back and forth between two colours is announced once, as "flashing red and black", and again when it stops (added 2026-12-26; before that, a slow flash was announced at every change).
 - The companion driver stays as it is. It needs no setup and is the only one that reads variables.
 Reason: spec M8, and Companion's grid means nothing without sight of it.
 ## 2026-12-13: The iPad app shows devices that are not mixers

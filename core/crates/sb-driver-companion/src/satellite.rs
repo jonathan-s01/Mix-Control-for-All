@@ -48,6 +48,10 @@ const FLUSH_EVERY: Duration = Duration::from_millis(300);
 /// something live, such as a clock. Its button is then named by its place instead.
 const LIVE_CHANGES: u32 = 4;
 const LIVE_GAP: Duration = Duration::from_secs(10);
+/// A button that goes back and forth between two colours this many times in a row, each within
+/// `FLASH_GAP` of the last, is flashing. It is announced once as flashing, not at every change.
+const FLASH_TURNS: u32 = 3;
+const FLASH_GAP: Duration = Duration::from_secs(3);
 /// Longest line accepted. Pictures are never asked for, so lines are short.
 const MAX_LINE: usize = 64 * 1024;
 
@@ -90,6 +94,10 @@ struct Key {
     pressed: bool,
     changes: u32,
     changed_at: Option<Instant>,
+    /// The colour before this one, and how often the two have taken turns.
+    last_colour: &'static str,
+    turns: u32,
+    turned_at: Option<Instant>,
 }
 
 impl Key {
@@ -116,11 +124,33 @@ impl Key {
         if !self.label.is_empty() && self.name().as_ref() != Some(&self.label) {
             s = format!("{}, ", self.label);
         }
-        s.push_str(self.colour);
+        if self.flashing() {
+            // Always in the same order, and with black last: it is the "off" half of a flash.
+            let (mut a, mut b) = (self.colour, self.last_colour);
+            if (a == "black", a) > (b == "black", b) {
+                std::mem::swap(&mut a, &mut b);
+            }
+            s.push_str(&format!("flashing {a} and {b}"));
+        } else {
+            s.push_str(self.colour);
+        }
         if self.pressed {
             s.push_str(", pressed");
         }
         Some(s)
+    }
+
+    fn flashing(&self) -> bool {
+        self.turns >= FLASH_TURNS
+    }
+
+    /// Notices that a button has stopped flashing. Returns whether it had been.
+    fn settle(&mut self, now: Instant) -> bool {
+        let stopped = self.flashing() && self.turned_at.is_none_or(|t| now - t >= FLASH_GAP);
+        if stopped {
+            self.turns = 0;
+        }
+        stopped
     }
 
     fn update(&mut self, label: String, colour: &'static str, pressed: bool, now: Instant) {
@@ -129,6 +159,12 @@ impl Key {
             let soon = self.changed_at.is_some_and(|t| now - t < LIVE_GAP);
             self.changes = if soon { self.changes + 1 } else { 1 };
             self.changed_at = Some(now);
+        }
+        if !self.colour.is_empty() && colour != self.colour {
+            let back = colour == self.last_colour && self.turned_at.is_some_and(|t| now - t < FLASH_GAP);
+            self.turns = if back { self.turns + 1 } else { 0 };
+            self.last_colour = self.colour;
+            self.turned_at = Some(now);
         }
         self.label = label;
         self.colour = colour;
@@ -149,6 +185,9 @@ fn keys(o: &SatelliteOptions) -> std::result::Result<Vec<Key>, String> {
             pressed: false,
             changes: 0,
             changed_at: None,
+            last_colour: "",
+            turns: 0,
+            turned_at: None,
         });
         if out.len() > MAX_BUTTONS {
             return Err(format!("It can follow at most {MAX_BUTTONS} buttons. Use fewer pages."));
@@ -533,6 +572,10 @@ impl Shared {
     /// Passes on what changed since the last time: names first, then values.
     fn flush(&self) {
         let s = &mut *self.state.lock().unwrap();
+        let now = Instant::now();
+        for k in &mut s.keys {
+            s.dirty |= k.settle(now);
+        }
         if !std::mem::take(&mut s.dirty) {
             return;
         }
