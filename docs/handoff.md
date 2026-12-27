@@ -26,7 +26,7 @@ Build Switchboard, the accessibility-first control app, through the spec (spec/s
 
 - Test against a real X32, and any real AES70, MQTT, PJLink or HTTP device; so far everything was tested against pretend ones (spec/verify.md).
 - Test the iCON Platform Nano surface for verify item 17.
-- Old branches were deleted from GitHub on 26 December 2026. Left: night-report (the overnight report of 14 December, owner to decide) and m8-companion (already covered by main, but draft pull request 1 is still open on it).
+- The overnight report of 14 December was worked through; see docs/reviews/2026-12-14-overnight-report.md. Old branches were deleted from GitHub on 26 December 2026.
 - Do not start Android, Windows or TV clients until the owner says so.
 
 ## Open questions
