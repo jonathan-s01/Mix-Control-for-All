@@ -65,8 +65,9 @@ struct DeviceControlRow: View {
                 .accessibilityHint(control.confirm ? "You will be asked to confirm." : "")
         case .choice:
             // A row that opens a list wraps a long value; a menu would shorten it.
+            // No value yet reads "unknown", as every other row does, and is not a choice to pick.
             ChoiceLink(control.name, selection: Binding(get: { value }, set: choose),
-                       choices: (control.options.contains(value) ? [] : [(value, value)]) + control.options.map { ($0, $0) })
+                       choices: control.options.map { ($0, $0) }, unlisted: value)
         case .text:
             Button {
                 entry = EntryTarget(path: control.path)

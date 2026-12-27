@@ -212,15 +212,18 @@ struct ChoiceLink<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let choices: [(value: Value, title: String)]
+    /// What the row says when the current value is none of the choices, so that it is never empty.
+    let unlisted: String
 
-    init(_ title: String, selection: Binding<Value>, choices: [(value: Value, title: String)]) {
+    init(_ title: String, selection: Binding<Value>, choices: [(value: Value, title: String)], unlisted: String = "") {
         self.title = title
         self._selection = selection
         self.choices = choices
+        self.unlisted = unlisted
     }
 
     private var current: String {
-        choices.first { $0.value == selection }?.title ?? ""
+        choices.first { $0.value == selection }?.title ?? unlisted
     }
 
     var body: some View {

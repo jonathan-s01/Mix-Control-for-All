@@ -322,6 +322,63 @@ final class DirectDevicesUITests: XCTestCase {
         XCTAssertEqual(value, 0.5, accuracy: 0.0001, "The value was not scaled: \(value)")
     }
 
+    /// A choice control on a control page: long choices, picking one goes back to the page, the
+    /// row says the choice, the device gets the choice's value, and reopening marks it selected.
+    func testChoiceControlOnAControlPageSetsTheDeviceAndMarksTheChoice() throws {
+        let udp = try XCTUnwrap(UDPListener(), "Could not open a UDP port.")
+        let first = "First source, the long name of the first input"
+        let second = "Second source, the even longer name of the second input"
+        let profile = """
+        {"name": "Switcher", "driver": "osc", "port": \(udp.port), "controls": [
+          {"id": "src", "name": "Source", "kind": "enum", "send": "/src",
+           "options": [{"key": "a", "name": "\(first)", "value": "1"}, {"key": "b", "name": "\(second)", "value": "2"}]}]}
+        """
+        let app = launch()
+        pasteProfile(app, profile)
+        let done = app.buttons["importProblemDone"]
+        if done.waitForExistence(timeout: 2) { done.tap() }
+        XCTAssertTrue(any(app, "control Source").waitForExistence(timeout: 10), "The control did not come across.")
+        reveal(app, "saveDevice").tap()
+        let connect = any(app, "connectDevices")
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        connect.tap()
+        let row = any(app, "control c/src")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "The connected control did not appear.")
+        _ = udp.collect(for: 0.5)
+
+        // No value from the device yet: the row says so, not nothing.
+        let before = row.value as? String ?? ""
+        XCTAssertFalse(before.isEmpty, "A choice with no value reads as empty to VoiceOver.")
+        XCTAssertFalse(before == first || before == second, "No choice was made yet: \(before)")
+        row.tap()
+        // "unknown" is not something to choose: only the two choices are listed.
+        XCTAssertTrue(app.buttons[first].waitForExistence(timeout: 5), "The first choice is not listed.")
+        XCTAssertTrue(app.buttons[second].exists, "The second choice is not listed.")
+        XCTAssertFalse(app.buttons["unknown"].exists, "A value that is not a choice is listed.")
+        XCTAssertFalse(app.buttons[first].isSelected || app.buttons[second].isSelected, "A choice is marked before any was made.")
+        XCTAssertGreaterThanOrEqual(app.buttons[second].frame.height, 44)
+        app.buttons[second].tap()
+
+        // Back on the page, saying the choice, and the device was told its value (2, as an integer).
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Did not return to the page.")
+        XCTAssertTrue(app.buttons[second].waitForNonExistence(timeout: 5), "The list is still open.")
+        let after = NSPredicate(format: "value == %@", second)
+        expectation(for: after, evaluatedWith: row)
+        waitForExpectations(timeout: 10)
+        let all = udp.collect(for: 3)
+        let packet = try XCTUnwrap(all.last { $0.starts(with: Array("/src".utf8)) }, "No /src packet arrived. Got \(all.count) packets.")
+        XCTAssertEqual(Array(packet[8 ..< 12]), Array(",i\0\0".utf8), "Not sent as an integer: \(packet)")
+        XCTAssertEqual(Array(packet[12 ..< 16]), [0, 0, 0, 2], "The wrong value arrived: \(packet)")
+
+        // Opened again, the chosen row is marked and the other is not.
+        row.tap()
+        XCTAssertTrue(app.buttons[second].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons[second].isSelected, "The chosen row is not marked selected.")
+        XCTAssertFalse(app.buttons[first].isSelected, "The other row is marked selected.")
+        app.buttons[second].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+    }
+
     func testControlsAreSavedWithTheDeviceAndAppearWhenConnected() throws {
         let app = launch()
         openList(app)
