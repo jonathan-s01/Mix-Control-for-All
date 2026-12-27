@@ -1,6 +1,6 @@
 # Overnight report of 14 December 2026: completed
 
-The report listed seven pieces of work and the questions and problems found on the way. On 26 and 27 December 2026 every item was compared with the code on main. This is the result. The full report is commit a795ef0934236e6ce745b9a653c64580f7402e91.
+The report listed seven pieces of work and the questions and problems found on the way. On 26 and 27 December 2026 every item was compared with the code on main. This is the result. The full report can still be read in the closed pull request 9 on GitHub (commit a795ef0934236e6ce745b9a653c64580f7402e91).
 
 ## Already done before this check
 
@@ -13,6 +13,7 @@ The report listed seven pieces of work and the questions and problems found on t
 
 - A Companion button that flashes slowly was announced at every change. It is now announced once, for example "flashing red and black", and again when it stops.
 - Two menu values were cut off on the iPad at the largest text sizes. Strip layout and Announcements in Settings now show every choice in full, as rows. Other menus with long choices open a list instead.
+- While testing that, one more problem was found and fixed: a control with no value yet offered "unknown" as a choice, and choosing it would have sent that word to the device.
 - The server's voice was tried on Linux with espeak-ng. It made sound files for a pairing code, with the text given both ways the README describes. Nobody has listened to it.
 - Three items in spec/verify.md shared the number 22. Each now has its own number.
 - The old Companion branch m8-companion was deleted, which closed pull request 1. Main already had its work.
