@@ -239,9 +239,7 @@ struct DirectDeviceEditView: View {
             // No heading: the screen's title says the same, and a heading scrolled under the
             // navigation bar failed the contrast audit.
             Section {
-                Picker("Driver", selection: $device.driver) {
-                    ForEach(drivers, id: \.self) { Text(DirectDriverInfo.title($0)).tag($0) }
-                }
+                ChoiceLink("Driver", selection: $device.driver, choices: drivers.map { ($0, DirectDriverInfo.title($0)) })
                 .accessibilityIdentifier("driver")
                 TextField("Name", text: $device.name, prompt: Text("For example Front of house"), axis: .vertical)
                     .accessibilityIdentifier("deviceName")

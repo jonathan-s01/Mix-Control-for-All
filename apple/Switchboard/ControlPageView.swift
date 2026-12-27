@@ -64,12 +64,9 @@ struct DeviceControlRow: View {
             Button(control.name) { model.trigger(control.path) }
                 .accessibilityHint(control.confirm ? "You will be asked to confirm." : "")
         case .choice:
-            Picker(control.name, selection: Binding(get: { value }, set: choose)) {
-                if !control.options.contains(value) {
-                    Text(value).tag(value)
-                }
-                ForEach(control.options, id: \.self) { Text($0).tag($0) }
-            }
+            // A row that opens a list wraps a long value; a menu would shorten it.
+            ChoiceLink(control.name, selection: Binding(get: { value }, set: choose),
+                       choices: (control.options.contains(value) ? [] : [(value, value)]) + control.options.map { ($0, $0) })
         case .text:
             Button {
                 entry = EntryTarget(path: control.path)

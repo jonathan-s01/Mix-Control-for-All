@@ -103,12 +103,15 @@ struct SettingsView: View {
         @Bindable var model = model
         Form {
             Section {
+                // Inline, so each choice is its own row that wraps at the largest text sizes. A
+                // menu shortens its value to fit ("Compact, o...tem per strip").
                 Picker("Strip layout", selection: $model.layout) {
                     ForEach(StripLayout.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.inline)
                 .onChange(of: model.layout) { _, new in Settings.layout = new }
             } header: {
-                SectionHeader("Layout")
+                SectionHeader("Strip layout")
             } footer: {
                 SectionNote("Compact makes each strip one item: swipe up or down to change the level, and use the actions rotor for mute, solo, pan and more.")
             }
@@ -117,7 +120,15 @@ struct SettingsView: View {
                 Picker("Announcements", selection: $speech) {
                     ForEach(SpeechMode.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.inline)
                 .onChange(of: speech) { _, new in Settings.speech = new }
+            } header: {
+                SectionHeader("Announcements")
+            } footer: {
+                SectionNote("Automatic speaks through VoiceOver when it is on, and with built-in speech when it is off.")
+            }
+
+            Section {
                 Toggle("Short values, such as minus 6 instead of minus 6 dB", isOn: $shortForm)
                     .onChange(of: shortForm) { _, new in
                         Settings.shortForm = new
@@ -135,8 +146,6 @@ struct SettingsView: View {
                 }
             } header: {
                 SectionHeader("Speech")
-            } footer: {
-                SectionNote("Automatic speaks through VoiceOver when it is on, and with built-in speech when it is off.")
             }
 
             Section {
@@ -191,5 +200,65 @@ struct SectionNote: View {
         Text(text)
             .foregroundStyle(Color(uiColor: .label))
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A choice that opens a list of rows. Use it instead of a menu picker where a choice is long or
+/// can be named by the user: a menu shortens its value to fit ("Compact, o...tem per strip") at
+/// the largest text sizes, and a row wraps. The value is in full label colour, as in ValueRow
+/// (a navigation-link picker draws it in grey, which fails the contrast audit). The list marks
+/// the current choice as selected for VoiceOver, and choosing one goes back.
+struct ChoiceLink<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let choices: [(value: Value, title: String)]
+
+    init(_ title: String, selection: Binding<Value>, choices: [(value: Value, title: String)]) {
+        self.title = title
+        self._selection = selection
+        self.choices = choices
+    }
+
+    private var current: String {
+        choices.first { $0.value == selection }?.title ?? ""
+    }
+
+    var body: some View {
+        NavigationLink {
+            ChoiceList(title: title, selection: $selection, choices: choices)
+        } label: {
+            ValueRow(title, value: current)
+        }
+    }
+}
+
+private struct ChoiceList<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let choices: [(value: Value, title: String)]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            ForEach(choices.indices, id: \.self) { i in
+                let choice = choices[i]
+                let selected = choice.value == selection
+                Button {
+                    selection = choice.value
+                    dismiss()
+                } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(choice.title)
+                        Spacer(minLength: 12)
+                        if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                    }
+                    .foregroundStyle(Color(uiColor: .label))
+                    .frame(minHeight: 44)
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

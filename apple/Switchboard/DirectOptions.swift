@@ -315,15 +315,13 @@ struct DirectOptionsSection: View {
                 field("Port to listen on", "Only if the device answers to a fixed port", $device.options.listenPort, id: "optListen", numbers: true)
             }
             if a.framing {
-                Picker("How OSC is sent", selection: $device.options.oscFraming) {
-                    ForEach(["", "size", "slip"], id: \.self) { Text(SavedOptions.framingTitle($0)).tag($0) }
-                }
+                ChoiceLink("How OSC is sent", selection: $device.options.oscFraming,
+                           choices: ["", "size", "slip"].map { ($0, SavedOptions.framingTitle($0)) })
                 .accessibilityIdentifier("optFraming")
             }
             if a.delimiter {
-                Picker("What ends an incoming message", selection: $device.options.delimiter) {
-                    ForEach(SavedOptions.delimiterChoices, id: \.self) { Text(SavedOptions.delimiterTitle($0)).tag($0) }
-                }
+                ChoiceLink("What ends an incoming message", selection: $device.options.delimiter,
+                           choices: SavedOptions.delimiterChoices.map { ($0, SavedOptions.delimiterTitle($0)) })
                 .accessibilityIdentifier("optDelimiter")
                 if device.options.delimiter == "custom" {
                     field("The text that ends a message", "Use \\n for a new line and \\r for a carriage return", $device.options.delimiterCustom, id: "optDelimiterText")

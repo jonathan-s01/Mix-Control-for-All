@@ -19,3 +19,4 @@ SwiftUI iPad and iPhone thin client over the Rust core (through sb-ffi). Full bu
 - Use plain Text in sidebar rows, not SF Symbol Labels (flagged as clipped).
 - Do not use LabeledContent for values (grey); use ValueRow.
 - Use list rows, not toolbar buttons (they fail Dynamic Type).
+- Menu pickers shorten long values at the largest text sizes ("Compact, o...tem per strip"). Use .pickerStyle(.inline) in its own Section with a SectionHeader for a few choices, and ChoiceLink for long or user-named ones. Do not use .pickerStyle(.navigationLink): it draws the value in grey and fails contrast.

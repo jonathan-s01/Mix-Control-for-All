@@ -67,13 +67,11 @@ final class SwitchboardUITests: XCTestCase {
 
     /// Runs Xcode's accessibility audit, naming the element at fault.
     ///
-    /// `clipped` names values in menus that the system shortens at the largest text sizes.
-    /// VoiceOver still reads them in full. `faint` names toolbar buttons whose see-through
+    /// `faint` names toolbar buttons whose see-through
     /// background is drawn by the system, and which pass or fail the contrast check by chance.
     private func audit(
         _ app: XCUIApplication,
         for types: XCUIAccessibilityAuditType = .all,
-        clipped: [String] = [],
         faint: [String] = []
     ) throws {
         // Contrast runs on its own: with the checks that resize the text it is sometimes measured
@@ -83,7 +81,6 @@ final class SwitchboardUITests: XCTestCase {
         for types in passes {
             try app.performAccessibilityAudit(for: types) { issue in
                 Self.logIssue(issue, app: app)
-                if issue.auditType == .textClipped, clipped.contains(issue.element?.label ?? "") { return true }
                 if issue.auditType == .contrast, faint.contains(issue.element?.label ?? "") { return true }
                 // A row only partly on screen has too few pixels to judge; it passes once scrolled to.
                 if issue.auditType == .contrast, let frame = issue.element?.frame,
@@ -182,6 +179,63 @@ final class SwitchboardUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), "\(name) did not open.")
     }
 
+    /// Settings at the largest text size, with the sidebar showing (the narrowest the screen
+    /// gets). The two pickers are lists of rows, so every choice is on screen in full, wraps
+    /// instead of being shortened, is at least 44 points tall, and says whether it is selected.
+    func testSettingsChoicesShowInFullAtTheLargestTextSize() throws {
+        let app = XCUIApplication()
+        // -speech: an earlier test may have saved another choice.
+        app.launchArguments += ["-layout", "compact", "-speech", "automatic", "-lastAddress", address, "-resetKiosk",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        connect(app)
+        open("Settings", in: app)
+        sleep(1)
+
+        func row(_ title: String) -> XCUIElement {
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
+            let hittable = rows.allElementsBoundByIndex.first { $0.exists && $0.isHittable && $0.frame.height >= 30 }
+            return hittable ?? rows.firstMatch
+        }
+        func scrollTo(_ title: String) -> XCUIElement {
+            // Scroll until the whole row is on screen, not just part of it.
+            let screen = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 80)
+            for i in 0..<10 {
+                let r = row(title)
+                if r.exists, r.isHittable, screen.contains(r.frame) { break }
+                if i < 5 { app.swipeUp() } else { app.swipeDown() }
+            }
+            return row(title)
+        }
+        let window = app.windows.firstMatch.frame
+        let groups: [(heading: String, choices: [String])] = [
+            ("Strip layout", ["Compact, one item per strip", "Expanded, separate controls"]),
+            ("Announcements", ["Automatic", "Screen reader only", "Built-in speech only", "Silent"]),
+        ]
+        for group in groups {
+            XCTAssertTrue(scrollTo(group.heading).exists, "No heading named \(group.heading).")
+            for title in group.choices {
+                let r = scrollTo(title)
+                XCTAssertTrue(r.exists, "No row for \(title).")
+                XCTAssertEqual(r.label, title, "The row for \(title) says something else.")
+                XCTAssertTrue(r.isHittable, "\(title) is not on screen.")
+                XCTAssertGreaterThanOrEqual(r.frame.height, 44, "\(title) is too short: \(r.frame)")
+                XCTAssertTrue(window.contains(r.frame), "\(title) runs off the screen: \(r.frame)")
+            }
+        }
+        // The first choice of each picker is selected to begin with; choosing another moves it.
+        XCTAssertTrue(scrollTo("Compact, one item per strip").isSelected)
+        let expanded = scrollTo("Expanded, separate controls")
+        XCTAssertFalse(expanded.isSelected)
+        expanded.tap()
+        XCTAssertTrue(scrollTo("Expanded, separate controls").isSelected, "Choosing Expanded did not select it.")
+        XCTAssertFalse(scrollTo("Compact, one item per strip").isSelected, "Compact is still selected.")
+        XCTAssertTrue(scrollTo("Automatic").isSelected)
+        scrollTo("Screen reader only").tap()
+        XCTAssertTrue(scrollTo("Screen reader only").isSelected, "Choosing Screen reader only did not select it.")
+        XCTAssertFalse(scrollTo("Automatic").isSelected, "Automatic is still selected.")
+    }
+
     func testOtherScreensAccessibilityAudit() throws {
         let app = launch(layout: "compact")
         connect(app)
@@ -191,7 +245,7 @@ final class SwitchboardUITests: XCTestCase {
             // cannot tie to an element, at every size of iPad. The screen itself is clean once the
             // sidebar is hidden. testSidebarAccessibilityAudit audits the sidebar.
             toggleSidebar(app)
-            try audit(app, for: withoutFalseAlarms, clipped: ["Compact, one item per strip"])
+            try audit(app, for: withoutFalseAlarms)
             toggleSidebar(app)
         }
     }
@@ -366,7 +420,9 @@ final class SwitchboardUITests: XCTestCase {
         app.launchArguments += ["-layout", "compact", "-lastAddress", address]
         app.launch()
         XCTAssertTrue(app.buttons["mixerType"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["mixerType"].label.contains("Soundcraft Ui"), "Saved choice not restored: \(app.buttons["mixerType"].label)")
+        // The row's label is "Mixer type"; the chosen mixer is its value, which VoiceOver reads after it.
+        let chosen = app.buttons["mixerType"].value as? String ?? ""
+        XCTAssertTrue(chosen.contains("Soundcraft Ui"), "Saved choice not restored: \(chosen)")
 
         // Back to X32: no untested note.
         chooseMixer(app, "Behringer or Midas X32 and M32")

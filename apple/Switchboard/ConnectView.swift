@@ -75,9 +75,7 @@ struct ConnectView: View {
                 }
 
                 Section {
-                    Picker("Mixer type", selection: $mixer) {
-                        ForEach(DirectMixer.allCases) { Text($0.title).tag($0) }
-                    }
+                    ChoiceLink("Mixer type", selection: $mixer, choices: DirectMixer.allCases.map { ($0, $0.title) })
                     .accessibilityIdentifier("mixerType")
                     .onChange(of: mixer) { _, new in Settings.directMixer = new }
                     if mixer == .xair {

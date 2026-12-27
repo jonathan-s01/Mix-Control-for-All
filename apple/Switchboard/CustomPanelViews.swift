@@ -39,12 +39,10 @@ struct CustomPanelView: View {
                     }
                 }
                 if panel.pages.count > 1 {
-                    Picker("Page", selection: Binding(
+                    ChoiceLink("Page", selection: Binding(
                         get: { page?.id ?? "" },
                         set: { pageId = $0 }
-                    )) {
-                        ForEach(panel.pages) { Text($0.title).tag($0.id) }
-                    }
+                    ), choices: panel.pages.map { ($0.id, $0.title) })
                 }
                 if let page {
                     ForEach(page.sections) { section in
@@ -373,10 +371,8 @@ struct LockSheet: View {
                     Section {
                         SecureField("Choose a PIN, at least 4 digits", text: $pin)
                             .keyboardType(.numberPad)
-                        Picker("What keeps working", selection: $allowPanel) {
-                            Text("Nothing").tag("")
-                            ForEach(model.customPanels) { Text("Only \($0.name)").tag("panel:" + $0.id) }
-                        }
+                        ChoiceLink("What keeps working", selection: $allowPanel,
+                                   choices: [("", "Nothing")] + model.customPanels.map { ("panel:" + $0.id, "Only \($0.name)") })
                         Button("Lock") {
                             model.tryEdit { try $0.lock(pin: pin, allow: allowPanel.isEmpty ? [] : [allowPanel]) }
                             dismiss()
